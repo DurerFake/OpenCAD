@@ -66,7 +66,7 @@ enum DXFProperties {
                 edits.append((end..<end,"420\(eol)\(rgb)\(eol)"))
             }
         }
-        func finish(_ start: Int) throws {
+        func finish() throws {
             if section == "TABLES" {
                 if kind == "TABLE", try one(2).text == "LAYER" {
                     guard table == nil else { throw invalid }
@@ -74,7 +74,6 @@ enum DXFProperties {
                     count = try one(70)
                     inLayers = true
                 } else if kind == "ENDTAB", inLayers {
-                    tableEnd = start
                     inLayers = false
                 } else if kind == "BLOCK_RECORD", try one(2).text.uppercased() == "*MODEL_SPACE" {
                     guard owner == nil else { throw invalid }
@@ -111,7 +110,10 @@ enum DXFProperties {
             let range = try row()
             let v = text(range)
             if code == 0 {
-                try finish(start)
+                try finish()
+                // The next record starts here. Insert before ENDTAB, not at
+                // the point where processing that record later completes.
+                if v == "ENDTAB", inLayers { tableEnd = start }
                 fields.removeAll(keepingCapacity:true)
                 if kind == "ENDSEC" { section = "" }
                 kind = v

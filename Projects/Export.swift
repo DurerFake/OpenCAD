@@ -207,13 +207,23 @@ extension Library {
         // original vertices and arc parameters directly, not tessellation order.
         let before = scene.lines.filter { shapes[$0.id] == nil }
         let after = check.lines.filter { shapes[$0.id] == nil }
+        func mismatch(_ field: String) -> CADFailure {
+            CADFailure(reason:"导出复核不一致（\(field)），未生成副本。")
+        }
         guard check.warning == 0, check.omissions == scene.omissions,
-              check.labels == scene.labels, check.faces == scene.faces, check.layers == scene.layers,
-              check.layerInfo == scene.layerInfo, check.polylines == scene.polylines,
-              after.count == before.count,
-              zip(after,before).allSatisfy({ a,b in
-                  a.id == (handles[b.id] ?? b.id) && a.layer == b.layer && a.kind == b.kind && a.rgb == b.rgb && a.a == b.a && a.b == b.b
-              }) else { throw CADFailure(reason:"导出复核不一致，未生成副本。") }
+              check.invisibleCount == scene.invisibleCount else { throw mismatch("解析报告") }
+        guard check.labels == scene.labels else { throw mismatch("文字") }
+        guard check.faces == scene.faces else { throw mismatch("面片") }
+        guard check.layers == scene.layers else { throw mismatch("图层列表") }
+        guard check.layerInfo == scene.layerInfo else { throw mismatch("图层颜色或状态") }
+        guard check.polylines == scene.polylines else { throw mismatch("多段线") }
+        guard after.count == before.count else { throw mismatch("线段数量") }
+        for (a,b) in zip(after,before) {
+            let key = String(b.id,radix:16,uppercase:true)
+            guard a.id == (handles[b.id] ?? b.id), a.kind == b.kind, a.block == b.block else { throw mismatch("对象 " + key) }
+            guard a.layer == b.layer, a.rgb == b.rgb else { throw mismatch("对象属性 " + key) }
+            guard a.a == b.a, a.b == b.b else { throw mismatch("坐标 " + key) }
+        }
         return CADCopy(patched)
     }
 }
