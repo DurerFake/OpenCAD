@@ -2,6 +2,69 @@ import XCTest
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testPatternGeometry() throws {
+        let line = Segment(id:1,layer:"A",kind:"LINE",a:.init(2,0,5),b:.init(3,0,5))
+        var p = LinePattern(mode:.polar)
+        let circle = try p.prepared(previous:nil).copies(of:line)
+        XCTAssertEqual(circle.count,3)
+        XCTAssertEqual(circle[0].b.y,3,accuracy:1e-10)
+        XCTAssertEqual(circle[2].a.y,-2,accuracy:1e-10)
+        XCTAssertEqual(circle[2].a.z,5)
+        p.rotate = false
+        p.sweep = -90
+        let partial = try p.prepared(previous:nil).copies(of:line)
+        XCTAssertEqual(partial[2].b.x,1,accuracy:1e-10)
+        XCTAssertEqual(partial[2].b.y,-2,accuracy:1e-10)
+        p.mode = .path
+        p.rotate = true
+        let path = try p.prepared(previous:nil).copies(of:line)
+        XCTAssertEqual(path[0].a.x,52,accuracy:1e-10)
+        XCTAssertEqual(path[1].b.y,1,accuracy:1e-10)
+        XCTAssertEqual(path[2].b.y,51,accuracy:1e-10)
+        p.vertices = [.zero]
+        XCTAssertThrowsError(try p.prepared(previous:nil).copies(of:line))
+        p.count = Int.max
+        XCTAssertThrowsError(try p.total())
+    }
+
+    func testLinkedArrayLifecycle() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let source = try XCTUnwrap(d.lines.first { $0.kind == "LINE" && $0.layer == "Walls" })
+        let first = try LinePattern(count:5,rows:4).prepared(previous:nil)
+        let next = try LinePattern(count:5,rows:5).prepared(previous:first)
+        XCTAssertEqual(Array(next.ids.prefix(19)),first.ids)
+        var state = History()
+        state.done.append(Edit(source:source.id,pattern:first))
+        state.done.append(Edit(source:source.id,pattern:next))
+        state.redo.append(state.done.removeLast())
+        XCTAssertEqual(try d.replay(state).lines.count,d.lines.count+19)
+        state.done.append(state.redo.removeLast())
+        state.done.append(try Edit(id:source.id,command:"MOVE @120,0"))
+        _ = try await Library.shared.save(state,item:item,source:d)
+        let loaded = try await Library.shared.open(item)
+        XCTAssertEqual(loaded.lines.count,d.lines.count+24)
+        XCTAssertEqual(loaded.owners[next.ids[23]],source.id)
+        let last = try XCTUnwrap(loaded.lines.last)
+        XCTAssertEqual(last.a.x,source.a.x+160,accuracy:1e-8)
+        XCTAssertEqual(last.a.y,source.a.y+40,accuracy:1e-8)
+        do {
+            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
+            XCTFail("Array export must be blocked")
+        } catch is CADFailure {}
+        var deleted = state
+        deleted.done.append(try Edit(id:source.id,command:"ERASE"))
+        XCTAssertThrowsError(try d.replay(deleted))
+        var frozen = next
+        frozen.linked = false
+        state.done.append(Edit(source:source.id,pattern:frozen))
+        state.done.append(try Edit(id:last.id,command:"MOVE @5,0"))
+        let independent = try d.replay(state)
+        XCTAssertTrue(independent.owners.isEmpty)
+        XCTAssertEqual(try XCTUnwrap(independent.lines.last).a.x,last.a.x+5,accuracy:1e-8)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testTrimExtendAndCorners() throws {
         let horizontal = Segment(id:1,layer:"0",kind:"LINE",a:.init(-5,0,0),b:.init(2,0,0))
         let vertical = Segment(id:2,layer:"0",kind:"LINE",a:.init(0,5,0),b:.init(0,-1,0))

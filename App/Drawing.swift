@@ -23,6 +23,8 @@ struct Face {
 final class Drawing {
     var base: [Segment] = []
     var history = History()
+    var patterns: [UInt64:LinePattern] = [:]
+    var owners: [UInt64:UInt64] = [:]
     var lines: [Segment] = []
     var labels: [CADLabel] = []
     var faces: [Face] = []

@@ -23,6 +23,14 @@ struct Edit: Codable {
     var pair: LinePair?
     var tool: LineTool?
     var duplicate: UInt64?
+    var pattern: LinePattern?
+
+    init(source: UInt64, pattern: LinePattern) {
+        id = source
+        self.pattern = pattern
+        x = 0
+        y = 0
+    }
     init(pair: LinePair) {
         self.pair = pair
         id = UInt64.random(in:(1 << 63)...UInt64.max)
@@ -74,6 +82,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
+        guard pattern == nil else { throw CADFailure(reason:"请在项目中重放阵列。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -133,7 +142,18 @@ extension Drawing {
         d.faces = faces
         d.omissions = omissions
         d.warning = warning
-        for edit in next.done { try edit.apply(to:&d.lines) }
+        for edit in next.done {
+            if let pattern = edit.pattern {
+                if pattern.linked { d.patterns[edit.id] = pattern }
+                else {
+                    d.patterns.removeValue(forKey:edit.id)
+                    try d.materialize(pattern,source:edit.id)
+                }
+            } else { try edit.apply(to:&d.lines) }
+        }
+        for id in d.patterns.keys.sorted() {
+            if let pattern = d.patterns[id] { try d.materialize(pattern,source:id) }
+        }
         d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer } + d.faces.map { $0.layer }).sorted()
         d.fit()
         return d

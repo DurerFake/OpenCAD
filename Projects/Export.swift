@@ -95,7 +95,7 @@ extension Library {
         }
         var changed: [UInt64:Segment] = [:]
         for edit in scene.history.done {
-            guard edit.primitive == nil, edit.pair == nil, [.move,.rotate,.scale].contains(edit.tool ?? .move),
+            guard edit.pattern == nil, edit.primitive == nil, edit.pair == nil, [.move,.rotate,.scale].contains(edit.tool ?? .move),
                   let line = scene.lines.first(where:{ $0.id == edit.id && $0.kind == "LINE" }) else {
                 throw CADFailure(reason:"当前版本无法安全写入新增、删除或复制的图元，修改仍保存在本机。")
             }

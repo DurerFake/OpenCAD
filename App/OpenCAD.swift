@@ -113,6 +113,8 @@ struct Viewer: View {
     let item: Project
     @State var drawing: Drawing
     @State private var selected: Segment?
+    @State private var patternSource: Segment?
+    @State private var arrayMode = false
     @State private var pairing = false
     @State private var firstLine: Segment?
     @State private var secondLine: Segment?
@@ -196,13 +198,16 @@ struct Viewer: View {
             } else {
             if moving {
                 Button("取消选线") { moving = false; pairing = false; firstLine = nil }
-                Text(pairing && firstLine != nil ? "选第二条线" : "选择直线").font(.caption)
+                Text(arrayMode ? "选阵列源或成员" : (pairing && firstLine != nil ? "选第二条线" : "选择直线")).font(.caption)
             } else {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
-                    Button("单条直线") { pairing = false; moving = true; ruler = Measurement() }
+                    Button("单条直线") { arrayMode = false; pairing = false; moving = true; ruler = Measurement() }
+                    Button("创建或修改阵列") {
+                        arrayMode = true; pairing = false; moving = true; ruler = Measurement()
+                    }
                     Button("修剪、延伸、倒角、圆角") {
-                        pairing = true; firstLine = nil; moving = true; ruler = Measurement()
+                        arrayMode = false; pairing = true; firstLine = nil; moving = true; ruler = Measurement()
                     }
                 }
             }
@@ -265,7 +270,12 @@ struct Viewer: View {
                         guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden) else {
                             failure = "请点选一条可见的二维直线"; return
                         }
-                        if !pairing { selected = picked }
+                        if arrayMode {
+                            let source = drawing.owners[picked.id] ?? picked.id
+                            patternSource = drawing.lines.first { $0.id == source }
+                        } else if drawing.owners[picked.id] != nil {
+                            failure = "这是关联阵列成员。请编辑源直线，或通过“创建或修改阵列”解除关联。"
+                        } else if !pairing { selected = picked }
                         else if firstLine == nil { firstLine = picked }
                         else if firstLine?.id == picked.id { failure = "请选择另一条直线" }
                         else { secondLine = picked }
@@ -342,6 +352,14 @@ struct Viewer: View {
                 state.done.append(Edit(create:shape))
                 state.redo.removeAll()
                 hidden.remove(shape.layer)
+                save(state)
+            }
+        }
+        .sheet(item:$patternSource,onDismiss:{ moving = false; arrayMode = false }) { line in
+            PatternPanel(source:line,previous:drawing.patterns[line.id]) { edit in
+                var state = drawing.history
+                state.done.append(edit)
+                state.redo.removeAll()
                 save(state)
             }
         }
