@@ -40,6 +40,7 @@ final class Drawing {
     private var activeRGB: UInt32?
     private var activeLayer = "0"
     var base: [Segment] = []
+    var curves = [CircularFeature]()
     var circles = [UInt64:CADCircle]()
     var arcs = [UInt64:CADArc]()
     var baseArcs = [UInt64:CADArc]()
@@ -187,6 +188,7 @@ final class Drawing {
         layers = names.sorted()
     }
     func fit() {
+        indexCurves()
         let d = self
         let initial = d.lines.first?.a ?? d.labels.first?.position ?? d.faces.first?.a
         if let start = initial ?? hatches.first?.bounds.first {

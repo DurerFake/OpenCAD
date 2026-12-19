@@ -1,13 +1,24 @@
 import SwiftUI
 
 enum MeasureMode: String, CaseIterable {
-    case off = "浏览", length = "距离", angle = "角度", area = "面积"
+    case off = "浏览", length = "距离", angle = "角度", area = "面积", curve = "圆弧"
     var limit: Int { self == .length ? 2 : self == .angle ? 3 : Int.max }
 }
 struct Measurement {
     var mode = MeasureMode.off
     var vertices: [SIMD3<Double>] = []
     var hint: String?
+    var snap = SnapKind.endpoint
+    var curve: CircularFeature?
+    mutating func tap(_ point: CGPoint,camera: Camera,drawing: Drawing,size: CGSize,hidden: Set<String>) {
+        if mode == .curve {
+            curve = camera.curve(at:point,in:drawing,size:size,hidden:hidden)
+            hint = curve == nil ? "请点选可见的圆、圆弧或多段线弧段" : nil
+        } else if let p = camera.nearest(point,in:drawing,size:size,hidden:hidden,snap:snap) {
+            select(p)
+        } else if snap == .intersection { hint = "未捕捉到同高交点，请放大后重试" }
+        else { hint = "附近没有可捕捉的" + snap.rawValue }
+    }
     mutating func select(_ p: SIMD3<Double>) {
         hint = nil
         if vertices.count >= mode.limit { vertices.removeAll() }
@@ -15,6 +26,7 @@ struct Measurement {
     }
     var label: String {
         if let hint { return hint }
+        if mode == .curve { return curve?.label ?? "点选圆或弧线，尺寸使用图纸单位" }
         let v = vertices.map { OCPoint(x:$0.x,y:$0.y,z:$0.z) }
         if mode == .length && v.count == 2 {
             return String(format:"%.5g 图纸单位",oc_distance(v[0],v[1]))
@@ -28,8 +40,8 @@ struct Measurement {
             let xy = String(format:"XY 投影 %.6g 平方单位",oc_area(v,Int32(v.count)))
             return area.isFinite ? String(format:"平面面积 %.6g · ",area) + xy : "非共面或退化 · " + xy
         }
-        if mode == .angle { return "依次选取端点、角顶点、端点" }
-        return mode == .area ? "按边界顺序点选顶点，自动闭合" : "点选两个端点，测量空间距离"
+        if mode == .angle { return "依次选取起点、角顶点、终点" }
+        return mode == .area ? "按边界顺序点选顶点，自动闭合" : "点选两点，测量空间距离"
     }
 }
 extension Camera {
@@ -41,7 +53,17 @@ extension Camera {
         return .init(x:size.width/2+offset.width+CGFloat(x*scale),
                      y:size.height/2+offset.height-CGFloat(y*scale))
     }
-    func nearest(_ tap: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>) -> SIMD3<Double>? {
+    func nearest(_ tap: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>,
+                 snap: SnapKind = .endpoint) -> SIMD3<Double>? {
+        measurementHit(tap,in:d,size:size,hidden:hidden,snap:snap)?.point
+    }
+
+    func curve(at tap: CGPoint,in d: Drawing,size: CGSize,hidden: Set<String>) -> CircularFeature? {
+        measurementHit(tap,in:d,size:size,hidden:hidden,snap:nil)?.curve
+    }
+
+    private func measurementHit(_ tap: CGPoint,in d: Drawing,size: CGSize,hidden: Set<String>,
+                                snap: SnapKind?) -> (point:SIMD3<Double>,curve:CircularFeature?)? {
         // Use the same view rotation and normalized depth bias as the Metal shader.
         let sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch)
         let scale = Double(min(size.width,size.height))*0.86*zoom
@@ -57,34 +79,86 @@ extension Camera {
         struct Candidate {
             let model, view: Point
             let distance: Double
+            let curve: CircularFeature?
         }
         var candidates = [Int:Candidate]()
-        func add(_ v: Point) {
+        func add(_ v: Point,_ curve: CircularFeature? = nil) {
             let q = project(v)
             let distance = q.x*q.x+q.y*q.y
             guard distance < 24*24, q.z.isFinite else { return }
             let key = Int((q.y*2).rounded())*100+Int((q.x*2).rounded())
             if let old = candidates[key], old.view.z > q.z ||
                 (old.view.z == q.z && old.distance <= distance) { return }
-            candidates[key] = Candidate(model:v,view:q,distance:distance)
+            candidates[key] = Candidate(model:v,view:q,distance:distance,curve:curve)
         }
-        let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"]
-        for shape in d.polylines.values where !hidden.contains(shape.layer) {
-            for v in shape.vertices { add(Point(v.point.x,v.point.y,shape.z)) }
+        var nearby = [SnapGeometry]()
+        func closest(_ edge: Segment) -> Point? {
+            let a = project(edge.a), b = project(edge.b)
+            guard min(a.x,b.x) <= 24, max(a.x,b.x) >= -24,
+                  min(a.y,b.y) <= 24, max(a.y,b.y) >= -24 else { return nil }
+            let delta = b-a
+            let length = delta.x*delta.x+delta.y*delta.y
+            let t = length < 1e-16 ? (b.z > a.z ? 1.0 : 0.0) :
+                min(1,max(0,-(a.x*delta.x+a.y*delta.y)/length))
+            let p = a+delta*t
+            guard p.x*p.x+p.y*p.y < 24*24 else { return nil }
+            return edge.a+(edge.b-edge.a)*t
         }
-        for line in d.lines where d.visible(line.layer,block:line.block,hidden:hidden) {
-            guard kinds.contains(line.kind) else { continue }
-            add(line.a)
-            add(line.b)
+        for feature in d.curves where !hidden.contains(feature.layer) {
+            switch snap {
+            case .center: add(feature.center)
+            case .quadrant: feature.quadrants { add($0) }
+            case .midpoint: if !feature.closed { add(feature.point(0.5)) }
+            case .endpoint:
+                if !feature.closed && d.polylines[feature.id] == nil {
+                    add(feature.point(0))
+                    add(feature.point(1))
+                }
+            case .intersection:
+                if feature.range.contains(where:{ closest(d.lines[$0]) != nil }) {
+                    nearby.append(.curve(feature))
+                }
+            case nil:
+                for i in feature.range {
+                    if let p = closest(d.lines[i]) { add(p,feature) }
+                }
+            }
+        }
+        if snap == .intersection {
+            let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","POLYLINE_2D"]
+            for line in d.lines where kinds.contains(line.kind) && line.a.z == line.b.z &&
+                d.visible(line.layer,block:line.block,hidden:hidden) && closest(line) != nil {
+                nearby.append(.segment(line.a,line.b))
+            }
+            // Bound the quadratic pair pass on very dense drawings.
+            guard nearby.count <= 512 else { return nil }
+            for i in nearby.indices {
+                for j in 0..<i { nearby[i].intersections(with:nearby[j]) { add($0) } }
+            }
+        }
+        if snap == .endpoint || snap == .midpoint {
+            let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"]
+            for shape in d.polylines.values where !hidden.contains(shape.layer) {
+                for (i,v) in shape.vertices.enumerated() {
+                    if snap == .endpoint { add(Point(v.point.x,v.point.y,shape.z)) }
+                    else if i < shape.edgeCount && abs(v.bulge) < 1e-12 {
+                        let p = v.point*0.5 + shape.vertices[(i+1)%shape.vertices.count].point*0.5
+                        add(Point(p.x,p.y,shape.z))
+                    }
+                }
+            }
+            for line in d.lines where kinds.contains(line.kind) && d.polylines[line.id] == nil &&
+                    d.visible(line.layer,block:line.block,hidden:hidden) {
+                if snap == .endpoint { add(line.a); add(line.b) }
+                else { add(line.a*0.5 + line.b*0.5) }
+            }
         }
         var triangles = [(Point,Point,Point,Double)]()
         for face in d.faces where d.visible(face.layer,block:face.block,hidden:hidden) {
             let a = project(face.a), b = project(face.b), c = project(face.c)
             guard min(a.x,b.x,c.x) <= 24, max(a.x,b.x,c.x) >= -24,
                   min(a.y,b.y,c.y) <= 24, max(a.y,b.y,c.y) >= -24 else { continue }
-            add(face.a)
-            add(face.b)
-            add(face.c)
+            if snap == .endpoint { add(face.a); add(face.b); add(face.c) }
             let u = b-a, v = c-a
             let det = u.x*v.y-u.y*v.x
             if abs(det) > 1e-12 { triangles.append((a,u,v,det)) }
@@ -101,7 +175,7 @@ extension Camera {
                     continue outer
                 }
             }
-            return candidate.model
+            return (candidate.model,candidate.curve)
         }
         return nil
     }
@@ -112,6 +186,29 @@ struct Ruler: View {
     let value: Measurement
     var body: some View {
         Canvas { context,size in
+            if let curve = value.curve {
+                func project(_ p: SIMD3<Double>) -> CGPoint { camera.screen(p,in:drawing,size:size) }
+                var outline = Path()
+                for i in curve.range where drawing.lines.indices.contains(i) {
+                    let segment = drawing.lines[i]
+                    outline.move(to:project(segment.a))
+                    outline.addLine(to:project(segment.b))
+                }
+                context.stroke(outline,with:.color(.yellow),lineWidth:3)
+                let center = project(curve.center)
+                var radii = Path()
+                radii.move(to:project(curve.point(0)))
+                radii.addLine(to:center)
+                radii.addLine(to:project(curve.point(curve.closed ? 0.5 : 1)))
+                context.stroke(radii,with:.color(.yellow),style:StrokeStyle(lineWidth:1.5,dash:[5,3]))
+                var marker = Path()
+                marker.move(to:.init(x:center.x-7,y:center.y))
+                marker.addLine(to:.init(x:center.x+7,y:center.y))
+                marker.move(to:.init(x:center.x,y:center.y-7))
+                marker.addLine(to:.init(x:center.x,y:center.y+7))
+                context.stroke(marker,with:.color(.yellow),lineWidth:2)
+                return
+            }
             let points = value.vertices.map { camera.screen($0,in:drawing,size:size) }
             guard let first = points.first else { return }
             var path = Path()

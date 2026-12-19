@@ -432,6 +432,95 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testCurveMeasurementOnBothFormats() async throws {
+        let size = CGSize(width:390,height:640)
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (_,drawing) = try await Library.shared.importFile(url)
+            for view in [StandardView.top,.iso] {
+                let camera = view.camera.fitted(drawing,hidden:["Model"],size:size)
+                func tap(_ point: SIMD3<Double>) -> CGPoint { camera.screen(point,in:drawing,size:size) }
+                var ruler = Measurement(mode:.curve)
+                ruler.tap(tap(.init(81,70,0)),camera:camera,drawing:drawing,size:size,hidden:["Model"])
+                let circle = try XCTUnwrap(ruler.curve)
+                XCTAssertTrue(circle.closed)
+                XCTAssertEqual(circle.center,.init(75,70,0))
+                XCTAssertEqual(circle.diameter,12)
+                XCTAssertEqual(circle.length,12 * .pi,accuracy:1e-9)
+                XCTAssertEqual(circle.area,36 * .pi,accuracy:1e-9)
+                XCTAssertTrue(ruler.label.contains("周长"))
+                ruler.tap(tap(.init(48,60,0)),camera:camera,drawing:drawing,size:size,hidden:["Model"])
+                let arc = try XCTUnwrap(ruler.curve)
+                XCTAssertEqual(arc.radius,18)
+                XCTAssertEqual(arc.length,9 * .pi,accuracy:1e-9)
+                XCTAssertEqual(arc.degrees,90,accuracy:1e-9)
+                XCTAssertTrue(ruler.label.contains("扇形面积"))
+                XCTAssertNil(camera.curve(at:tap(.init(81,70,0)),in:drawing,size:size,hidden:["Symbols"]))
+                XCTAssertEqual(camera.nearest(tap(.init(75,70,0)),in:drawing,size:size,hidden:["Model"],snap:.center),circle.center)
+            }
+        }
+    }
+
+    func testCurveSnapsAndOcclusion() throws {
+        let size = CGSize(width:390,height:620)
+        let camera = Camera()
+        let arc = Edit(create:try Primitive("ARC 0,0 10 315 45",layer:"a"))
+        let line = Edit(create:try Primitive("LINE -4,-5 4,-5",layer:"b"))
+        let d = try Drawing().replay(History(done:[arc,line]))
+        func tap(_ p: SIMD3<Double>) -> CGPoint { camera.screen(p,in:d,size:size) }
+        let right = SIMD3<Double>(10,0,0)
+        XCTAssertEqual(camera.nearest(tap(right),in:d,size:size,hidden:[],snap:.quadrant),right)
+        XCTAssertNil(camera.nearest(tap(.init(0,10,0)),in:d,size:size,hidden:[],snap:.quadrant))
+        XCTAssertNil(camera.nearest(tap(right),in:d,size:size,hidden:[],snap:.endpoint))
+        let mid = try XCTUnwrap(camera.nearest(tap(right),in:d,size:size,hidden:[],snap:.midpoint))
+        XCTAssertLessThan(simd_distance(mid,right),1e-10)
+        var length = Measurement(mode:.length,snap:.center)
+        length.tap(tap(.zero),camera:camera,drawing:d,size:size,hidden:[])
+        length.snap = .midpoint
+        length.tap(tap(.init(0,-5,0)),camera:camera,drawing:d,size:size,hidden:[])
+        XCTAssertEqual(length.vertices,[.zero,.init(0,-5,0)])
+        XCTAssertTrue(length.label.hasPrefix("5 "))
+        d.faces = [Face(layer:"cover",a:.init(-30,-20,1),b:.init(40,-20,1),c:.init(0,40,1))]
+        XCTAssertNil(camera.curve(at:tap(right),in:d,size:size,hidden:[]))
+        XCTAssertNil(camera.nearest(tap(.zero),in:d,size:size,hidden:[],snap:.center))
+        XCTAssertEqual(camera.curve(at:tap(right),in:d,size:size,hidden:["cover"])?.id,arc.id)
+        let poly = try Polyline.parse("PLINE 0,0,-1 10,0,1 20,0 30,0",layer:"path")
+        let drawing = try Drawing().replay(History(done:[Edit(poly:PolyChange(remove:[],add:[poly]))]))
+        XCTAssertEqual(drawing.curves.count,2)
+        for p in [SIMD3<Double>(5,5,0),.init(15,-5,0)] {
+            let pos = camera.screen(p,in:drawing,size:size)
+            let part = try XCTUnwrap(camera.curve(at:pos,in:drawing,size:size,hidden:[]))
+            XCTAssertEqual(part.length,5 * .pi,accuracy:1e-10)
+            XCTAssertLessThan(simd_distance(part.point(0.5),p),1e-10)
+            XCTAssertEqual(camera.nearest(pos,in:drawing,size:size,hidden:[],snap:.quadrant),p)
+            XCTAssertNil(camera.nearest(pos,in:drawing,size:size,hidden:[],snap:.endpoint))
+        }
+    }
+
+    func testPlanarIntersectionSnaps() throws {
+        let camera = Camera()
+        let size = CGSize(width:390,height:610)
+        let commands = ["CIRCLE 0,0 5","CIRCLE 6,0 5","LINE -10,0 10,0","LINE 0,-10 0,10"]
+        let edits = try commands.enumerated().map { Edit(create:try Primitive($0.element,layer:String($0.offset))) }
+        let d = try Drawing().replay(History(done:edits))
+        func snap(_ point: SIMD3<Double>,_ hidden: Set<String> = []) -> SIMD3<Double>? {
+            camera.nearest(camera.screen(point,in:d,size:size),in:d,size:size,hidden:hidden,snap:.intersection)
+        }
+        for p in [SIMD3<Double>.zero,.init(3,4,0),.init(3,-4,0),.init(-5,0,0),.init(0,5,0)] {
+            XCTAssertLessThan(simd_distance(try XCTUnwrap(snap(p)),p),1e-10)
+        }
+        XCTAssertNil(snap(.init(3,4,0),["0"]))
+        let segment = SnapGeometry.segment(.init(0,-5,0),.init(0,5,0))
+        segment.intersections(with:.segment(.init(-5,0,2),.init(5,0,2))) { _ in XCTFail("Projected crossing") }
+        segment.intersections(with:.segment(.init(1,0,0),.init(5,0,0))) { _ in XCTFail("Outside segment") }
+        let arc = Edit(create:try Primitive("ARC 0,0 5 -45 45",layer:"a"))
+        let result = try d.replay(History(done:[arc,edits[2]]))
+        let feature = try XCTUnwrap(result.curves.first)
+        var matches = [SIMD3<Double>]()
+        SnapGeometry.curve(feature).intersections(with:.segment(.init(-10,0,0),.init(10,0,0))) { matches.append($0) }
+        XCTAssertEqual(matches,[.init(5,0,0)])
+    }
+
     func testVisibleSnapsAndSlopedArea() throws {
         let d = Drawing()
         let size = CGSize(width:390,height:600)

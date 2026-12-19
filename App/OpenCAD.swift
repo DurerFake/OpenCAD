@@ -342,9 +342,7 @@ struct Viewer: View {
                         return
                     }
                     guard ruler.mode != .off else { return }
-                    if let p = camera.nearest(point,in:drawing,size:proxy.size,hidden:hidden) {
-                        ruler.select(p)
-                    } else { ruler.hint = "附近没有可捕捉的端点" }
+                    ruler.tap(point,camera:camera,drawing:drawing,size:proxy.size,hidden:hidden)
                 }
                 .overlay {
                     if drawing.lines.isEmpty && drawing.labels.isEmpty && drawing.faces.isEmpty && drawing.hatches.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
@@ -358,11 +356,7 @@ struct Viewer: View {
                 }
             }
             if ruler.mode != .off {
-                HStack {
-                    Text(ruler.label).font(.footnote.monospacedDigit())
-                    Spacer()
-                    Button("清除") { ruler = Measurement(mode:ruler.mode) }
-                }.padding(.horizontal).padding(.top,8)
+                MeasurementBar(ruler:$ruler)
             }
             editBar
             if pen == nil {
