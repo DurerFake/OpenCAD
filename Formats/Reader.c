@@ -32,6 +32,7 @@ typedef struct {
     unsigned depth, objects;
     int dimension;
     OCCircleVisitor circle;
+    OCArcVisitor curve;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -280,6 +281,8 @@ static void geometry(Sink *s, Dwg_Object *o) {
     case DWG_TYPE_ARC: {
         Dwg_Entity_ARC *p=e->tio.ARC;
         if (!p || !PLANAR(p)) break;
+        if(s->curve && !s->depth && !s->dimension)
+            s->curve(s->context,s->id,POINT(p->center),p->radius,p->start_angle,p->end_angle);
         double sweep=p->end_angle-p->start_angle;
         arc(s,POINT(p->center),p->radius,p->start_angle,sweep<0?sweep+tau:sweep); return;
     }
@@ -388,10 +391,10 @@ static void geometry(Sink *s, Dwg_Object *o) {
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
-    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL,NULL);
+    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL,NULL,NULL);
 }
 static void layer_table(Sink *,Dwg_Data *);
-int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle) {
+int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
@@ -399,6 +402,7 @@ int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, 
     Sink s={context,visit,0,NULL,NULL,1000000,label,
             d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill,style,0xffffff,0xffffff};
     s.circle=circle;
+    s.curve=curve;
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;

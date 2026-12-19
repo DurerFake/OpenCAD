@@ -39,7 +39,8 @@ typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);
 // Bit 32 identifies a table entry, including unused layers.
 typedef void (*OCStyleVisitor)(void *, const char *, uint32_t, uint32_t, unsigned);
 typedef void (*OCCircleVisitor)(void *, uint64_t, OCPoint center, double radius);
-int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor);
+typedef void (*OCArcVisitor)(void *, uint64_t, OCPoint center, double radius, double start, double end);
+int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);

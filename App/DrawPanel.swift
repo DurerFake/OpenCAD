@@ -7,10 +7,22 @@ struct DrawPanel: View {
     @State private var layer = "0"
     @State private var start = ""
     @State private var end = ""
+    @State private var threePoints = false
+    @State private var startAngle = ""
+    @State private var endAngle = ""
+    @State private var through = ""
     @State private var command = ""
     @State private var manual = false
     @Environment(\.dismiss) private var close
-    private var text: String { manual ? command : "\(kind.rawValue) \(start) \(end)" }
+    private var text: String {
+        if manual { return command }
+        if kind == .arc {
+            if threePoints { return "ARC \(start) \(through) \(end)" }
+            return "ARC \(start) \(end) \(startAngle) \(endAngle)"
+        }
+        return "\(kind.rawValue) \(start) \(end)"
+    }
+    private var radial: Bool { kind == .circle || (kind == .arc && !threePoints) }
     var body: some View {
         NavigationStack {
             Form {
@@ -35,11 +47,26 @@ struct DrawPanel: View {
                             command = "PLINE 0,0 100,0 100,50 C"
                             manual = true
                         }
-                        TextField(kind == .circle ? "圆心 x,y" : "起点 x,y",text:$start).keyboardType(.numbersAndPunctuation)
-                        TextField(kind == .circle ? "半径" : "终点 x,y 或 @dx,dy",text:$end).keyboardType(.numbersAndPunctuation)
+                        if kind == .arc {
+                            Picker("画弧方式",selection:$threePoints) {
+                                Text("圆心与角度").tag(false)
+                                Text("三点").tag(true)
+                            }.onChange(of:threePoints) { _ in end = "" }
+                        }
+                        TextField(radial ? "圆心 x,y" : "起点 x,y",text:$start).keyboardType(.numbersAndPunctuation)
+                        if kind == .arc && threePoints {
+                            TextField("经过点 x,y",text:$through).keyboardType(.numbersAndPunctuation)
+                        }
+                        TextField(radial ? "半径" : (kind == .arc ? "终点 x,y" : "终点 x,y 或 @dx,dy"),text:$end)
+                            .keyboardType(.numbersAndPunctuation)
+                        if kind == .arc && !threePoints {
+                            TextField("起始角（度）",text:$startAngle).keyboardType(.numbersAndPunctuation)
+                            TextField("终止角（度）",text:$endAngle).keyboardType(.numbersAndPunctuation)
+                            Text("从正 X 轴起算，逆时针绘制。").font(.caption)
+                        }
                     }
                 } footer: {
-                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，末尾 C 表示闭合。").font(.caption.monospaced())
+                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，末尾 C 表示闭合。").font(.caption.monospaced())
                 }
                 if let primitive = try? Primitive(text,layer:layer) {
                     Section("预览") {

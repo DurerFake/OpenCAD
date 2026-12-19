@@ -81,6 +81,9 @@ static void emit(void *ctx,uint64_t id,const char *kind,const char *layer,const 
         ++segments;
     } else ++unsupported;
 }
+static void curve(void *ctx,uint64_t id,OCPoint center,double radius,double start,double end){
+    if(strstr((const char*)ctx,"Arc.dwg")) assert(id && radius>0 && isfinite(center.x+center.y+start+end));
+}
 static void circle(void *ctx,uint64_t id,OCPoint center,double radius){
     assert(radius>0 && isfinite(radius));
     if(strstr((const char*)ctx,"Studio.")) assert(id && isfinite(center.x+center.y+center.z));
@@ -111,7 +114,7 @@ int main(int argc,char **argv){
         fills=0;
         dimensionEdges=dimensionLabels=0;
         styles=unusedLayer=0;
-        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle);
+        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
         if(strstr(argv[i],"Dimensions.")) assert(dimensionEdges==28 && dimensionLabels==7 && faces==5 && !unsupported);

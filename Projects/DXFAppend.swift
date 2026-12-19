@@ -10,6 +10,7 @@ enum DXFAppend {
 
     static func write(_ data: Data, additions: [Segment], parents: [UInt64:UInt64],
                       paths: [UInt64:Polyline] = [:], circles: [UInt64:CADCircle] = [:],
+                      arcs: [UInt64:CADArc] = [:],
                       created: Set<UInt64> = [], newLayers: Set<String> = []) throws -> Output {
         if additions.isEmpty { return Output(data:data,handles:[:]) }
         let invalid = CADFailure(reason:"无法确认图元属性、模型空间或新编号安全，未导出副本。")
@@ -116,6 +117,7 @@ enum DXFAppend {
             } else if !created.contains(line.id) { throw invalid }
             let kind: String
             if paths[line.id] != nil { kind = "LWPOLYLINE" }
+            else if arcs[line.id] != nil { kind = "ARC" }
             else if circles[line.id] != nil { kind = "CIRCLE" }
             else { kind = "LINE" }
             let header = ["  0",kind,"  5",String(handle,radix:16,uppercase:true),
@@ -135,6 +137,12 @@ enum DXFAppend {
                     write([" 10",String(v.point.x)," 20",String(v.point.y)," 40",String(v.start),
                            " 41",String(v.end)," 42",String(v.bulge)])
                 }
+            } else if let arc = arcs[line.id] {
+                guard line.kind == "ARC", arc.radius.isFinite, arc.radius > 0,
+                      arc.sweep > 0, (0..<3).allSatisfy({ arc.center[$0].isFinite }) else { throw invalid }
+                write(["100","AcDbCircle"," 10",String(arc.center.x)," 20",String(arc.center.y),
+                       " 30",String(arc.center.z)," 40",String(arc.radius),
+                       "100","AcDbArc"," 50",String(arc.start * 180 / .pi)," 51",String(arc.end * 180 / .pi)])
             } else if let c = circles[line.id] {
                 guard line.kind == "CIRCLE", c.radius > 0, c.radius.isFinite,
                       (0..<3).allSatisfy({ c.center[$0].isFinite }) else { throw invalid }

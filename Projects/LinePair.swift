@@ -21,7 +21,8 @@ struct LinePair: Codable {
     let amount: Double
 
     // The chosen endpoint moves. Orient both lines from their fixed end.
-    func apply(to lines: inout [Segment], newID: UInt64) throws {
+    @discardableResult
+    func apply(to lines: inout [Segment], newID: UInt64) throws -> CADArc? {
         let invalid = CADFailure(reason:"两条直线无法按当前端点和参数相交，请调整选点或距离。")
         let left = lines.indices.filter { lines[$0].id == first }
         let right = lines.indices.filter { lines[$0].id == second }
@@ -43,7 +44,7 @@ struct LinePair: Codable {
         if !tool.corner {
             guard u >= 0, u <= 1, t > 0, tool == .trim ? t < 1 : t > 1 else { throw invalid }
             lines[i] = replace(a,firstStart,v)
-            return
+            return nil
         }
         guard amount.isFinite, amount > 0, t > 0, u > 0, !lines.contains(where:{ $0.id == newID }) else { throw invalid }
         let x = simd_normalize(p-v), y = simd_normalize(r-v)
@@ -61,6 +62,9 @@ struct LinePair: Codable {
             let angle = atan2(start.y,start.x)
             let sweep = atan2(start.x*end.y-start.y*end.x,simd_dot(start,end))
             guard center.x.isFinite, center.y.isFinite, sweep.isFinite else { throw invalid }
+            let last = atan2(end.y,end.x)
+            let curve = try CADArc(center:center,radius:amount,
+                                   start:sweep > 0 ? angle : last,end:sweep > 0 ? last : angle)
             var previous = from
             for step in 1...48 {
                 let z = angle + sweep*Double(step)/48
@@ -68,6 +72,8 @@ struct LinePair: Codable {
                 lines.append(Segment(id:newID,layer:a.layer,kind:"ARC",a:previous,b:next))
                 previous = next
             }
+            return curve
         }
+        return nil
     }
 }

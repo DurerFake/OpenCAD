@@ -181,13 +181,13 @@ extension Library {
                 continue
             }
             if let pair = edit.pair {
-                guard ext == "dxf", pair.tool != .round else { throw unsupported }
+                guard ext == "dxf" else { throw unsupported }
                 let affected = pair.tool.corner ? [pair.first,pair.second] : [pair.first]
                 for id in affected where !created.contains(id) && parents[id] == nil {
                     guard let line = scene.lines.first(where:{ $0.id == id && $0.kind == "LINE" }) else { throw unsupported }
                     changed[id] = line
                 }
-                if pair.tool == .bevel { created.insert(edit.id) }
+                if pair.tool.corner { created.insert(edit.id) }
                 continue
             }
             if created.contains(edit.id) || parents[edit.id] != nil {
@@ -209,6 +209,7 @@ extension Library {
             (created.contains(line.id) || parents[line.id] != nil) && seen.insert(line.id).inserted
         }
         let newPaths = scene.polylines.filter { created.contains($0.key) }
+        let newArcs = scene.arcs.filter { created.contains($0.key) }
         let newCircles = scene.circles.filter { created.contains($0.key) }
         if (!changed.isEmpty || !shapes.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
@@ -231,7 +232,7 @@ extension Library {
             let paths = try DXFPolyline.patch(updated,shapes:geometry)
             let newLayers = Set(properties.filter { $0.create }.map { $0.layer })
             let appended = try DXFAppend.write(paths,additions:additions,parents:parents,
-                                               paths:newPaths,circles:newCircles,created:created,newLayers:newLayers)
+                                               paths:newPaths,circles:newCircles,arcs:newArcs,created:created,newLayers:newLayers)
             handles = appended.handles
             if !properties.isEmpty {
                 for line in additions where line.rgb != nil {
@@ -248,13 +249,16 @@ extension Library {
         // original vertices and arc parameters directly, not tessellation order.
         var expectedPaths = scene.polylines
         var expectedCircles = scene.circles
-        let analytic = Set(newPaths.keys).union(newCircles.keys)
+        var expectedArcs = scene.arcs
+        let analytic = Set(newPaths.keys).union(newCircles.keys).union(newArcs.keys)
         var mapped = Set<UInt64>()
         for id in analytic {
             guard let handle = handles[id], mapped.insert(handle).inserted else { throw unsupported }
             if var path = expectedPaths.removeValue(forKey:id) {
                 path.id = handle
                 expectedPaths[handle] = path
+            } else if let arc = expectedArcs.removeValue(forKey:id) {
+                expectedArcs[handle] = arc
             } else if let circle = expectedCircles.removeValue(forKey:id) {
                 expectedCircles[handle] = circle
             } else { throw unsupported }
@@ -272,6 +276,10 @@ extension Library {
         guard check.layerInfo == scene.layerInfo else { throw mismatch("图层颜色或状态") }
         guard check.polylines == expectedPaths else { throw mismatch("多段线") }
         guard check.circles == expectedCircles else { throw mismatch("圆心或半径") }
+        guard check.arcs.count == expectedArcs.count else { throw mismatch("圆弧数量") }
+        for (handle,arc) in expectedArcs {
+            guard let other = check.arcs[handle], arc.matches(other) else { throw mismatch("圆弧参数") }
+        }
         var styles = [UInt64:Segment]()
         for line in additions where analytic.contains(line.id) {
             guard let handle = handles[line.id] else { throw unsupported }

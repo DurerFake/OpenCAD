@@ -700,6 +700,64 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testArcCommandsAndExport() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let short = Edit(create:try Primitive("ARC 0,0 10 -45 45",layer:"Walls"))
+        let long = Edit(create:try Primitive("ARC 10,0 0,10 0,-10",layer:"Walls"))
+        let state = History(done:[short,long])
+        _ = try await Library.shared.save(state,item:item,source:d)
+        let loaded = try await Library.shared.open(item)
+        let first = try XCTUnwrap(loaded.arcs[short.id])
+        let second = try XCTUnwrap(loaded.arcs[long.id])
+        XCTAssertEqual(first.sweep,.pi/2,accuracy:1e-12)
+        XCTAssertEqual(first.point(0.5).x,10,accuracy:1e-12)
+        XCTAssertEqual(second.sweep,1.5 * .pi,accuracy:1e-12)
+        XCTAssertEqual(second.point(1.0/3).y,10,accuracy:1e-12)
+        let reversed = try XCTUnwrap(Primitive("ARC 0,-10 0,10 10,0",layer:"Walls").arc)
+        XCTAssertTrue(second.matches(reversed))
+        let copy = try await Library.shared.export(item,scene:loaded,target:"dxf")
+        let text = String(decoding:copy.bytes,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        let digest = SHA256.hash(data:Data(text.utf8)).map { String(format:"%02x",$0) }.joined()
+        XCTAssertEqual(digest,"92e12997da8a7e613ab29068522df7c65b76cab3d77cd012387592d8979a6012")
+        let undone = try loaded.replay(History(done:[short],redo:[long]))
+        XCTAssertNil(undone.arcs[long.id])
+        XCTAssertEqual(try undone.replay(state).arcs,loaded.arcs)
+        for command in ["ARC 1,1 2,2 3,3","ARC 1,0 1,0 0,1","ARC 0,0 -1 0 90",
+                        "ARC 0,0 10 0 360","ARC 0,0 1 nan 90","ARC 0,0 1 90"] {
+            XCTAssertThrowsError(try Primitive(command,layer:"Walls"),command)
+        }
+    }
+
+    func testFilletExportBothPickOrders() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let h = Edit(create:try Primitive("LINE 0,0 10,0",layer:"Walls"))
+        let v = Edit(create:try Primitive("LINE 10,0 10,10",layer:"Walls"))
+        for swap in [false,true] {
+            let pair = LinePair(first:swap ? v.id : h.id,second:swap ? h.id : v.id,
+                                firstStart:swap,secondStart:!swap,tool:.round,amount:2)
+            let corner = Edit(pair:pair)
+            let edited = try d.replay(History(done:[h,v,corner]))
+            let copy = try await Library.shared.export(item,scene:edited,target:"dxf")
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
+            defer { try? FileManager.default.removeItem(at:file) }
+            try copy.bytes.write(to:file)
+            let read = try Drawing.load(file)
+            let curve = try XCTUnwrap(read.arcs.first { d.arcs[$0.key] == nil }?.value)
+            XCTAssertEqual(curve.sweep,.pi/2,accuracy:1e-12)
+            XCTAssertEqual(curve.radius,2)
+            XCTAssertEqual(curve.center.x,8,accuracy:1e-12)
+            XCTAssertEqual(curve.center.y,2,accuracy:1e-12)
+            let a = try XCTUnwrap(read.lines.first { $0.kind == "LINE" && $0.a == .zero && $0.layer == "Walls" && $0.id >= 0x49 })
+            let b = try XCTUnwrap(read.lines.first { $0.kind == "LINE" && $0.b == .init(10,10,0) && $0.id >= 0x49 })
+            XCTAssertLessThan(simd_distance(curve.point(0),a.b),1e-12)
+            XCTAssertLessThan(simd_distance(curve.point(1),b.a),1e-12)
+            XCTAssertEqual(simd_dot(a.b-curve.center,a.b-a.a),0,accuracy:1e-11)
+            XCTAssertEqual(simd_dot(b.a-curve.center,b.b-b.a),0,accuracy:1e-11)
+        }
+    }
+
     func testNativeGeometryExport() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

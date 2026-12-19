@@ -178,6 +178,8 @@ extension Drawing {
     func replay(_ next: History) throws -> Drawing {
         let d = Drawing()
         d.base = base
+        d.arcs = baseArcs
+        d.baseArcs = baseArcs
         d.baseCircles = baseCircles
         d.circles = baseCircles
         d.baseLayerInfo = baseLayerInfo
@@ -206,6 +208,12 @@ extension Drawing {
                 d.hatchSpecs[hatch.boundary] = hatch.spec
             } else if let poly = edit.poly {
                 try d.replacePolylines(poly)
+            } else if let pair = edit.pair {
+                if let arc = try pair.apply(to:&d.lines,newID:edit.id) { d.arcs[edit.id] = arc }
+            } else if let shape = edit.primitive, shape.kind == .arc {
+                guard let arc = shape.arc else { throw CADArc.invalid }
+                try edit.apply(to:&d.lines)
+                d.arcs[edit.id] = arc
             } else if let shape = edit.primitive, shape.kind == .circle {
                 try edit.apply(to:&d.lines)
                 d.circles[edit.id] = CADCircle(center:.init(shape.first.x,shape.first.y,0),radius:shape.radius)
