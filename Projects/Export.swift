@@ -125,6 +125,9 @@ extension Library {
         var parents: [UInt64:UInt64] = [:]
         var shapes: [UInt64:Polyline] = [:]
         for edit in scene.history.done {
+            guard edit.properties == nil else {
+                throw CADFailure(reason:"图层和对象属性修改仅保存在本机，已阻止不完整导出。")
+            }
             if edit.dimension != nil {
                 guard scene.dimensions.isEmpty else {
                     throw CADFailure(reason:"无法安全写入尺寸关联，已保留本地工作副本。")

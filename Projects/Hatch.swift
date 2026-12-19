@@ -85,6 +85,7 @@ struct Hatch {
     static var invalid: CADFailure { CADFailure(reason:"请检查填充边界、孔洞、间距和图案参数。") }
     static var dense: CADFailure { CADFailure(reason:"填充过密或边界过复杂，请增大间距或简化边界。") }
     let layer: String
+    var followsLayer = false
     var original: ImportedFill?
     let bounds: [SIMD3<Double>]
     var triangles = [SIMD4<Double>]()
@@ -270,7 +271,8 @@ extension Drawing {
             h.firstRGB = source.firstRGB
             h.lastRGB = source.lastRGB
         } else if source.gradient == 0 {
-            h.firstRGB = rgb ?? 0x39b7a6
+            h.followsLayer = rgb == nil
+            h.firstRGB = rgb ?? layerInfo[layer]?.rgb ?? 0x39b7a6
             h.lastRGB = h.firstRGB
         }
         guard let outer = paths.first else { throw Hatch.invalid }
@@ -293,7 +295,14 @@ extension Drawing {
             if let source = fill.original, let spec = pending.removeValue(forKey:source.id) {
                 guard polylines[source.id] == nil, spec.holes == source.spec.holes else { throw Hatch.invalid }
                 try addHatch(spec.build(source.outer,in:source.loops))
-            } else { try addHatch(fill) }
+            } else {
+                var current = fill
+                if fill.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {
+                    current.firstRGB = rgb
+                    current.lastRGB = rgb
+                }
+                try addHatch(current)
+            }
         }
         for key in pending.keys.sorted() {
             guard let path = polylines[key], path.closed, let spec = hatchSpecs[key] else {

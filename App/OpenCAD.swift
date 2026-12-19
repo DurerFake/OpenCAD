@@ -115,6 +115,7 @@ struct Viewer: View {
     @Environment(\.dismiss) private var close
     let item: Project
     @State var drawing: Drawing
+    @State private var propertyTarget: PropertyTarget?
     @State private var selected: Segment?
     @State private var patternSource: Segment?
     @State private var blockSource: Segment?
@@ -220,6 +221,8 @@ struct Viewer: View {
             } else {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
+                    Button("图层管理") { propertyTarget = PropertyTarget(line:nil) }
+                    Button("对象属性") { pick(.properties) }
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("直线尺寸标注") { pick(.dimension) }
@@ -317,7 +320,9 @@ struct Viewer: View {
                             failure = "所选对象或所属图块位于锁定图层，可查看和测量。"
                             return
                         }
-                        if picking == .dimension {
+                        if picking == .properties {
+                            propertyTarget = PropertyTarget(line:picked)
+                        } else if picking == .dimension {
                             dimensionSource = picked
                         } else if picking == .hatch {
                             hatchSource = drawing.polylines[picked.id]
@@ -423,6 +428,15 @@ struct Viewer: View {
         .fileExporter(isPresented:$exporting,document:exportCopy,contentType:.data,defaultFilename:exportName) { result in
             exportCopy = nil
             if case let .failure(error) = result { failure = error.localizedDescription }
+        }
+        .sheet(item:$propertyTarget,onDismiss:{ pick(nil) }) { target in
+            PropertiesPanel(drawing:drawing,line:target.line) { change in
+                var state = drawing.history
+                state.done.append(Edit(properties:change))
+                state.redo.removeAll()
+                if change.object != nil || change.create { hidden.remove(change.layer) }
+                save(state)
+            }
         }
         .sheet(isPresented:$adding) {
             DrawPanel(layers:drawing.layers) { edit,layer in

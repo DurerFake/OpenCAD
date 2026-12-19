@@ -29,6 +29,49 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(camera.model(point,in:d,size:size).x,510,accuracy:1e-8)
     }
 
+    func testPropertyHistory() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let line = try XCTUnwrap(d.lines.first { $0.layer == "Walls" })
+        let create = Edit(properties:PropertyChange(layer:"校核",rgb:0x22aa77,create:true))
+        let move = Edit(properties:PropertyChange(object:line.id,layer:"校核",rgb:0x22aa77))
+        let lock = Edit(properties:PropertyChange(layer:"校核",rgb:0x113355,locked:true))
+        var history = History(done:[create,move,lock])
+        _ = try await Library.shared.save(history,item:item,source:d)
+        let loaded = try await Library.shared.open(item)
+        XCTAssertTrue(loaded.layers.contains("校核"))
+        XCTAssertFalse(loaded.editable("校核"))
+        XCTAssertEqual(loaded.layerInfo["校核"]?.rgb,0x113355)
+        XCTAssertEqual(loaded.lines.first { $0.id == line.id }?.rgb,0x22aa77)
+        var invalid = history
+        invalid.done.append(try Edit(id:line.id,command:"MOVE @1,1"))
+        do {
+            _ = try await Library.shared.save(invalid,item:item,source:loaded)
+            XCTFail("Changed a locked object")
+        } catch is CADFailure {}
+        do {
+            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
+            XCTFail("Dropped properties during export")
+        } catch is CADFailure {}
+        history.redo.append(history.done.removeLast())
+        let undone = try loaded.replay(history)
+        XCTAssertTrue(undone.editable("校核"))
+        XCTAssertEqual(undone.layerInfo["校核"]?.rgb,0x22aa77)
+        history.done.append(history.redo.removeLast())
+        XCTAssertFalse(try undone.replay(history).editable("校核"))
+        let restore = try loaded.replay(History())
+        XCTAssertNil(restore.layerInfo["校核"])
+        XCTAssertFalse(restore.layers.contains("校核"))
+        let inherited = Edit(properties:PropertyChange(object:line.id,layer:"Details"))
+        let result = try restore.replay(History(done:[inherited]))
+        let updated = try XCTUnwrap(result.lines.first { $0.id == line.id })
+        XCTAssertEqual(updated.layer,"Details")
+        XCTAssertNil(updated.rgb)
+        XCTAssertThrowsError(try restore.replay(History(done:[Edit(properties:PropertyChange(object:line.id,layer:"Locked"))])))
+        XCTAssertThrowsError(try restore.replay(History(done:[Edit(properties:PropertyChange(layer:"walls",rgb:0,create:true))])))
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testLayerColorsAndVisibility() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)
@@ -38,7 +81,9 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(d.layerInfo["Locked"]?.locked,true)
         XCTAssertEqual(d.invisibleCount,1)
         XCTAssertEqual(d.lines.count,9)
-        XCTAssertEqual(d.lines.filter { $0.layer == "Walls" }.compactMap { $0.rgb },[0xff0000,0x00ffff,0x3377aa])
+        let walls = d.lines.filter { $0.layer == "Walls" }
+        XCTAssertNil(walls.first?.rgb)
+        XCTAssertEqual(walls.compactMap { $0.rgb },[0x00ffff,0x3377aa])
         let byBlock = try XCTUnwrap(d.lines.first { $0.block != nil && $0.layer == "Services" })
         XCTAssertEqual(byBlock.rgb,0xffff00)
         let child = try XCTUnwrap(d.lines.first { $0.block != nil && $0.layer == "Details" })

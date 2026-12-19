@@ -19,6 +19,13 @@ struct Edit: Codable {
     let id: UInt64
     let x: Double
     let y: Double
+    var properties: PropertyChange?
+    init(properties: PropertyChange) {
+        self.properties = properties
+        id = properties.object ?? 0
+        x = 0
+        y = 0
+    }
     var primitive: Primitive?
     var pair: LinePair?
     var tool: LineTool?
@@ -111,7 +118,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -171,7 +178,8 @@ extension Drawing {
     func replay(_ next: History) throws -> Drawing {
         let d = Drawing()
         d.base = base
-        d.layerInfo = layerInfo
+        d.baseLayerInfo = baseLayerInfo
+        d.layerInfo = baseLayerInfo
         d.invisibleCount = invisibleCount
         d.lines = base
         d.basePolylines = basePolylines
@@ -188,7 +196,9 @@ extension Drawing {
         d.warning = warning
         try d.applyBlocks(next.done.compactMap { $0.blockEdit })
         for edit in next.done where edit.blockEdit == nil {
-            if let dimension = edit.dimension {
+            if let change = edit.properties {
+                try d.applyProperties(change)
+            } else if let dimension = edit.dimension {
                 d.dimensions[dimension.line] = dimension.style
             } else if let hatch = edit.hatch {
                 d.hatchSpecs[hatch.boundary] = hatch.spec

@@ -458,7 +458,10 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
                 if(l->locked || (l->flag&4)) s.flags|=4;
             }
             s.rgb=resolve_color(&e->color,s.layer_rgb,sink->rgb);
-            if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(e->invisible?8:0));
+            unsigned method=e->color.rgb>>24;
+            int by_layer=abs((int)e->color.index)>=256 && method!=0xc1 &&
+                method!=0xc2 && !(method==0 && (e->color.flag&0x80));
+            if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(e->invisible?8:0)|(by_layer?16:0));
             if(!e->invisible) geometry(&s,o);
             if(owned) free(name);
         }

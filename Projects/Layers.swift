@@ -41,7 +41,7 @@ extension Drawing {
 
     func checkLayers(_ edit: Edit) throws {
         guard layerInfo.values.contains(where:{ $0.locked }) else { return }
-        let failure = CADFailure(reason:"操作涉及原图锁定的图层，已保留上次保存的版本。")
+        let failure = CADFailure(reason:"操作涉及锁定的图层，已保留上次保存的版本。")
         if let block = edit.blockEdit {
             let roots = Set(try targets(block))
             var affected = Set<Int>()

@@ -14,7 +14,7 @@ struct CADLabel: Equatable {
 
 struct Segment: Identifiable {
     let id: UInt64
-    let layer: String
+    var layer: String
     let kind: String
     let a, b: SIMD3<Double>
     var block: Int?
@@ -29,6 +29,7 @@ struct Face: Equatable {
 }
 
 final class Drawing {
+    var baseLayerInfo = [String:LayerInfo]()
     var layerInfo = [String:LayerInfo]()
     var invisibleCount = 0
     private var activeRGB: UInt32?
@@ -117,7 +118,7 @@ final class Drawing {
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             guard !d.ambiguousPolylines.contains(id) else { return }
             if index == 0 && d.polylines[id] == nil {
-                d.polylines[id] = Polyline(id:id,layer:String(validatingUTF8:layer) ?? "未知图层",z:p.z,closed:closed != 0)
+                d.polylines[id] = Polyline(id:id,layer:String(validatingUTF8:layer) ?? "未知图层",z:p.z,closed:closed != 0,rgb:d.activeRGB)
             }
             guard d.polylines[id]?.vertices.count == Int(index), index < 100000,
                   p.x.isFinite, p.y.isFinite, p.z.isFinite, k.isFinite, start.isFinite, end.isFinite else {
@@ -138,13 +139,14 @@ final class Drawing {
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
             d.activeLayer = name
-            d.activeRGB = rgb
+            d.activeRGB = flags&16 == 0 ? rgb : nil
             d.layerInfo[name] = LayerInfo(rgb:layerRGB,off:flags&1 != 0,frozen:flags&2 != 0,locked:flags&4 != 0)
             if flags&8 != 0 { d.invisibleCount += 1 }
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
         }
+        d.baseLayerInfo = d.layerInfo
         d.importedHatches = d.hatches
         d.refreshLayers()
         d.base = d.lines
@@ -161,6 +163,8 @@ final class Drawing {
         names.formUnion(faces.map { $0.layer })
         names.formUnion(hatches.map { $0.layer })
         names.formUnion(blocks.map { $0.layer })
+        names.formUnion(base.map { $0.layer })
+        names.formUnion(history.done.compactMap { $0.properties?.layer })
         layers = names.sorted()
     }
     func fit() {

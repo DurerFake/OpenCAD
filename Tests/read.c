@@ -10,9 +10,9 @@ static unsigned styles;
 static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigned flags){
     if(!strstr((const char*)ctx,"Layers.")) return;
     const unsigned expected[]={0,1,2,4,0,0,0,8,1,1,0};
-    assert(styles<11 && flags==expected[styles]);
-    if(styles==0) assert(layer==0xff0000 && rgb==layer);
-    if(styles==5) assert(rgb==0x00ffff);
+    assert(styles<11 && (flags&15)==expected[styles]);
+    if(styles==0) assert((flags&16) && layer==0xff0000 && rgb==layer);
+    if(styles==5) assert(!(flags&16) && rgb==0x00ffff);
     if(styles==6 && strstr((const char*)ctx,".dxf")) assert(rgb==0x3377aa);
     if(styles==9) assert(!strcmp(name,"Services") && rgb==0xffff00);
     if(styles==10) assert(!strcmp(name,"Details") && rgb==0xff00ff);

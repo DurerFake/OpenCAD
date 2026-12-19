@@ -25,6 +25,7 @@ struct Polyline: Identifiable, Codable, Equatable {
     var z = 0.0
     var closed = false
     var vertices = [PolyVertex]()
+    var rgb: UInt32?
     var edgeCount: Int { vertices.count - (closed ? 0 : 1) }
     static var newID: UInt64 { UInt64.random(in:(1 << 63)...UInt64.max) }
     static var invalid: CADFailure { CADFailure(reason:"请检查顶点、重复坐标、凸度和非负线宽。") }
@@ -67,14 +68,14 @@ struct Polyline: Identifiable, Codable, Equatable {
                 let d = b-a
                 let length = hypot(d.x,d.y)
                 guard length > 0, length.isFinite else { throw Self.invalid }
-                edges.append(Segment(id:id,layer:layer,kind:count == 1 ? "LWPOLYLINE" : "LWPOLYLINE_ARC",a:a,b:b))
+                edges.append(Segment(id:id,layer:layer,kind:count == 1 ? "LWPOLYLINE" : "LWPOLYLINE_ARC",a:a,b:b,rgb:rgb))
                 if v.start > 0 || v.end > 0 {
                     let normal = SIMD3(-d.y,d.x,0)/(2*length)
                     let left = normal*(v.start+(v.end-v.start)*Double(j-1)/Double(count))
                     let right = normal*(v.start+(v.end-v.start)*t)
                     guard (left.x+left.y+right.x+right.y).isFinite else { throw Self.invalid }
-                    ribbon.append(Face(layer:layer,a:a-left,b:a+left,c:b-right))
-                    ribbon.append(Face(layer:layer,a:b-right,b:a+left,c:b+right))
+                    ribbon.append(Face(layer:layer,a:a-left,b:a+left,c:b-right,rgb:rgb))
+                    ribbon.append(Face(layer:layer,a:b-right,b:a+left,c:b+right,rgb:rgb))
                 }
                 a = b
             }
