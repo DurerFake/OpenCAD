@@ -1,0 +1,116 @@
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct CADCopy: FileDocument {
+    static var readableContentTypes: [UTType] { [.data] }
+    var bytes: Data
+    init(_ bytes: Data) { self.bytes = bytes }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents else {
+            throw CADFailure(reason:"无法读取副本")
+        }
+        bytes = data
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents:bytes)
+    }
+}
+
+enum DXFPatch {
+    // Patch only four existing ASCII coordinate values. Never rewrite opaque
+    // records, encodings, object references, or section boundaries.
+    static func update(_ input: Data, lines: [UInt64:Segment]) throws -> Data {
+        let failure = CADFailure(reason:"无法确认 DXF 记录的完整性，未生成副本。")
+        guard !lines.isEmpty, !input.contains(0) else { throw failure }
+        var index = input.startIndex
+        func field() -> Range<Int>? {
+            guard index < input.endIndex else { return nil }
+            let start = index
+            guard let eol = input[index...].firstIndex(of:10) else {
+                index = input.endIndex
+                return start..<index
+            }
+            index = eol+1
+            return start..<(eol>start && input[eol-1]==13 ? eol-1 : eol)
+        }
+        func token(_ r: Range<Int>) -> String {
+            String(decoding:input[r],as:UTF8.self).trimmingCharacters(in:.whitespaces)
+        }
+        var inModel = false, section = false, active = false
+        var matches = Set<UInt64>()
+        var entity: [Int:Range<Int>] = [:]
+        var edits: [(Range<Int>,String)] = []
+        func flush() throws {
+            guard active, let h = entity[5], let id = UInt64(token(h),radix:16),
+                  let line = lines[id] else { return }
+            guard matches.insert(id).inserted else { throw failure }
+            for (group,value) in [(10,line.a.x),(20,line.a.y),(11,line.b.x),(21,line.b.y)] {
+                guard let range = entity[group], value.isFinite,
+                      let old = Double(token(range)), old.isFinite else { throw failure }
+                if old != value { edits.append((range,String(value))) }
+            }
+        }
+        while let raw = field() {
+            guard let group = Int(token(raw)), let value = field() else { throw failure }
+            if group == 0 {
+                try flush()
+                entity.removeAll(keepingCapacity:true)
+                let kind = token(value)
+                section = kind == "SECTION"
+                if kind == "ENDSEC" { inModel = false }
+                active = inModel && kind == "LINE"
+            } else if section && group == 2 {
+                inModel = token(value) == "ENTITIES"
+                section = false
+            } else if active && [5,10,20,11,21].contains(group) {
+                guard entity.updateValue(value,forKey:group) == nil else { throw failure }
+            }
+        }
+        try flush()
+        guard matches == Set(lines.keys) else { throw failure }
+        var output = Data()
+        var cursor = input.startIndex
+        for (range,value) in edits.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) {
+            guard range.lowerBound >= cursor else { throw failure }
+            output.append(input[cursor..<range.lowerBound])
+            output.append(contentsOf:value.utf8)
+            cursor = range.upperBound
+        }
+        output.append(input[cursor...])
+        return output
+    }
+}
+
+extension Library {
+    func export(_ project: Project, scene: Drawing, target: String) throws -> CADCopy {
+        let ext = project.url.pathExtension.lowercased()
+        let original = try Data(contentsOf:project.url)
+        guard (ext == "dxfb" ? "dxf" : ext) == target else {
+            throw CADFailure(reason:"跨格式转换尚未通过对象完整性验证，已阻止导出。")
+        }
+        if scene.history.done.isEmpty { return CADCopy(original) }
+        guard ext == "dxf", scene.warning == 0 else {
+            throw CADFailure(reason:"当前只能验证文本 DXF 的直线坐标修改。已保留本机工作副本。")
+        }
+        var changed: [UInt64:Segment] = [:]
+        for edit in scene.history.done {
+            guard edit.primitive == nil, [.move,.rotate,.scale].contains(edit.tool ?? .move),
+                  let line = scene.lines.first(where:{ $0.id == edit.id && $0.kind == "LINE" }) else {
+                throw CADFailure(reason:"当前版本无法安全写入新增、删除或复制的图元，修改仍保存在本机。")
+            }
+            changed[edit.id] = line
+        }
+        let patched = try DXFPatch.update(original,lines:changed)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
+        try patched.write(to:url,options:.atomic)
+        defer { try? FileManager.default.removeItem(at:url) }
+        let check = try Drawing.load(url)
+        guard check.warning == 0, check.omissions == scene.omissions,
+              check.lines.count == scene.lines.count,
+              zip(check.lines,scene.lines).allSatisfy({ a,b in
+                  a.id == b.id && a.layer == b.layer && a.kind == b.kind && a.a == b.a && a.b == b.b
+              }) else { throw CADFailure(reason:"导出复核不一致，未生成副本。") }
+        return CADCopy(patched)
+    }
+}

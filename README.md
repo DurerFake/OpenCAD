@@ -1,6 +1,6 @@
 # OpenCAD
 
-为 iPhone 设计的离线 DWG / DXF 查看与二维编辑应用。GPL-3.0。当前是开发原型，尚未在 Xcode 或真机上验证，不能用于工程交付。
+为 iPhone 设计的离线 DWG / DXF 查看与二维编辑应用。GPL-3.0。当前是开发原型，已配置 Xcode 构建和模拟器测试，尚未在实体 iPhone 上验证，不能用于工程交付。
 
 ## 当前代码
 
@@ -10,7 +10,7 @@
 - 距离、角度、XY 投影面积使用图纸单位。点选线段顶点进行测量，重叠点可能存在深度歧义。面积适用于按顺序选取的简单多边形。
 - 在“绘制”面板用坐标或命令绘制直线、矩形和圆。选中水平面直线，可移动、复制、删除、旋转、缩放、偏移或镜像。旋转和缩放以起点为基准。预览数值后确认，修改和撤销历史存入项目数据库。关闭后从“本地项目”重开，重新导入会另建项目。
 - 在二维视图中添加手写、箭头、圈选和文字批注。观察三维模型时隐藏批注，点“全图”回到二维视图。每个项目的批注以独立 JSON 文件原子写入，不修改原始图纸。
-- **应用未开放导出。** 复杂样图往返仍存在字段差异。测试用写入程序仅用于合成样图。详见 [引擎实测](Docs/Compatibility.md) 和 [开发进度](Docs/Roadmap.md)。
+- **有限的副本导出。** 无几何修改时可以原样复制 DWG 或 DXF。文本 DXF 的直线移动、旋转、缩放只替换对应坐标字段，重读通过后才交付。修改后的 DWG、跨格式转换和其他未通过验证的写入会被阻止。详见 [引擎实测](Docs/Compatibility.md) 和 [开发进度](Docs/Roadmap.md)。
 
 ## 在 Mac 上准备工程
 
@@ -25,7 +25,7 @@ bash Scripts/check-build.sh test
 open OpenCAD.xcodeproj
 ```
 
-在 Signing & Capabilities 中选择个人开发团队和唯一的 Bundle Identifier，选择测试机运行。重新生成工程前请保留本地签名设置。构建工具会下载开源依赖，运行时不需联网。工作流文件可在 macOS runner 上执行无签名编译，当前尚未执行。
+在 Signing & Capabilities 中选择个人开发团队和唯一的 Bundle Identifier，选择测试机运行。重新生成工程前请保留本地签名设置。构建工具会下载开源依赖，运行时不需联网。[GitHub Actions](https://github.com/DurerFake/OpenCAD/actions/workflows/check.yml) 在 macOS 上执行无签名编译和模拟器测试。
 
 ## 验收用例
 

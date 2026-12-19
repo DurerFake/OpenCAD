@@ -87,6 +87,9 @@ struct Viewer: View {
     @State private var selected: Segment?
     @State private var moving = false
     @State private var adding = false
+    @State private var exporting = false
+    @State private var exportCopy: CADCopy?
+    @State private var exportName = ""
     @State private var saving = false
     @State private var failure: String?
     @State private var camera = Camera()
@@ -100,6 +103,19 @@ struct Viewer: View {
     @State private var pen: Mark.Tool?
     @GestureState private var drag = CGSize.zero
     @GestureState private var scale: CGFloat = 1
+
+    private func prepareExport(_ ext: String) {
+        guard !saving else { return }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                exportCopy = try await Library.shared.export(item,scene:drawing,target:ext)
+                exportName = (item.name as NSString).deletingPathExtension + "-副本." + ext
+                exporting = true
+            } catch { failure = error.localizedDescription }
+        }
+    }
 
     private func saveMarks(_ next: [Mark]) {
         guard notesReady && !saving else { return }
@@ -184,6 +200,12 @@ struct Viewer: View {
                 Text(item.name).lineLimit(1).truncationMode(.middle).font(.headline)
                 Spacer()
                 Button("图层与报告") { panel = true }
+                Menu {
+                    Button("导出 DWG 副本") { prepareExport("dwg") }
+                    Button("导出 DXF 副本") { prepareExport("dxf") }
+                } label: {
+                    Image(systemName:"square.and.arrow.up").frame(width:38,height:44)
+                }.accessibilityLabel("导出副本")
             }.padding(.trailing)
             if !drawing.omissions.isEmpty || drawing.warning != 0 {
                 Button { panel = true } label: {
@@ -257,6 +279,10 @@ struct Viewer: View {
             } catch { failure = "批注读取失败，已保护原记录。" }
         }
         .disabled(saving)
+        .fileExporter(isPresented:$exporting,document:exportCopy,contentType:.data,defaultFilename:exportName) { result in
+            exportCopy = nil
+            if case let .failure(error) = result { failure = error.localizedDescription }
+        }
         .sheet(isPresented:$adding) {
             DrawPanel(layers:drawing.layers) { shape in
                 var state = drawing.history
@@ -283,7 +309,7 @@ struct Viewer: View {
                 List {
                     Section("模型空间 · 线框预览") {
                         Text("文字使用系统字体近似显示。线宽、颜色、布局和图块内部未还原。")
-                        Text("尚未验证完整性，当前版本未开放导出。")
+                        Text("支持同格式原样副本及已验证的文本 DXF 直线坐标变更。批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }
                     if !query.isEmpty {

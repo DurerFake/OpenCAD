@@ -21,7 +21,7 @@ int main(int argc,char **argv){
     }
     if(moved!=1) return 5;
     d.header.version=R_2000;
-    err=dwg_write_file(argv[2],&d);
+    err=strstr(argv[2],".dxf") ? dxf_write_file(argv[2],&d,0) : dwg_write_file(argv[2],&d);
     dwg_free(&d);
     return err?6:0;
 }

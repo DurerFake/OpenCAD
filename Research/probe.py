@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
             expected=inspect(work/"expected.dxf")
             assert inspect(moved)==expected
             target=moved.with_suffix(".dxf")
-            convert(moved,target)
+            run(str(args.move.resolve()),src,target)
             assert inspect(target)==expected
             assert hashlib.sha256(src.read_bytes()).digest()==digest
     for src in [work/"basic.dxf",work/"binary.dxf",work/"basic.dwg",

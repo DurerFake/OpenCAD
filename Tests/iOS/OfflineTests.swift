@@ -19,6 +19,16 @@ final class OfflineTests: XCTestCase {
             let note = Mark(id:UUID(),tool:.label,points:[.init(12,18)],text:"核对墙线")
             try await Library.shared.persist([note],for:project)
             let loaded = try await Library.shared.open(project)
+            if ext == "dxf" {
+                let copy = try await Library.shared.export(project,scene:loaded,target:ext)
+                XCTAssertNotEqual(copy.bytes,original)
+                XCTAssertNil(copy.bytes.range(of:Data(note.text.utf8)))
+            } else {
+                do {
+                    _ = try await Library.shared.export(project,scene:loaded,target:ext)
+                    XCTFail("Unverified DWG rewrite must be blocked")
+                } catch is CADFailure { }
+            }
             let after = try XCTUnwrap(loaded.lines.first { $0.id == line.id })
             XCTAssertEqual(after.a.x,line.a.x+120,accuracy:1e-8)
             XCTAssertEqual(after.b.y,line.b.y,accuracy:1e-8)
@@ -28,6 +38,8 @@ final class OfflineTests: XCTestCase {
             undo.redo.append(undo.done.removeLast())
             let restored = try await Library.shared.save(undo,item:project,source:loaded)
             XCTAssertEqual(restored.lines.first { $0.id == line.id }?.a,line.a)
+            let unchanged = try await Library.shared.export(project,scene:restored,target:ext)
+            XCTAssertEqual(unchanged.bytes,original)
             XCTAssertEqual(try Data(contentsOf:project.url),original)
             XCTAssertEqual(try Data(contentsOf:url),original)
         }
