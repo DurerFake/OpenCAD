@@ -2,38 +2,71 @@ import SwiftUI
 
 struct MovePanel: View {
     let selection: Segment
-    let commit: (Move) -> Void
+    let commit: (Edit) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var dx = ""
     @State private var dy = "0"
     @State private var text = ""
     @State private var commandMode = false
-    private var command: String { commandMode ? text : "MOVE @\(dx),\(dy)" }
+    @State private var tool = LineTool.move
+    @State private var axis = "X"
+    private var command: String {
+        if commandMode { return text }
+        switch tool {
+        case .move,.copy: return "\(tool.rawValue) @\(dx),\(dy)"
+        case .mirror: return "MIRROR \(axis)"
+        case .erase: return "ERASE"
+        default: return "\(tool.rawValue) \(dx)"
+        }
+    }
+    private var preview: (Edit,Segment?)? {
+        guard let edit = try? Edit(id:selection.id,command:command) else { return nil }
+        var lines = [selection]
+        do { try edit.apply(to:&lines) } catch { return nil }
+        return (edit,lines.last)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("直线 #\(selection.id) · \(selection.layer)") {
                     Picker("方式",selection:$commandMode) {
-                        Text("精确移动").tag(false)
+                        Text("编辑面板").tag(false)
                         Text("命令行").tag(true)
                     }.pickerStyle(.segmented)
                     if commandMode {
                         TextField("MOVE @120,0",text:$text).autocorrectionDisabled().textInputAutocapitalization(.characters)
+                        Text("MOVE @120,0 · COPY @5,0 · ERASE\nROTATE 90 · SCALE 2 · OFFSET 5 · MIRROR X").font(.caption)
                     } else {
-                        TextField("X 位移",text:$dx).keyboardType(.numbersAndPunctuation)
-                        TextField("Y 位移",text:$dy).keyboardType(.numbersAndPunctuation)
-                    }
-                }
-                if let move = try? Move(id:selection.id,command:command) {
-                    Section("移动后坐标 · 图纸单位") {
-                        ForEach([selection.a,selection.b],id:\.self) { p in
-                            Text(String(format:"X %.6f   Y %.6f",p.x+move.x,p.y+move.y)).font(.subheadline.monospacedDigit())
+                        Picker("操作",selection:$tool) {
+                            ForEach(LineTool.allCases,id:\.self) { Text($0.title).tag($0) }
+                        }
+                        switch tool {
+                        case .move,.copy:
+                            TextField("X 位移",text:$dx).keyboardType(.numbersAndPunctuation)
+                            TextField("Y 位移",text:$dy).keyboardType(.numbersAndPunctuation)
+                        case .erase: Text("将从本地工作副本删除这条直线。")
+                        case .mirror:
+                            Picker("过起点的镜像轴",selection:$axis) {
+                                Text("水平").tag("X")
+                                Text("垂直").tag("Y")
+                            }
+                        default:
+                            TextField(tool == .offset ? "左偏距离，负值向右" : tool == .scale ? "以起点缩放的倍数" : "绕起点逆时针角度",text:$dx).keyboardType(.numbersAndPunctuation)
                         }
                     }
-                    Button("确认移动并保存到本机") { dismiss(); commit(move) }
-                } else { Text("输入相对位移，例如向右移动 120 个单位，X 填 120，Y 填 0。") }
-            }.navigationTitle("移动直线").navigationBarTitleDisplayMode(.inline)
+                }
+                if let (edit, result) = preview {
+                    if let result {
+                        Section("结果坐标 · 图纸单位") {
+                            ForEach([result.a,result.b],id:\.self) { p in
+                                Text(String(format:"X %.6f   Y %.6f",p.x,p.y)).font(.subheadline.monospacedDigit())
+                            }
+                        }
+                    }
+                    Button("确认\(edit.tool?.title ?? "修改")并保存到本机") { dismiss(); commit(edit) }
+                } else { Text("请输入有效的操作参数。") }
+            }.navigationTitle("编辑直线").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("取消") { dismiss() } }
         }
     }

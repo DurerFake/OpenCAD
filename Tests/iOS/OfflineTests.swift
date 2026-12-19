@@ -11,8 +11,8 @@ final class OfflineTests: XCTestCase {
             XCTAssertTrue(drawing.labels.contains { $0.text == "OpenCAD" && $0.layer == "Symbols" })
             XCTAssertTrue(drawing.omissions.isEmpty)
             let line = try XCTUnwrap(drawing.lines.first { $0.kind == "LINE" && $0.layer == "Walls" })
-            XCTAssertThrowsError(try Move(id:line.id,command:"MOVE @nan,0"))
-            let move = try Move(id:line.id,command:"MOVE @120,0")
+            XCTAssertThrowsError(try Edit(id:line.id,command:"MOVE @nan,0"))
+            let move = try Edit(id:line.id,command:"MOVE @120,0")
             var state = History()
             state.done.append(move)
             _ = try await Library.shared.save(state,item:project,source:drawing)
@@ -31,6 +31,42 @@ final class OfflineTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf:project.url),original)
             XCTAssertEqual(try Data(contentsOf:url),original)
         }
+    }
+
+    func testDrawingCommands() throws {
+        let d = Drawing()
+        var state = History()
+        for command in ["LINE 0,0 @3,4","RECTANG 1,2 4,6","CIRCLE 3,4 5"] {
+            state.done.append(Edit(create:try Primitive(command,layer:"Plan")))
+        }
+        let output = try d.replay(state)
+        XCTAssertEqual(output.lines.count,149)
+        XCTAssertEqual(output.lines.first?.b, SIMD3<Double>(3,4,0))
+        XCTAssertEqual(output.lines[5].a,output.lines.last?.b)
+        XCTAssertThrowsError(try Primitive("CIRCLE 1,1 -1",layer:"0"))
+        XCTAssertThrowsError(try Primitive("RECTANG 0,0 0,2",layer:"0"))
+    }
+
+    func testLineTransforms() throws {
+        let input = Segment(id:12,layer:"0",kind:"LINE",a:.init(1,2,0),b:.init(4,6,0))
+        let cases: [(String,Double,Double,Int)] = [
+            ("ROTATE 90",-3.0,5.0,1), ("SCALE 2",7,10,1),
+            ("OFFSET 5",0,9,2), ("MIRROR X",4,-2,2), ("COPY @-5,1",-1,7,2)
+        ]
+        for (command,x,y,count) in cases {
+            var lines = [input]
+            let edit = try Edit(id:12,command:command)
+            let restored = try JSONDecoder().decode(Edit.self,from:JSONEncoder().encode(edit))
+            try restored.apply(to:&lines)
+            XCTAssertEqual(lines.count,count)
+            let last = try XCTUnwrap(lines.last)
+            XCTAssertEqual(last.b.x,x,accuracy:1e-8)
+            XCTAssertEqual(last.b.y,y,accuracy:1e-8)
+            if count == 2 { XCTAssertNotEqual(last.id,input.id) }
+        }
+        var lines = [input]
+        try Edit(id:12,command:"ERASE").apply(to:&lines)
+        XCTAssertTrue(lines.isEmpty)
     }
 
     func testMeasurementsAndProjection() throws {

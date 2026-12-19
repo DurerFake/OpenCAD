@@ -25,7 +25,7 @@ struct Home: View {
                         Label("导入本机图纸",systemImage:"square.and.arrow.down")
                             .font(.headline).padding(.vertical,8)
                     }
-                } footer: { Text("DWG / DXF · 本地工作副本，当前支持移动直线。") }
+                } footer: { Text("DWG / DXF · 编辑自动保存到本地工作副本。") }
                 Section("本地项目") {
                     if projects.isEmpty { Text("导入第一张图纸后，将在这里显示。").foregroundStyle(.secondary) }
                     ForEach(projects) { item in
@@ -86,6 +86,7 @@ struct Viewer: View {
     @State var drawing: Drawing
     @State private var selected: Segment?
     @State private var moving = false
+    @State private var adding = false
     @State private var saving = false
     @State private var failure: String?
     @State private var camera = Camera()
@@ -146,7 +147,8 @@ struct Viewer: View {
                 Spacer()
                 Button("完成批注") { pen = nil }
             } else {
-            Button(moving ? "取消选线" : "移动直线") {
+            Button("绘制") { adding = true }
+            Button(moving ? "取消选线" : "编辑直线") {
                 moving.toggle()
                 ruler = Measurement()
             }
@@ -255,6 +257,15 @@ struct Viewer: View {
             } catch { failure = "批注读取失败，已保护原记录。" }
         }
         .disabled(saving)
+        .sheet(isPresented:$adding) {
+            DrawPanel(layers:drawing.layers) { shape in
+                var state = drawing.history
+                state.done.append(Edit(create:shape))
+                state.redo.removeAll()
+                hidden.remove(shape.layer)
+                save(state)
+            }
+        }
         .sheet(item:$selected) { line in
             MovePanel(selection:line) { move in
                 var state = drawing.history

@@ -1,41 +1,117 @@
 import Foundation
 
-struct Move: Codable {
+enum LineTool: String, CaseIterable, Codable {
+    case move = "MOVE", copy = "COPY", erase = "ERASE", rotate = "ROTATE", scale = "SCALE", offset = "OFFSET", mirror = "MIRROR"
+    var title: String {
+        switch self {
+        case .move: return "移动"
+        case .copy: return "复制"
+        case .erase: return "删除"
+        case .rotate: return "旋转"
+        case .scale: return "缩放"
+        case .offset: return "偏移"
+        case .mirror: return "镜像"
+        }
+    }
+}
+
+struct Edit: Codable {
     let id: UInt64
     let x: Double
     let y: Double
+    var primitive: Primitive?
+    var tool: LineTool?
+    var duplicate: UInt64?
+
+    init(create shape: Primitive) {
+        id = UInt64.random(in: (1 << 63)...UInt64.max)
+        x = 0
+        y = 0
+        primitive = shape
+    }
 
     init(id: UInt64, command: String) throws {
         let tokens = command.uppercased().split(whereSeparator: { $0.isWhitespace })
-        guard tokens.count == 2, tokens[0] == "MOVE", tokens[1].first == "@" else {
-            throw CADFailure(reason:"请输入 MOVE @120,0 形式的相对位移")
+        guard let word = tokens.first, let operation = LineTool(rawValue:String(word)),
+              tokens.count == (operation == .erase ? 1 : 2) else {
+            throw CADFailure(reason:"命令格式无效")
         }
+        self.id = id
+        tool = operation
+        if [.copy,.offset,.mirror].contains(operation) {
+            duplicate = UInt64.random(in: (1 << 63)...UInt64.max)
+        }
+        if operation == .erase { x = 0; y = 0; return }
+        if operation == .mirror {
+            guard tokens[1] == "X" || tokens[1] == "Y" else { throw CADFailure(reason:"请选择 X 或 Y 轴") }
+            x = tokens[1] == "X" ? 1 : -1
+            y = 0
+            return
+        }
+        if [.rotate,.scale,.offset].contains(operation) {
+            guard let value = Double(tokens[1]), value.isFinite, value != 0, operation != .scale || value > 0 else {
+                throw CADFailure(reason:"参数无效")
+            }
+            x = value
+            y = 0
+            return
+        }
+        guard tokens[1].first == "@" else { throw CADFailure(reason:"相对位移需以 @ 开头") }
         let xy = tokens[1].dropFirst().split(separator:",",omittingEmptySubsequences:false)
         guard xy.count == 2, let dx = Double(xy[0]), let dy = Double(xy[1]),
               dx.isFinite, dy.isFinite, dx != 0 || dy != 0 else {
             throw CADFailure(reason:"位移必须是两个有效数字，且不能同时为零")
         }
-        self.id = id
         x = dx
         y = dy
     }
 
     func apply(to lines: inout [Segment]) throws {
+        if let primitive {
+            guard !lines.contains(where:{ $0.id == id }) else {
+                throw CADFailure(reason:"图元编号重复")
+            }
+            lines.append(contentsOf:primitive.segments(id:id))
+            return
+        }
         let found = lines.indices.filter { lines[$0].id == id }
         guard id != 0, found.count == 1, let i = found.first, lines[i].kind == "LINE" else {
             throw CADFailure(reason:"无法唯一识别原始直线")
         }
         let old = lines[i]
+        guard old.a.z == old.b.z else { throw CADFailure(reason:"仅支持二维直线") }
+        if tool == .erase { lines.remove(at:i); return }
         var a = OCPoint(x:old.a.x,y:old.a.y,z:old.a.z)
         var b = OCPoint(x:old.b.x,y:old.b.y,z:old.b.z)
-        guard oc_move_line(&a,&b,x,y) == 1 else { throw CADFailure(reason:"只能移动有效的水平面直线") }
-        lines[i] = Segment(id:id,layer:old.layer,kind:old.kind,a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z))
+        let dx = b.x-a.x, dy = b.y-a.y
+        let length = hypot(dx,dy)
+        let invalid = CADFailure(reason:"直线变换无效")
+        guard length > 0 && length.isFinite else { throw invalid }
+        switch tool ?? .move {
+        case .move,.copy:
+            guard oc_move_line(&a,&b,x,y) == 1 else { throw invalid }
+        case .offset:
+            guard oc_move_line(&a,&b,-dy/length*x,dx/length*x) == 1 else { throw invalid }
+        case .rotate:
+            let t = x * .pi / 180
+            b.x = a.x + dx*cos(t) - dy*sin(t)
+            b.y = a.y + dx*sin(t) + dy*cos(t)
+        case .scale: b.x = a.x+dx*x; b.y = a.y+dy*x
+        case .mirror: b.x = a.x+dx*x; b.y = a.y-dy*x
+        case .erase: return
+        }
+        guard b.x.isFinite && b.y.isFinite && (b.x != a.x || b.y != a.y) else { throw invalid }
+        let updated = Segment(id:duplicate ?? id,layer:old.layer,kind:old.kind,a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z))
+        if let duplicate {
+            guard !lines.contains(where:{ $0.id == duplicate }) else { throw invalid }
+            lines.append(updated)
+        } else { lines[i] = updated }
     }
 }
 
 struct History: Codable {
-    var done: [Move] = []
-    var redo: [Move] = []
+    var done: [Edit] = []
+    var redo: [Edit] = []
 }
 
 extension Drawing {
@@ -48,7 +124,8 @@ extension Drawing {
         d.labels = labels
         d.omissions = omissions
         d.warning = warning
-        for move in next.done { try move.apply(to:&d.lines) }
+        for edit in next.done { try edit.apply(to:&d.lines) }
+        d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer }).sorted()
         d.fit()
         return d
     }
