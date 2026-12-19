@@ -99,6 +99,9 @@ extension Library {
         var changed: [UInt64:Segment] = [:]
         var parents: [UInt64:UInt64] = [:]
         for edit in scene.history.done {
+            guard edit.blockEdit == nil else {
+                throw CADFailure(reason:"无法保证图块引用关系完整，已保留本地修改并阻止导出。")
+            }
             if let pattern = edit.pattern {
                 if !pattern.linked {
                     for id in pattern.ids { parents[id] = parents[edit.id] ?? edit.id }

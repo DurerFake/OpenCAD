@@ -73,10 +73,11 @@ struct MovePanel: View {
 }
 
 extension Camera {
-    func pickLine(_ point: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>) -> Segment? {
+    func pickLine(_ point: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>, block: Bool = false) -> Segment? {
         var best: Segment?
         var distance: CGFloat = 18
-        for line in d.lines where line.kind == "LINE" && !hidden.contains(line.layer) && line.a.z == line.b.z {
+        for line in d.lines where !hidden.contains(line.layer) && line.a.z == line.b.z {
+            guard block ? line.block != nil : line.kind == "LINE" else { continue }
             let a = screen(line.a,in:d,size:size)
             let b = screen(line.b,in:d,size:size)
             let dx = b.x-a.x, dy = b.y-a.y

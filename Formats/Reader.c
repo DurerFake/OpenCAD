@@ -22,6 +22,7 @@ typedef struct {
     OCTextVisitor label;
     int wide;
     OCFaceVisitor face;
+    OCBlockVisitor instance;
     Instance stack[24];
     unsigned depth, objects;
 } Sink;
@@ -48,7 +49,9 @@ static void line(Sink *s, OCPoint a, OCPoint b) {
     --s->remaining;
     // Block definition handles are shared. Do not expose them as top-level
     // editable lines until a specific instance has been selected.
-    s->visit(s->context,s->id,s->depth ? "BLOCK_EDGE" : s->kind,s->layer,&a,&b);
+    const char *kind=s->kind;
+    if(s->depth) kind=(s->instance && !strcmp(kind,"LINE")) ? "BLOCK_LINE" : "BLOCK_EDGE";
+    s->visit(s->context,s->id,kind,s->layer,&a,&b);
 }
 static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
     if (!isfinite(start+sweep+r) || r<=0 || fabs(sweep)>tau+1e-8) {
@@ -105,7 +108,19 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if(p->has_attribs) s->visit(s->context,s->id,"INSERT ATTRIBUTES",s->layer,NULL,NULL);
         s->stack[s->depth++]=(Instance){block,POINT(header->base_pt),POINT(p->ins_pt),
                                         POINT(p->scale),cos(p->rotation),sin(p->rotation)};
+        OCPoint origin=world(s,POINT(header->base_pt));
+        OCPoint x={1,0,0},y={0,1,0};
+        for(unsigned depth=s->depth;depth>0;depth--) {
+            const Instance *i=&s->stack[depth-1];
+            OCPoint *axes[]={&x,&y};
+            for(int k=0;k<2;k++){
+                double u=axes[k]->x*i->scale.x, v=axes[k]->y*i->scale.y;
+                *axes[k]=(OCPoint){u*i->cosine-v*i->sine,u*i->sine+v*i->cosine,0};
+            }
+        }
+        if(s->instance) s->instance(s->context,1,s->id,block->handle.value,origin,x,y);
         traverse(s,block,s->layer);
+        if(s->instance) s->instance(s->context,0,s->id,block->handle.value,origin,x,y);
         --s->depth;
         return;
     }
@@ -256,12 +271,15 @@ static void geometry(Sink *s, Dwg_Object *o) {
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
+    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL);
+}
+int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
-            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face};
+            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance};
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;

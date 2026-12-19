@@ -24,6 +24,14 @@ struct Edit: Codable {
     var tool: LineTool?
     var duplicate: UInt64?
     var pattern: LinePattern?
+    var blockEdit: BlockEdit?
+
+    init(block: BlockEdit) {
+        id = block.definition
+        blockEdit = block
+        x = 0
+        y = 0
+    }
 
     init(source: UInt64, pattern: LinePattern) {
         id = source
@@ -82,7 +90,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard pattern == nil else { throw CADFailure(reason:"请在项目中重放阵列。") }
+        guard pattern == nil, blockEdit == nil else { throw CADFailure(reason:"请在项目中重放阵列和图块。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -138,11 +146,15 @@ extension Drawing {
         d.lines = base
         d.history = next
         d.layers = layers
-        d.labels = labels
-        d.faces = faces
+        d.blocks = blocks
+        d.baseLabels = baseLabels
+        d.baseFaces = baseFaces
+        d.labels = blocks.isEmpty ? labels : baseLabels
+        d.faces = blocks.isEmpty ? faces : baseFaces
         d.omissions = omissions
         d.warning = warning
-        for edit in next.done {
+        try d.applyBlocks(next.done.compactMap { $0.blockEdit })
+        for edit in next.done where edit.blockEdit == nil {
             if let pattern = edit.pattern {
                 if pattern.linked { d.patterns[edit.id] = pattern }
                 else {

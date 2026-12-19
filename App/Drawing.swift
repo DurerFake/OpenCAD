@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 struct CADLabel {
     let position: SIMD3<Double>
@@ -6,6 +7,7 @@ struct CADLabel {
     let text: String
     let height: Double
     let angle: Double
+    var block: Int?
 }
 
 struct Segment: Identifiable {
@@ -13,15 +15,21 @@ struct Segment: Identifiable {
     let layer: String
     let kind: String
     let a, b: SIMD3<Double>
+    var block: Int?
 }
 
 struct Face {
     let layer: String
     let a,b,c: SIMD3<Double>
+    var block: Int?
 }
 
 final class Drawing {
     var base: [Segment] = []
+    var baseLabels: [CADLabel] = []
+    var baseFaces: [Face] = []
+    var blocks: [BlockInstance] = []
+    private var activeBlock: Int?
     var history = History()
     var patterns: [UInt64:LinePattern] = [:]
     var owners: [UInt64:UInt64] = [:]
@@ -38,7 +46,7 @@ final class Drawing {
         let d = Drawing()
         let ptr = Unmanaged.passUnretained(d).toOpaque()
         let dx = url.pathExtension.lowercased().hasPrefix("dxf")
-        d.warning = oc_read(url.path, dx ? 1 : 0, ptr, { raw, id, type, layer, p, q in
+        d.warning = oc_read_blocks(url.path, dx ? 1 : 0, ptr, { raw, id, type, layer, p, q in
             guard let raw, let type, let layer else { return }
             let result = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8: layer) ?? "未知图层"
@@ -48,7 +56,7 @@ final class Drawing {
                 return
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
-                                        a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z)))
+                                        a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock))
         }, { raw, _, layer, bytes, wide, origin, height, angle in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
@@ -65,7 +73,7 @@ final class Drawing {
             }
             let plain = value.replacingOccurrences(of:"\\P",with:"\n")
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
-                                     text:plain,height:height,angle:angle))
+                                     text:plain,height:height,angle:angle,block:d.activeBlock))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
@@ -74,13 +82,26 @@ final class Drawing {
                 return
             }
             scene.faces.append(Face(layer:String(validatingUTF8:layer) ?? "未知图层",
-                                    a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z)))
+                                    a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z),block:scene.activeBlock))
+        }, { raw,enter,ref,definition,origin,x,y in
+            guard let raw else { return }
+            let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            if enter != 0 {
+                let instance = BlockInstance(parent:d.activeBlock,reference:ref,definition:definition,
+                    basis:.init(columns:(.init(x.x,x.y,0),.init(y.x,y.y,0),.init(origin.x,origin.y,1))))
+                d.activeBlock = d.blocks.count
+                d.blocks.append(instance)
+            } else if let current = d.activeBlock {
+                d.activeBlock = d.blocks[current].parent
+            }
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
         }
         d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer } + d.faces.map { $0.layer }).sorted()
         d.base = d.lines
+        d.baseLabels = d.labels
+        d.baseFaces = d.faces
         d.fit()
         return d
     }

@@ -114,6 +114,8 @@ struct Viewer: View {
     @State var drawing: Drawing
     @State private var selected: Segment?
     @State private var patternSource: Segment?
+    @State private var blockSource: Segment?
+    @State private var blockMode = false
     @State private var arrayMode = false
     @State private var pairing = false
     @State private var firstLine: Segment?
@@ -198,16 +200,19 @@ struct Viewer: View {
             } else {
             if moving {
                 Button("取消选线") { moving = false; pairing = false; firstLine = nil }
-                Text(arrayMode ? "选阵列源或成员" : (pairing && firstLine != nil ? "选第二条线" : "选择直线")).font(.caption)
+                Text(blockMode ? "点选图块边线" : (arrayMode ? "选阵列源或成员" : (pairing && firstLine != nil ? "选第二条线" : "选择直线"))).font(.caption)
             } else {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
-                    Button("单条直线") { arrayMode = false; pairing = false; moving = true; ruler = Measurement() }
+                    Button("单条直线") { blockMode = false; arrayMode = false; pairing = false; moving = true; ruler = Measurement() }
+                    Button("图块与块内直线") {
+                        blockMode = true; arrayMode = false; pairing = false; moving = true; ruler = Measurement()
+                    }.disabled(drawing.blocks.isEmpty)
                     Button("创建或修改阵列") {
-                        arrayMode = true; pairing = false; moving = true; ruler = Measurement()
+                        blockMode = false; arrayMode = true; pairing = false; moving = true; ruler = Measurement()
                     }
                     Button("修剪、延伸、倒角、圆角") {
-                        arrayMode = false; pairing = true; firstLine = nil; moving = true; ruler = Measurement()
+                        blockMode = false; arrayMode = false; pairing = true; firstLine = nil; moving = true; ruler = Measurement()
                     }
                 }
             }
@@ -267,10 +272,12 @@ struct Viewer: View {
                     .onEnded { camera = adjusted(.zero,$0) })
                 .onTapGesture { point in
                     if moving {
-                        guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden) else {
-                            failure = "请点选一条可见的二维直线"; return
+                        guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,block:blockMode) else {
+                            failure = blockMode ? "请点选图块的二维边线" : "请点选一条可见的二维直线"; return
                         }
-                        if arrayMode {
+                        if blockMode {
+                            blockSource = picked
+                        } else if arrayMode {
                             let source = drawing.owners[picked.id] ?? picked.id
                             patternSource = drawing.lines.first { $0.id == source }
                         } else if drawing.owners[picked.id] != nil {
@@ -353,6 +360,16 @@ struct Viewer: View {
                 state.redo.removeAll()
                 hidden.remove(shape.layer)
                 save(state)
+            }
+        }
+        .sheet(item:$blockSource,onDismiss:{ moving = false; blockMode = false }) { line in
+            if let index = line.block {
+                BlockPanel(drawing:drawing,line:line,index:index) { edit in
+                    var state = drawing.history
+                    state.done.append(edit)
+                    state.redo.removeAll()
+                    save(state)
+                }
             }
         }
         .sheet(item:$patternSource,onDismiss:{ moving = false; arrayMode = false }) { line in

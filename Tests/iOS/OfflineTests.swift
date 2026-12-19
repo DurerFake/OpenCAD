@@ -1,7 +1,63 @@
 import XCTest
+import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testNestedDefinitionAndInstanceEdits() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertEqual(d.blocks.count,4)
+        let leaf = try XCTUnwrap(d.lines[0].block)
+        let root = try XCTUnwrap(d.blocks[leaf].parent)
+        XCTAssertEqual(d.referencePath(leaf),[0x39,0x37])
+        XCTAssertEqual(d.lines[0].kind,"BLOCK_LINE")
+        let only = BlockEdit(definition:d.blocks[leaf].definition,path:d.referencePath(leaf),
+                             member:d.lines[0].id,dx:1,dy:0,degrees:0,scale:1)
+        let both = BlockEdit(definition:d.blocks[root].definition,path:nil,member:nil,
+                             dx:2,dy:0,degrees:0,scale:1)
+        var state = History()
+        state.done.append(Edit(block:only))
+        let single = try d.replay(state)
+        XCTAssertEqual(single.lines[0].a.x,8,accuracy:1e-8)
+        XCTAssertEqual(single.lines[1].a,d.lines[1].a)
+        state.done.append(Edit(block:both))
+        _ = try await Library.shared.save(state,item:item,source:single)
+        let loaded = try await Library.shared.open(item)
+        XCTAssertEqual(loaded.lines[0].a.x,8,accuracy:1e-8)
+        XCTAssertEqual(loaded.lines[0].a.y,10,accuracy:1e-8)
+        XCTAssertEqual(loaded.lines[1].a.x,30,accuracy:1e-8)
+        XCTAssertEqual(loaded.lines[1].a.y,10,accuracy:1e-8)
+        state.redo.append(state.done.removeLast())
+        XCTAssertEqual(try loaded.replay(state).lines[0].a,single.lines[0].a)
+        state.done.append(state.redo.removeLast())
+        XCTAssertEqual(try loaded.replay(state).lines[1].a,loaded.lines[1].a)
+        do {
+            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
+            XCTFail("Do not flatten block edits into line patches")
+        } catch is CADFailure {}
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        let bad = BlockEdit(definition:only.definition,path:[0x37],member:nil,dx:1,dy:0,degrees:0,scale:1)
+        XCTAssertThrowsError(try d.targets(bad))
+    }
+
+    func testBlockFacesAndLabelsReplay() throws {
+        let d = Drawing()
+        d.blocks = [BlockInstance(parent:nil,reference:1,definition:2,
+            basis:.init(columns:(.init(1,0,0),.init(0,1,0),.init(3,4,1))))]
+        d.baseLabels = [CADLabel(position:.init(4,4,2),layer:"A",text:"door",height:3,angle:0,block:0)]
+        d.baseFaces = [Face(layer:"A",a:.init(3,4,2),b:.init(4,4,2),c:.init(3,5,2),block:0)]
+        let change = BlockEdit(definition:2,path:nil,member:nil,dx:0,dy:0,degrees:90,scale:2)
+        let history = History(done:[Edit(block:change)])
+        let result = try d.replay(history).replay(history)
+        let label = try XCTUnwrap(result.labels.first)
+        XCTAssertEqual(label.height,6,accuracy:1e-8)
+        XCTAssertEqual(label.angle,Double.pi/2,accuracy:1e-8)
+        XCTAssertEqual(label.position.y,6,accuracy:1e-8)
+        XCTAssertEqual(result.faces[0].c.x,1,accuracy:1e-8)
+        XCTAssertEqual(result.faces[0].c.z,2)
+        XCTAssertEqual(try result.replay(History()).labels[0].height,3)
+    }
+
     func testPlainCopiesAndUnsafeTemplates() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

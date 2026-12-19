@@ -6,6 +6,23 @@
 #include <assert.h>
 static int segments,unsupported,labels,studio;
 static int nested;
+static unsigned depth,leaves;
+static uint64_t refs[24],defs[24];
+static void block(void *ctx,int enter,uint64_t ref,uint64_t def,OCPoint p,OCPoint x,OCPoint y){
+    if(enter){
+        assert(depth<24);
+        refs[depth]=ref; defs[depth]=def; depth++;
+        if(strstr((const char *)ctx,"Nested.") && depth==2){
+            assert(ref==0x37 && refs[0]==0x39+2*leaves);
+            assert(def!=0 && def!=defs[0]);
+            assert(fabs(x.x+2)<1e-8 && fabs(y.y+1)<1e-8);
+            ++leaves;
+        }
+    } else {
+        assert(depth && ref==refs[depth-1] && def==defs[depth-1]);
+        --depth;
+    }
+}
 static int faces,chinese;
 static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) { ++faces; }
 static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle) {
@@ -15,7 +32,7 @@ static void label(void *ctx,uint64_t id,const char *layer,const void *text,int w
 }
 static void emit(void *ctx,uint64_t id,const char *kind,const char *layer,const OCPoint *a,const OCPoint *b) {
     if(a && b) {
-        if(!strcmp(kind,"BLOCK_EDGE") && !strcmp(layer,"Doors") &&
+        if(!strcmp(kind,"BLOCK_LINE") && !strcmp(layer,"Doors") &&
            fabs(a->x-(10+20*segments))<1e-8 && fabs(a->y-8)<1e-8 &&
            fabs(b->x-(4+20*segments))<1e-8 && fabs(b->y-8)<1e-8) ++nested;
         if(!segments) printf("%s %s %g,%g -> %g,%g ",kind,layer,a->x,a->y,b->x,b->y);
@@ -39,7 +56,9 @@ int main(int argc,char **argv){
     for(int i=1;i<argc;i++){
         segments=unsupported=labels=studio=nested=0;
         faces=chinese=0;
-        int code=oc_read(argv[i],strstr(argv[i],".dxf")!=NULL,NULL,emit,label,face);
+        depth=leaves=0;
+        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block);
+        assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);
         if(code<0 || !segments) failed++;
         if(strstr(argv[i],"Studio.") && (code!=0 || segments!=661 || unsupported!=0 || studio!=1 || faces!=1)) failed++;

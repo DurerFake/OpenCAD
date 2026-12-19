@@ -11,6 +11,11 @@ typedef void (*OCVisitor)(void*, uint64_t, const char*, const char*,
 typedef void (*OCTextVisitor)(void*, uint64_t, const char*, const void*, int,
                               OCPoint, double, double);
 typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint);
+// Balanced events around the contents of each resolved INSERT. Axes include
+// ancestor transforms and scale. Handles are local to the source document.
+typedef void (*OCBlockVisitor)(void*, int entering, uint64_t reference, uint64_t definition,
+                               OCPoint origin, OCPoint xAxis, OCPoint yAxis);
+int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);
