@@ -33,11 +33,11 @@ jobs:
           app=Payload/OpenCAD.app
           ditto .build/device/Build/Products/Release-iphoneos/OpenCAD.app "$app"
           plutil -lint "$app/Info.plist"
-          lipo -verify_arch arm64 "$app/OpenCAD"
+          lipo "$app/OpenCAD" -verify_arch arm64
           test ! -e "$app/_CodeSignature"
           test ! -e "$app/embedded.mobileprovision"
           if codesign -dv "$app"; then exit 1; fi
-          ditto -c -k --keepParent Payload OpenCAD-0.1.0-6870b2e-unsigned.ipa
+          zip -qry OpenCAD-0.1.0-6870b2e-unsigned.ipa Payload
           unzip -tq *.ipa
           shasum -a 256 *.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
