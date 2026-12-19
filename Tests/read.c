@@ -12,7 +12,10 @@ static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     if(strstr((const char*)ctx,"Hatch.dxf")){
         if(!strcmp(layer,"Ring")) assert(h->vertices==8 && h->points[4].loop==1 && !h->rows);
         else if(!strcmp(layer,"Pattern")) assert(h->rows==1 && fabs(h->pattern->angle-acos(-1)/4)<1e-8);
-        else assert(!strcmp(layer,"Gradient") && h->gradient && fabs(h->angle-25*acos(-1)/180)<1e-8);
+        else {
+            assert(!strcmp(layer,"Gradient") && h->gradient && fabs(h->angle-25*acos(-1)/180)<1e-8);
+            assert(h->hasColors && h->firstRGB==0x143c82 && h->lastRGB==0x32d2a0);
+        }
     }
 }
 static unsigned vertices,closedVertices;

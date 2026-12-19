@@ -6,6 +6,7 @@ struct HatchPanel: View {
     let paths: [UInt64:Polyline]
     let commit: (HatchChange) -> Void
     let existing: Bool
+    let imported: Bool
     @State private var spec: HatchSpec
     @State private var preview: Drawing?
     @State private var error: String?
@@ -13,11 +14,21 @@ struct HatchPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     init(path: Polyline, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
+        imported = false
         self.path = path
         paths = drawing.polylines
         self.commit = commit
         existing = drawing.hatchSpecs[path.id] != nil
         _spec = State(initialValue:drawing.hatchSpecs[path.id] ?? HatchSpec())
+    }
+
+    init(source: ImportedFill, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
+        imported = true
+        path = source.outer
+        paths = source.loops
+        self.commit = commit
+        existing = drawing.hatchSpecs[source.id] != nil
+        _spec = State(initialValue:drawing.hatchSpecs[source.id] ?? source.spec)
     }
 
     private func refresh() {
@@ -41,6 +52,18 @@ struct HatchPanel: View {
             TextField(name,value:number,format:.number).keyboardType(.numbersAndPunctuation)
                 .multilineTextAlignment(.trailing)
         }
+    }
+
+    private func color(_ rgb: Binding<UInt32?>, fallback: UInt32) -> Binding<Color> {
+        Binding(get:{
+            let v = rgb.wrappedValue ?? fallback
+            return Color(.sRGB,red:Double(v >> 16 & 255)/255,green:Double(v >> 8 & 255)/255,blue:Double(v & 255)/255)
+        },set:{ value in
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard UIColor(value).getRed(&r,green:&g,blue:&b,alpha:&a) else { return }
+            func channel(_ x: CGFloat) -> UInt32 { UInt32((min(1,max(0,x))*255).rounded()) }
+            rgb.wrappedValue = (channel(r) << 16) | (channel(g) << 8) | channel(b)
+        })
     }
 
     private var candidates: [Polyline] {
@@ -71,6 +94,12 @@ struct HatchPanel: View {
                     Picker("样式",selection:$spec.style) {
                         ForEach(HatchStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
+                    ColorPicker(spec.style == .gradient ? "起始色" : "填充色",
+                                selection:color($spec.firstRGB,fallback:spec.style == .gradient ? 0x19387a : 0x39b7a6),
+                                supportsOpacity:false)
+                    if spec.style == .gradient {
+                        ColorPicker("终止色",selection:color($spec.lastRGB,fallback:0x2ecc99),supportsOpacity:false)
+                    }
                     if spec.style != .solid { field("角度 (°)",$spec.angle) }
                     if spec.style == .lines || spec.style == .grid { field("间距",$spec.spacing) }
                     if spec.style == .pat {
@@ -81,7 +110,7 @@ struct HatchPanel: View {
                         Text("使用文件中的第一个图案。可直接编辑定义行。").font(.caption)
                     }
                 }
-                if !candidates.isEmpty {
+                if !imported && !candidates.isEmpty {
                     Section("孔洞与孤岛 · 选择外框内的闭合路径") {
                         ForEach(candidates) { other in
                             Button {
@@ -108,7 +137,7 @@ struct HatchPanel: View {
                     }
                     if let error { Text(error).foregroundStyle(.orange) }
                     if existing {
-                        Button("移除填充",role:.destructive) {
+                        Button(imported ? "恢复原图填充" : "移除填充",role:.destructive) {
                             commit(HatchChange(boundary:path.id,spec:nil))
                             dismiss()
                         }

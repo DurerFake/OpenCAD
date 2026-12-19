@@ -39,16 +39,17 @@ struct Viewport: UIViewRepresentable {
                 }
             }
             for h in drawing.hatches where !hidden.contains(h.layer) {
+                let color = h.colorTag(0,stroke:true)
                 for p in h.strokes {
                     let q = (p-drawing.center)/drawing.extent
-                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),0.72))
+                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),color))
                 }
             }
             r.count = points.count
             for h in drawing.hatches where !hidden.contains(h.layer) {
                 for p in h.triangles {
                     let q = (SIMD3(p.x,p.y,p.z)-drawing.center)/drawing.extent
-                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),Float(-3-p.w)))
+                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),h.colorTag(p.w)))
                 }
             }
             for face in [drawing.faces,drawing.ribbons].joined() where !hidden.contains(face.layer) {

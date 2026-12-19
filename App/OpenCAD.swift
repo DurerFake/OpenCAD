@@ -118,6 +118,7 @@ struct Viewer: View {
     @State private var blockSource: Segment?
     @State private var polySource: Polyline?
     @State private var hatchSource: Polyline?
+    @State private var importedFill: ImportedFill?
     @State private var picking: PickMode?
     private func pick(_ mode: PickMode?) {
         picking = mode
@@ -212,6 +213,15 @@ struct Viewer: View {
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("创建或修改填充") { pick(.hatch) }.disabled(!drawing.polylines.values.contains { $0.closed })
+                    if !drawing.importedHatches.isEmpty {
+                        Menu("调整原图填充") {
+                            ForEach(drawing.importedHatches.compactMap { $0.original }) { fill in
+                                Button("\(fill.outer.layer) · #\(fill.id) · \(fill.spec.style.rawValue)") {
+                                    importedFill = fill
+                                }
+                            }
+                        }
+                    }
                     Button("图块与块内直线") { pick(.block) }.disabled(drawing.blocks.isEmpty)
                     Button("创建或修改阵列") { pick(.array) }
                     Button("修剪、延伸、倒角、圆角") { pick(.pair) }
@@ -367,6 +377,14 @@ struct Viewer: View {
                 save(state)
             }
         }
+        .sheet(item:$importedFill) { fill in
+            HatchPanel(source:fill,drawing:drawing) { change in
+                var state = drawing.history
+                state.done.append(Edit(hatch:change))
+                state.redo.removeAll()
+                save(state)
+            }
+        }
         .sheet(item:$hatchSource,onDismiss:{ pick(nil) }) { shape in
             HatchPanel(path:shape,drawing:drawing) { change in
                 var state = drawing.history
@@ -418,7 +436,7 @@ struct Viewer: View {
                 List {
                     Section("模型空间 · 图纸预览") {
                         Text("文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
-                        Text("支持同格式原样副本及已验证的文本 DXF 直线坐标变更。批注仅留在本机。")
+                        Text("支持同格式原样副本及部分文本 DXF 直线和多段线编辑导出。填充修改与批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }
                     if !query.isEmpty {

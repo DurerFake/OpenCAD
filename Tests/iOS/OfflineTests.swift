@@ -3,6 +3,34 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testRestyleImportedFillAndRestore() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
+        let (project,d) = try await Library.shared.importFile(url)
+        let record = try XCTUnwrap(d.hatches.first { $0.layer == "Ring" }?.original)
+        var spec = record.spec
+        spec.style = .gradient
+        spec.firstRGB = 0x112233
+        spec.lastRGB = 0x445566
+        var history = History()
+        history.done.append(Edit(hatch:HatchChange(boundary:record.id,spec:spec)))
+        _ = try await Library.shared.save(history,item:project,source:d)
+        let loaded = try await Library.shared.open(project)
+        XCTAssertEqual(loaded.hatches.count,3)
+        let result = try XCTUnwrap(loaded.hatches.first { $0.layer == "Ring" })
+        XCTAssertEqual(result.area,1700,accuracy:1e-9)
+        XCTAssertEqual(result.colorTag(0).bitPattern,0xc1112233)
+        XCTAssertEqual(result.colorTag(1).bitPattern,0xc1445566)
+        history.done.append(Edit(hatch:HatchChange(boundary:record.id,spec:nil)))
+        let restored = try loaded.replay(history)
+        XCTAssertTrue(restored.hatchSpecs.isEmpty)
+        XCTAssertEqual(restored.hatches.first?.triangles,d.hatches.first?.triangles)
+        let copy = try await Library.shared.export(project,scene:restored,target:"dxf")
+        XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
+        let pattern = try XCTUnwrap(d.hatches.first { $0.layer == "Pattern" }?.original)
+        let preview = try pattern.spec.build(pattern.outer,in:pattern.loops)
+        XCTAssertEqual(preview.strokes.count,d.hatches.first { $0.layer == "Pattern" }?.strokes.count)
+    }
+
     func testImportedAndLinkedHatch() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)
@@ -12,12 +40,16 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(ring.area,1700,accuracy:1e-8)
         XCTAssertFalse(ring.triangles.isEmpty)
         let gradient = try XCTUnwrap(d.hatches.first { $0.layer == "Gradient" })
+        XCTAssertEqual(gradient.colorTag(0).bitPattern,0xc1143c82)
+        XCTAssertEqual(gradient.colorTag(1).bitPattern,0xc132d2a0)
+        XCTAssertEqual(gradient.colorTag(0.5).bitPattern,0xc1238791)
         XCTAssertEqual(Set(gradient.triangles.map { $0.w }).count,4)
         XCTAssertFalse(try XCTUnwrap(d.hatches.first { $0.layer == "Pattern" }).strokes.isEmpty)
         let paths = d.polylines.values.sorted { $0.id < $1.id }
         XCTAssertEqual(paths.count,3)
         let outer = paths[0], hole = paths[1], circle = paths[2]
         var spec = HatchSpec(style:.solid,holes:[hole.id])
+        spec.firstRGB = 0xff8800
         let fill = try spec.build(outer,in:d.polylines)
         XCTAssertEqual(fill.area,7900,accuracy:1e-7)
         spec.holes.append(circle.id)
@@ -32,6 +64,7 @@ final class OfflineTests: XCTestCase {
         _ = try await Library.shared.save(state,item:item,source:d)
         let loaded = try await Library.shared.open(item)
         XCTAssertEqual(loaded.hatches.count,4)
+        XCTAssertEqual(loaded.hatches.last?.colorTag(0.45).bitPattern,0xc1ff8800)
         XCTAssertEqual(try XCTUnwrap(loaded.hatches.last).area,cut.area+300,accuracy:1e-6)
         state.redo.append(state.done.removeLast())
         XCTAssertEqual(try XCTUnwrap(loaded.replay(state).hatches.last).area,cut.area,accuracy:1e-6)

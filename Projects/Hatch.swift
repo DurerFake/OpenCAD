@@ -7,6 +7,12 @@ struct HatchRow: Codable, Equatable {
     var origin = HatchPoint.zero
     var offset: HatchPoint
     var dashes = [Double]()
+    var definition: String {
+        let c = cos(angle), s = sin(angle)
+        let fields = [angle * 180 / Double.pi,origin.x,origin.y,
+                      offset.x*c + offset.y*s,offset.y*c - offset.x*s]
+        return (fields + dashes).map { String($0) }.joined(separator:",")
+    }
 
     // PAT deltas are expressed in the pattern line's coordinate system.
     static func parse(_ text: String, scale: Double, rotation: Double) throws -> [HatchRow] {
@@ -45,6 +51,8 @@ struct HatchSpec: Codable, Equatable {
     var pattern = "*BRICK\n0,0,0,0,5\n90,0,0,5,10,5,-5"
     var scale = 1.0
     var holes = [UInt64]()
+    var firstRGB: UInt32?
+    var lastRGB: UInt32?
 
     func build(_ outer: Polyline, in paths: [UInt64:Polyline]) throws -> Hatch {
         guard outer.closed, angle.isFinite, spacing.isFinite, spacing > 0,
@@ -66,7 +74,10 @@ struct HatchSpec: Codable, Equatable {
         case .pat: rows = try HatchRow.parse(pattern,scale:scale,rotation:a)
         default: break
         }
-        return try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true)
+        var hatch = try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true)
+        hatch.firstRGB = firstRGB ?? (style == .gradient ? 0x19387a : 0x39b7a6)
+        hatch.lastRGB = style == .gradient ? (lastRGB ?? 0x2ecc99) : hatch.firstRGB
+        return hatch
     }
 }
 
@@ -74,10 +85,26 @@ struct Hatch {
     static var invalid: CADFailure { CADFailure(reason:"请检查填充边界、孔洞、间距和图案参数。") }
     static var dense: CADFailure { CADFailure(reason:"填充过密或边界过复杂，请增大间距或简化边界。") }
     let layer: String
+    var original: ImportedFill?
     let bounds: [SIMD3<Double>]
     var triangles = [SIMD4<Double>]()
     var strokes = [SIMD3<Double>]()
     var area = 0.0
+    var firstRGB: UInt32 = 0x19387a
+    var lastRGB: UInt32 = 0x2ecc99
+
+    // The fourth vertex component carries a tagged RGB value for fills.
+    // Keep the sign convention used by the depth bias for lines vs. faces.
+    func colorTag(_ fraction: Double, stroke: Bool = false) -> Float {
+        let t = fraction.isFinite ? max(0,min(1,fraction)) : 0
+        var packed: UInt32 = stroke ? 0x41000000 : 0xc1000000
+        for shift in [0,8,16] {
+            let a = Double((firstRGB >> shift) & 255)
+            let b = Double((lastRGB >> shift) & 255)
+            packed |= UInt32((a+(b-a)*t).rounded()) << shift
+        }
+        return Float(bitPattern:packed)
+    }
 
     private struct Edge {
         let a,b: HatchPoint
@@ -206,6 +233,13 @@ struct HatchChange: Codable {
     let spec: HatchSpec?
 }
 
+struct ImportedFill: Identifiable {
+    let id: UInt64
+    let outer: Polyline
+    let loops: [UInt64:Polyline]
+    let spec: HatchSpec
+}
+
 extension Drawing {
     func addHatch(_ h: Hatch) throws {
         let n = h.triangles.count + h.strokes.count
@@ -215,11 +249,14 @@ extension Drawing {
     }
 
     func loadHatch(_ source: OCHatch,id: UInt64,layer: String) throws {
-        guard let points = source.points, id != 0 else { throw Hatch.invalid }
+        guard let points = source.points, id != 0, importedFillIDs.insert(id).inserted else { throw Hatch.invalid }
         var paths = [Polyline]()
         for v in UnsafeBufferPointer(start:points,count:Int(source.vertices)) {
             let i = Int(v.loop)
-            if i == paths.count { paths.append(Polyline(id:id,layer:layer,z:source.z,closed:true)) }
+            if i == paths.count {
+                let key = i == 0 ? id : (id &+ UInt64(i))
+                paths.append(Polyline(id:key,layer:layer,z:source.z,closed:true))
+            }
             guard paths.indices.contains(i) else { throw Hatch.invalid }
             paths[i].vertices.append(PolyVertex(point:.init(v.x,v.y),bulge:v.bulge))
         }
@@ -228,13 +265,37 @@ extension Drawing {
             let dashes = Array(UnsafeBufferPointer(start:row.dashes,count:Int(row.count)))
             rows.append(HatchRow(angle:row.angle,origin:.init(row.x,row.y),offset:.init(row.dx,row.dy),dashes:dashes))
         }
-        try addHatch(Hatch(layer:layer,paths:paths,gradient:source.gradient != 0,angle:source.angle,rows:rows))
+        var h = try Hatch(layer:layer,paths:paths,gradient:source.gradient != 0,angle:source.angle,rows:rows)
+        if source.hasColors != 0 {
+            h.firstRGB = source.firstRGB
+            h.lastRGB = source.lastRGB
+        } else if source.gradient == 0 {
+            h.firstRGB = 0x39b7a6
+            h.lastRGB = h.firstRGB
+        }
+        guard let outer = paths.first else { throw Hatch.invalid }
+        var spec = HatchSpec(style:source.gradient != 0 ? .gradient : (rows.isEmpty ? .solid : .pat))
+        spec.angle = source.gradient == 0 ? 0 : source.angle * 180 / Double.pi
+        spec.firstRGB = h.firstRGB
+        spec.lastRGB = h.lastRGB
+        if !rows.isEmpty { spec.pattern = rows.map { $0.definition }.joined(separator:"\n") }
+        spec.holes = paths.dropFirst().map { $0.id }
+        let loops = Dictionary(uniqueKeysWithValues:paths.map { ($0.id,$0) })
+        h.original = ImportedFill(id:id,outer:outer,loops:loops,spec:spec)
+        try addHatch(h)
     }
 
     func rebuildHatches() throws {
-        hatches = importedHatches
-        hatchVertices = hatches.reduce(0) { $0 + $1.triangles.count + $1.strokes.count }
-        for key in hatchSpecs.keys.sorted() {
+        hatches.removeAll()
+        hatchVertices = 0
+        var pending = hatchSpecs
+        for fill in importedHatches {
+            if let source = fill.original, let spec = pending.removeValue(forKey:source.id) {
+                guard polylines[source.id] == nil, spec.holes == source.spec.holes else { throw Hatch.invalid }
+                try addHatch(spec.build(source.outer,in:source.loops))
+            } else { try addHatch(fill) }
+        }
+        for key in pending.keys.sorted() {
             guard let path = polylines[key], path.closed, let spec = hatchSpecs[key] else {
                 throw CADFailure(reason:"此操作将破坏填充边界，请先移除填充。")
             }

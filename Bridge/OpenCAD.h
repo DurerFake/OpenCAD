@@ -28,6 +28,7 @@ typedef struct {
     unsigned gradient,vertices,rows;
     const OCHatchVertex *points;
     const OCHatchRow *pattern;
+    uint32_t hasColors, firstRGB, lastRGB;
 } OCHatch;
 typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);
 int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor);

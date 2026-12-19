@@ -33,6 +33,7 @@ final class Drawing {
     var hatches = [Hatch]()
     var hatchVertices = 0
     var hatchSpecs = [UInt64:HatchSpec]()
+    var importedFillIDs = Set<UInt64>()
     private var ambiguousPolylines = Set<UInt64>()
     var baseLabels: [CADLabel] = []
     var baseFaces: [Face] = []

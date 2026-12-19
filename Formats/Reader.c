@@ -138,6 +138,12 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
         }
     }
     OCHatch value={p->elevation,p->gradient_angle,p->is_gradient_fill,total,p->num_deflines,points,rows};
+    if(p->is_gradient_fill && !p->single_color_gradient && p->num_colors==2 && p->colors){
+        int first=p->colors[0].shift_value>p->colors[1].shift_value;
+        value.hasColors=1;
+        value.firstRGB=p->colors[first].color.rgb & 0xffffff;
+        value.lastRGB=p->colors[1-first].color.rgb & 0xffffff;
+    }
     s->remaining-=total;
     s->hatch(s->context,s->id,s->layer,&value);
     free(points);

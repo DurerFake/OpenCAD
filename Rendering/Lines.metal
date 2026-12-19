@@ -12,9 +12,12 @@ vertex Out lineVertex(uint id [[vertex_id]], const device float4 *points [[buffe
     float z = (p.x*r.y + p.y*r.x)*r.w + p.z*r.z;
     float depth = 0.5 - 0.5*z - (point.w >= 0 ? 0.0001 : 0);
     o.position = float4(float2(x,y)*camera[0].xy + camera[0].zw,depth,1);
-    o.color = point.w <= -3
-        ? mix(float4(0.10,0.22,0.48,1),float4(0.18,0.80,0.60,1),-point.w-3)
-        : point.w < 0
+    uint tag = as_type<uint>(point.w);
+    if ((tag & 0x7f000000u) == 0x41000000u) {
+        o.color = float4(float((tag >> 16) & 255u),float((tag >> 8) & 255u),float(tag & 255u),255.0f) / 255.0f;
+        return o;
+    }
+    o.color = point.w < 0
         ? mix(float4(0.09,0.16,0.25,1),float4(0.19,0.47,0.57,1),-point.w-1)
         : mix(float4(0.87,0.91,0.96,1),float4(0.25,0.84,0.78,1),point.w);
     return o;
