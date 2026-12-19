@@ -1,0 +1,53 @@
+name: Unsigned iPhone preview
+on:
+  push:
+    branches: [codex/unsigned-ios-6870b2e]
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 6870b2eb0e21c0f1dcccc49d4826c7155f3cb469
+          submodules: true
+          persist-credentials: false
+      - run: brew install ninja xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - id: sdk
+        run: echo "build=$(git -C Vendor/libredwg rev-parse HEAD)-$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            .build/iphoneos/libredwg.a
+            .build/iphonesimulator/libredwg.a
+          key: redwg-${{ runner.arch }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('Scripts/prepare.sh', 'Vendor/libredwg/include/dwg.h', 'Vendor/libredwg/CMakeLists.txt') }}
+      - run: bash Scripts/prepare.sh
+      - name: Build Release and verify unsigned IPA
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project OpenCAD.xcodeproj -scheme OpenCAD -configuration Release -destination 'generic/platform=iOS' -derivedDataPath .build/device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir Payload
+          app=Payload/OpenCAD.app
+          ditto .build/device/Build/Products/Release-iphoneos/OpenCAD.app "$app"
+          plutil -lint "$app/Info.plist"
+          lipo -verify_arch arm64 "$app/OpenCAD"
+          test ! -e "$app/_CodeSignature"
+          test ! -e "$app/embedded.mobileprovision"
+          if codesign -dv "$app"; then exit 1; fi
+          ditto -c -k --keepParent Payload OpenCAD-0.1.0-6870b2e-unsigned.ipa
+          unzip -tq *.ipa
+          shasum -a 256 *.ipa > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenCAD-unsigned
+          path: |
+            *.ipa
+            SHA256SUMS.txt
+      - name: Publish test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0-test.6870b2e *.ipa SHA256SUMS.txt --target 6870b2eb0e21c0f1dcccc49d4826c7155f3cb469 --prerelease --title 'OpenCAD 0.1.0 · Unsigned iPhone preview (6870b2e)' --notes 'iPhone (arm64), iOS 16+. Sign the IPA with your own Apple development certificate and provisioning profile before installation. Built from 6870b2e with the pinned LibreDWG submodule. See Scripts/prepare.sh and project.yml for source build settings.'
