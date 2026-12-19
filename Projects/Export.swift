@@ -100,6 +100,12 @@ extension Library {
         var parents: [UInt64:UInt64] = [:]
         var shapes: [UInt64:Polyline] = [:]
         for edit in scene.history.done {
+            if edit.dimension != nil {
+                guard scene.dimensions.isEmpty else {
+                    throw CADFailure(reason:"无法安全写入尺寸关联，已保留本地工作副本。")
+                }
+                continue
+            }
             if edit.hatch != nil {
                 guard scene.hatchSpecs.isEmpty else {
                     throw CADFailure(reason:"无法保留填充关联，已阻止导出并保留本地项目。")
@@ -135,6 +141,9 @@ extension Library {
             if parents[edit.id] == nil { changed[edit.id] = line }
         }
         let additions = scene.lines.filter { parents[$0.id] != nil }
+        if (!changed.isEmpty || !shapes.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
+            throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
+        }
         guard additions.count == parents.count else { throw CADFailure(reason:"无法确认副本数量。") }
         let updated = changed.isEmpty ? original : try DXFPatch.update(original,lines:changed)
         let paths = try DXFPolyline.patch(updated,shapes:shapes)

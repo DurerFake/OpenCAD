@@ -8,6 +8,7 @@ struct CADLabel {
     let height: Double
     let angle: Double
     var block: Int?
+    var attachment: Int = 7
 }
 
 struct Segment: Identifiable {
@@ -40,6 +41,7 @@ final class Drawing {
     var blocks: [BlockInstance] = []
     private var activeBlock: Int?
     var history = History()
+    var dimensions = [UInt64:DimensionStyle]()
     var patterns: [UInt64:LinePattern] = [:]
     var owners: [UInt64:UInt64] = [:]
     var lines: [Segment] = []
@@ -66,7 +68,7 @@ final class Drawing {
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
                                         a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock))
-        }, { raw, _, layer, bytes, wide, origin, height, angle in
+        }, { raw, _, layer, bytes, wide, origin, height, angle, attachment in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
@@ -82,7 +84,7 @@ final class Drawing {
             }
             let plain = value.replacingOccurrences(of:"\\P",with:"\n")
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
-                                     text:plain,height:height,angle:angle,block:d.activeBlock))
+                                     text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment)))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()

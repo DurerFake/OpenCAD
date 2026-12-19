@@ -27,6 +27,13 @@ struct Edit: Codable {
     var blockEdit: BlockEdit?
     var poly: PolyChange?
     var hatch: HatchChange?
+    var dimension: DimensionChange?
+    init(dimension: DimensionChange) {
+        self.dimension = dimension
+        id = dimension.line
+        x = 0
+        y = 0
+    }
     init(hatch: HatchChange) {
         id = hatch.boundary
         self.hatch = hatch
@@ -104,7 +111,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard pattern == nil, blockEdit == nil, poly == nil, hatch == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -166,13 +173,15 @@ extension Drawing {
         d.blocks = blocks
         d.baseLabels = baseLabels
         d.baseFaces = baseFaces
-        d.labels = blocks.isEmpty ? labels : baseLabels
+        d.labels = baseLabels
         d.faces = blocks.isEmpty ? faces : baseFaces
         d.omissions = omissions
         d.warning = warning
         try d.applyBlocks(next.done.compactMap { $0.blockEdit })
         for edit in next.done where edit.blockEdit == nil {
-            if let hatch = edit.hatch {
+            if let dimension = edit.dimension {
+                d.dimensions[dimension.line] = dimension.style
+            } else if let hatch = edit.hatch {
                 d.hatchSpecs[hatch.boundary] = hatch.spec
             } else if let poly = edit.poly {
                 try d.replacePolylines(poly)
@@ -192,6 +201,7 @@ extension Drawing {
             if let pattern = d.patterns[id] { try d.materialize(pattern,source:id) }
         }
         try d.rebuildHatches()
+        try d.rebuildDimensions()
         d.refreshLayers()
         d.refreshWidths()
         d.fit()

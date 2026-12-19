@@ -116,7 +116,7 @@ extension Drawing {
             let h = label.height * hypot(y.x,y.y)
             guard h.isFinite, x.x.isFinite, x.y.isFinite else { throw invalid }
             labels[i] = CADLabel(position:try point(label.position,m),layer:label.layer,text:label.text,
-                                 height:h,angle:atan2(x.y,x.x),block:node)
+                                 height:h,angle:atan2(x.y,x.x),block:node,attachment:label.attachment)
         }
     }
 }

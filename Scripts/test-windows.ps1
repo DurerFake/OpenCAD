@@ -24,6 +24,10 @@ Confirm-OpenCADStep
 $d = "Vendor/libredwg/test/test-data"
 & .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" "$d/2000/PolyLine3D.dwg" Fixtures/Studio.dxf Fixtures/Studio.dwg Fixtures/Nested.dxf Fixtures/Mesh.dxf Fixtures/Plan.dxf Fixtures/Hatch.dxf
 Confirm-OpenCADStep
+& "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Dimensions.dwg Fixtures/Dimensions.dxf
+Confirm-OpenCADStep
+& .build/read.exe Fixtures/Dimensions.dxf .build/Dimensions.dwg
+Confirm-OpenCADStep
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release

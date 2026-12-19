@@ -50,6 +50,7 @@ struct Home: View {
                         sample("Nested","dxf","嵌套图块","square.stack.3d.up")
                         sample("Mesh","dxf","三维网格","cube")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
+                        sample("Dimensions","dxf","尺寸标注与箭头","ruler")
                     }
                 }
             }
@@ -118,6 +119,7 @@ struct Viewer: View {
     @State private var blockSource: Segment?
     @State private var polySource: Polyline?
     @State private var hatchSource: Polyline?
+    @State private var dimensionSource: Segment?
     @State private var importedFill: ImportedFill?
     @State private var picking: PickMode?
     private func pick(_ mode: PickMode?) {
@@ -212,6 +214,7 @@ struct Viewer: View {
                 Menu("编辑") {
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
+                    Button("直线尺寸标注") { pick(.dimension) }
                     Button("创建或修改填充") { pick(.hatch) }.disabled(!drawing.polylines.values.contains { $0.closed })
                     if !drawing.importedHatches.isEmpty {
                         Menu("调整原图填充") {
@@ -286,7 +289,9 @@ struct Viewer: View {
                         guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:picking) else {
                             failure = picking.rawValue; return
                         }
-                        if picking == .hatch {
+                        if picking == .dimension {
+                            dimensionSource = picked
+                        } else if picking == .hatch {
                             hatchSource = drawing.polylines[picked.id]
                         } else if picking == .poly {
                             polySource = drawing.polylines[picked.id]
@@ -377,6 +382,14 @@ struct Viewer: View {
                 save(state)
             }
         }
+        .sheet(item:$dimensionSource,onDismiss:{ pick(nil) }) { line in
+            DimensionPanel(line:line,existing:drawing.dimensions[line.id]) { change in
+                var state = drawing.history
+                state.done.append(Edit(dimension:change))
+                state.redo.removeAll()
+                save(state)
+            }
+        }
         .sheet(item:$importedFill) { fill in
             HatchPanel(source:fill,drawing:drawing) { change in
                 var state = drawing.history
@@ -436,6 +449,7 @@ struct Viewer: View {
                 List {
                     Section("模型空间 · 图纸预览") {
                         Text("文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
+                        Text("原图尺寸按保存的标注图形显示，不随本地改动重算。新增直线标注会随源直线更新。")
                         Text("支持同格式原样副本及部分文本 DXF 直线和多段线编辑导出。填充修改与批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }

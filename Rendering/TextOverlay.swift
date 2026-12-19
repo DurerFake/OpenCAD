@@ -16,7 +16,9 @@ struct TextOverlay: View {
                 local.translateBy(x:p.x,y:p.y)
                 local.rotate(by:.radians(-label.angle-camera.yaw))
                 let text = Text(label.text).font(.system(size:CGFloat(height))).foregroundColor(match ? .yellow : .white)
-                local.draw(text,at:.zero,anchor:.bottomLeading)
+                let index = (1...9).contains(label.attachment) ? label.attachment-1 : 6
+                let anchor = UnitPoint(x:CGFloat(index%3)/2,y:CGFloat(index/3)/2)
+                local.draw(text,at:.zero,anchor:anchor)
             }
         }.allowsHitTesting(false)
     }

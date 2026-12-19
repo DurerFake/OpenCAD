@@ -5,7 +5,7 @@
 #include <string.h>
 #include <assert.h>
 static int segments,unsupported,labels,studio;
-static int nested;
+static int nested,dimensionEdges,dimensionLabels;
 static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
@@ -44,13 +44,20 @@ static void block(void *ctx,int enter,uint64_t ref,uint64_t def,OCPoint p,OCPoin
 }
 static int faces,chinese;
 static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) { ++faces; }
-static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle) {
+static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment) {
+    if(strstr((const char*)ctx,"Dimensions.")){
+        assert(!wide && attachment==5 && !strcmp(layer,"Dimensions"));
+        if(!strcmp(text,"120")) dimensionLabels|=1;
+        if(!strcmp(text,"60")) dimensionLabels|=2;
+        if(!strcmp(text,"R15")) dimensionLabels|=4;
+    }
     ++labels;
     if(!wide && !strcmp(text,"构件 甲")) ++chinese;
     if(!wide && strcmp(text,"OpenCAD")==0 && strcmp(layer,"Symbols")==0) studio++;
 }
 static void emit(void *ctx,uint64_t id,const char *kind,const char *layer,const OCPoint *a,const OCPoint *b) {
     if(a && b) {
+        if(!strcmp(kind,"DIMENSION")) ++dimensionEdges;
         if(!strcmp(kind,"BLOCK_LINE") && !strcmp(layer,"Doors") &&
            fabs(a->x-(10+20*segments))<1e-8 && fabs(a->y-8)<1e-8 &&
            fabs(b->x-(4+20*segments))<1e-8 && fabs(b->y-8)<1e-8) ++nested;
@@ -82,9 +89,11 @@ int main(int argc,char **argv){
         depth=leaves=0;
         vertices=closedVertices=0;
         fills=0;
+        dimensionEdges=dimensionLabels=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
+        if(strstr(argv[i],"Dimensions.")) assert(dimensionEdges==28 && dimensionLabels==7 && faces==5 && !unsupported);
         if(strstr(argv[i],"Studio.")) assert(vertices==4 && closedVertices==4);
         if(strstr(argv[i],"Plan.dxf")) assert(vertices==3 && closedVertices==3);
         printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);

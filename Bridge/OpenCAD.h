@@ -9,7 +9,7 @@ typedef struct { double x,y,z; } OCPoint;
 typedef void (*OCVisitor)(void*, uint64_t, const char*, const char*,
                           const OCPoint*, const OCPoint*);
 typedef void (*OCTextVisitor)(void*, uint64_t, const char*, const void*, int,
-                              OCPoint, double, double);
+                              OCPoint, double, double, unsigned attachment);
 typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint);
 // Balanced events around the contents of each resolved INSERT. Axes include
 // ancestor transforms and scale. Handles are local to the source document.

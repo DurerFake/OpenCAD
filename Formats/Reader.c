@@ -27,6 +27,7 @@ typedef struct {
     OCHatchVisitor hatch;
     Instance stack[24];
     unsigned depth, objects;
+    int dimension;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -53,6 +54,7 @@ static void line(Sink *s, OCPoint a, OCPoint b) {
     // editable lines until a specific instance has been selected.
     const char *kind=s->kind;
     if(s->depth) kind=(s->instance && !strcmp(kind,"LINE")) ? "BLOCK_LINE" : "BLOCK_EDGE";
+    if(s->dimension) kind="DIMENSION";
     s->visit(s->context,s->id,kind,s->layer,&a,&b);
 }
 static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
@@ -71,12 +73,12 @@ static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
 }
 #define PLANAR(p) ((p)->extrusion.x==0 && (p)->extrusion.y==0 && (p)->extrusion.z>=0)
 static void traverse(Sink *sink,Dwg_Object *model,const char *inherited);
-static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle){
+static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle,unsigned attachment){
     OCPoint start=world(s,p);
     OCPoint x=world(s,(OCPoint){p.x+cos(angle),p.y+sin(angle),p.z});
     OCPoint y=world(s,(OCPoint){p.x-sin(angle),p.y+cos(angle),p.z});
     s->label(s->context,s->id,s->layer,text,s->wide,start,
-             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x));
+             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment);
 }
 static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
     if(!s->face || !s->remaining) return;
@@ -152,6 +154,38 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
+    case DWG_TYPE_POINT:
+        if(s->dimension && !strcmp(s->layer,"Defpoints")) return;
+        break;
+    case DWG_TYPE_DIMENSION_LINEAR:
+    case DWG_TYPE_DIMENSION_ALIGNED:
+    case DWG_TYPE_DIMENSION_ANG2LN:
+    case DWG_TYPE_DIMENSION_ANG3PT:
+    case DWG_TYPE_DIMENSION_RADIUS:
+    case DWG_TYPE_DIMENSION_DIAMETER:
+    case DWG_TYPE_DIMENSION_ORDINATE: {
+        Dwg_DIMENSION_common *p=(Dwg_DIMENSION_common *)e->tio.DIMENSION_LINEAR;
+        if(!p || !p->block || !PLANAR(p) || s->dimension || s->depth>=24) break;
+        Dwg_Object *block=p->block->obj;
+        if(!block || block->fixedtype!=DWG_TYPE_BLOCK_HEADER || !block->tio.object ||
+           block==dwg_model_space_object(o->parent)) break;
+        Dwg_Object_BLOCK_HEADER *header=block->tio.object->tio.BLOCK_HEADER;
+        if(!header || header->blkisxref) break;
+        for(unsigned i=0;i<s->depth;i++) if(block==s->stack[i].block) return;
+        // The cached dimension picture is already in the parent's coordinates.
+        // Traverse arrow inserts without exposing them as editable block members.
+        s->stack[s->depth++]=(Instance){block,{0,0,0},{0,0,0},{1,1,1},1,0};
+        OCBlockVisitor saved=s->instance;
+        s->instance=NULL;
+        s->dimension=1;
+        unsigned before=s->objects;
+        traverse(s,block,s->layer);
+        s->dimension=0;
+        s->instance=saved;
+        --s->depth;
+        if(before==s->objects) break;
+        return;
+    }
     case DWG_TYPE_HATCH:
         if(hatch(s,e->tio.HATCH)) return;
         break;
@@ -189,13 +223,13 @@ static void geometry(Sink *s, Dwg_Object *o) {
         Dwg_Entity_TEXT *p=e->tio.TEXT;
         if (!s->label || !p || !p->text_value || !PLANAR(p)) break;
         OCPoint a={p->ins_pt.x,p->ins_pt.y,p->elevation};
-        emit_text(s,p->text_value,a,p->height,p->rotation);
+        emit_text(s,p->text_value,a,p->height,p->rotation,7);
         return;
     }
     case DWG_TYPE_MTEXT: {
         Dwg_Entity_MTEXT *p=e->tio.MTEXT;
         if (!s->label || !p || !p->text || !PLANAR(p)) break;
-        emit_text(s,p->text,POINT(p->ins_pt),p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x));
+        emit_text(s,p->text,POINT(p->ins_pt),p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x),p->attachment);
         return;
     }
     case DWG_TYPE_LINE: {

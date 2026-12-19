@@ -3,6 +3,65 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testDimensionGraphicsAndLinkedLength() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Dimensions",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertEqual(Set(d.labels.map { $0.text }),["120","60","R15"])
+        XCTAssertTrue(d.labels.allSatisfy { $0.layer == "Dimensions" && $0.attachment == 5 })
+        XCTAssertTrue(d.blocks.isEmpty)
+        XCTAssertEqual(d.lines.filter { $0.kind == "DIMENSION" }.count,28)
+        XCTAssertEqual(d.faces.count,5)
+        XCTAssertTrue(d.omissions.isEmpty)
+        let line = try XCTUnwrap(d.lines.first { $0.kind == "LINE" && $0.a == .zero })
+        let style = DimensionStyle(offset:10,height:2,precision:1,suffix:" mm")
+        let change = DimensionChange(line:line.id,style:style)
+        var history = History(done:[Edit(dimension:change)])
+        let original = try d.replay(history)
+        XCTAssertEqual(original.labels.last?.text,"120.0 mm")
+        history.done.append(try Edit(id:line.id,command:"SCALE 1.5"))
+        _ = try await Library.shared.save(history,item:item,source:original)
+        let loaded = try await Library.shared.open(item)
+        XCTAssertEqual(loaded.labels.count,4)
+        XCTAssertEqual(loaded.labels.last?.text,"180.0 mm")
+        XCTAssertTrue(loaded.labels.contains { $0.text == "120" })
+        XCTAssertEqual(loaded.lines.filter { $0.kind == "LOCAL_DIMENSION" }.count,7)
+        var erased = history
+        erased.done.append(try Edit(id:line.id,command:"ERASE"))
+        XCTAssertThrowsError(try loaded.replay(erased))
+        history.redo.append(history.done.removeLast())
+        let undone = try loaded.replay(history)
+        XCTAssertEqual(undone.labels.last?.text,"120.0 mm")
+        history.done.append(Edit(dimension:DimensionChange(line:line.id,style:nil)))
+        let removed = try undone.replay(history)
+        XCTAssertEqual(removed.labels.count,3)
+        XCTAssertEqual(removed.lines.count,d.lines.count)
+        let copy = try await Library.shared.export(item,scene:removed,target:"dxf")
+        XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
+        do {
+            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
+            XCTFail("Must not drop dimensions")
+        } catch is CADFailure {}
+    }
+
+    func testDimensionAxesAndPlacement() throws {
+        let line = Segment(id:1,layer:"A",kind:"LINE",a:.init(0,0,3),b:.init(3,4,3))
+        var style = DimensionStyle(offset:2,height:0.5,precision:0)
+        XCTAssertEqual(try style.geometry(line).label.text,"5")
+        style.axis = .horizontal
+        let horizontal = try style.geometry(line)
+        XCTAssertEqual(horizontal.label.text,"3")
+        XCTAssertEqual(horizontal.edges[2].a,.init(0,6,3))
+        XCTAssertEqual(horizontal.edges[2].b,.init(3,6,3))
+        style.axis = .vertical
+        style.offset = -2
+        let vertical = try style.geometry(line)
+        XCTAssertEqual(vertical.label.text,"4")
+        XCTAssertEqual(vertical.edges[2].a,.init(5,0,3))
+        XCTAssertEqual(vertical.edges[2].b,.init(5,4,3))
+        style.height = 0
+        XCTAssertThrowsError(try style.geometry(line))
+    }
+
     func testRestyleImportedFillAndRestore() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
         let (project,d) = try await Library.shared.importFile(url)
