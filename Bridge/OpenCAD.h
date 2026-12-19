@@ -20,6 +20,7 @@ int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextV
 double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);
 double oc_area(const OCPoint *points, int count);
+double oc_planar_area(const OCPoint *points, int count);
 int oc_move_line(OCPoint *a, OCPoint *b, double dx, double dy);
 // p->q and r->s. Return their XY intersection and signed line parameters.
 int oc_intersection(OCPoint p, OCPoint q, OCPoint r, OCPoint s,

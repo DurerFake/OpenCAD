@@ -24,7 +24,9 @@ struct Measurement {
             return a.isFinite ? String(format:"%.4f°",a) : "角度无效"
         }
         if mode == .area && v.count >= 3 {
-            return String(format:"XY 投影面积 %.6g 平方单位",oc_area(v,Int32(v.count)))
+            let area = oc_planar_area(v,Int32(v.count))
+            let xy = String(format:"XY 投影 %.6g 平方单位",oc_area(v,Int32(v.count)))
+            return area.isFinite ? String(format:"平面面积 %.6g · ",area) + xy : "非共面或退化 · " + xy
         }
         if mode == .angle { return "依次选取端点、角顶点、端点" }
         return mode == .area ? "按边界顺序点选顶点，自动闭合" : "点选两个端点，测量空间距离"
@@ -40,18 +42,65 @@ extension Camera {
                      y:size.height/2+offset.height-CGFloat(y*scale))
     }
     func nearest(_ tap: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>) -> SIMD3<Double>? {
-        var best: SIMD3<Double>?
-        var distance: CGFloat = 24
-        for line in d.lines where !hidden.contains(line.layer) {
-            // A tessellated curve's interior vertices are not exact object snaps.
-            guard ["LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"].contains(line.kind) else { continue }
-            for v in [line.a,line.b] {
-                let p = screen(v,in:d,size:size)
-                let delta = hypot(tap.x-p.x,tap.y-p.y)
-                if delta < distance { distance = delta; best = v }
-            }
+        // Use the same view rotation and normalized depth bias as the Metal shader.
+        let sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch)
+        let scale = Double(min(size.width,size.height))*0.86*zoom
+        let ox = Double(size.width/2+offset.width-tap.x)
+        let oy = Double(size.height/2+offset.height-tap.y)
+        typealias Point = SIMD3<Double>
+        func project(_ v: Point) -> Point {
+            let p = (v-d.center)/d.extent
+            let y = p.x*sy+p.y*cy
+            return Point(ox+(p.x*cy-p.y*sy)*scale,oy-(y*cp-p.z*sp)*scale,y*sp+p.z*cp)
         }
-        return best
+        // Limit work in dense meshes to the frontmost point in each half-point cell.
+        struct Candidate {
+            let model, view: Point
+            let distance: Double
+        }
+        var candidates = [Int:Candidate]()
+        func add(_ v: Point) {
+            let q = project(v)
+            let distance = q.x*q.x+q.y*q.y
+            guard distance < 24*24, q.z.isFinite else { return }
+            let key = Int((q.y*2).rounded())*100+Int((q.x*2).rounded())
+            if let old = candidates[key], old.view.z > q.z ||
+                (old.view.z == q.z && old.distance <= distance) { return }
+            candidates[key] = Candidate(model:v,view:q,distance:distance)
+        }
+        let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"]
+        for line in d.lines where !hidden.contains(line.layer) {
+            guard kinds.contains(line.kind) else { continue }
+            add(line.a)
+            add(line.b)
+        }
+        var triangles = [(Point,Point,Point,Double)]()
+        for face in d.faces where !hidden.contains(face.layer) {
+            let a = project(face.a), b = project(face.b), c = project(face.c)
+            guard min(a.x,b.x,c.x) <= 24, max(a.x,b.x,c.x) >= -24,
+                  min(a.y,b.y,c.y) <= 24, max(a.y,b.y,c.y) >= -24 else { continue }
+            add(face.a)
+            add(face.b)
+            add(face.c)
+            let u = b-a, v = c-a
+            let det = u.x*v.y-u.y*v.x
+            if abs(det) > 1e-12 { triangles.append((a,u,v,det)) }
+        }
+        let ordered = candidates.values.sorted {
+            $0.distance == $1.distance ? $0.view.z > $1.view.z : $0.distance < $1.distance
+        }
+        outer: for candidate in ordered {
+            for (a,u,v,det) in triangles {
+                let p = candidate.view-a
+                let s = (p.x*v.y-p.y*v.x)/det
+                let t = (u.x*p.y-u.y*p.x)/det
+                if s >= 0 && t >= 0 && s+t <= 1 && s*u.z+t*v.z > p.z+0.0002 {
+                    continue outer
+                }
+            }
+            return candidate.model
+        }
+        return nil
     }
 }
 struct Ruler: View {

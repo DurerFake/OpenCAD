@@ -3,6 +3,33 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testVisibleSnapsAndSlopedArea() throws {
+        let d = Drawing()
+        let size = CGSize(width:390,height:600)
+        let camera = Camera()
+        let rear = Segment(id:1,layer:"back",kind:"LINE",a:.zero,b:.init(4,0,0))
+        let front = Segment(id:2,layer:"front",kind:"BLOCK_LINE",a:.init(0,0,2),b:.init(4,0,2))
+        d.lines = [rear,front]
+        d.faces = [Face(layer:"cover",a:.init(-5,-5,1),b:.init(5,-5,1),c:.init(0,5,1))]
+        d.fit()
+        let tap = camera.screen(.zero,in:d,size:size)
+        XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:[]),front.a)
+        XCTAssertNil(camera.nearest(tap,in:d,size:size,hidden:["front"]))
+        XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:["front","cover"]),rear.a)
+        let corner = camera.screen(d.faces[0].a,in:d,size:size)
+        XCTAssertEqual(camera.nearest(corner,in:d,size:size,hidden:[]),d.faces[0].a)
+        var rotated = Camera()
+        rotated.pitch = Double.pi
+        rotated.yaw = 0.3
+        XCTAssertEqual(rotated.nearest(rotated.screen(.zero,in:d,size:size),in:d,size:size,hidden:[]),rear.a)
+        var area = Measurement(mode:.area)
+        for p in [SIMD3<Double>.zero,.init(3,0,4),.init(3,2,4),.init(0,2,0)] { area.select(p) }
+        XCTAssertTrue(area.label.contains("平面面积 10"))
+        XCTAssertTrue(area.label.contains("XY 投影 6"))
+        area.vertices[3].z = 1
+        XCTAssertTrue(area.label.contains("非共面"))
+    }
+
     func testNestedDefinitionAndInstanceEdits() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

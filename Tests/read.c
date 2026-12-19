@@ -43,6 +43,10 @@ int main(int argc,char **argv){
     OCPoint a={0,0,0},b={3,0,4},c={0,2,0},rect[]={{0,0,0},{3,0,0},{3,4,0},{0,4,0}};
     assert(oc_distance(a,b)==5 && fabs(oc_angle(b,a,c)-90)<1e-9);
     assert(isnan(oc_angle(a,a,b)) && oc_area(rect,4)==12);
+    OCPoint slope[]={{1e8,0,0},{1e8+3,0,4},{1e8+3,2,4},{1e8,2,0}};
+    assert(oc_area(slope,4)==6 && oc_planar_area(slope,4)==10);
+    slope[3].z=1;
+    assert(isnan(oc_planar_area(slope,4)));
     assert(!oc_move_line(&a,&b,120,0));
     assert(!oc_move_line(rect,rect+1,NAN,0) && rect[0].x==0);
     assert(oc_move_line(rect,rect+1,120,0) && rect[0].x==120 && rect[1].x==123);

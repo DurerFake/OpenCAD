@@ -44,3 +44,27 @@ double oc_area(const OCPoint *p,int n) {
         twice+=(p[i].x-p[0].x)*(p[i+1].y-p[0].y)-(p[i].y-p[0].y)*(p[i+1].x-p[0].x);
     return fabs(twice)*0.5;
 }
+
+double oc_planar_area(const OCPoint *p,int n) {
+    if(!p || n<3) return NAN;
+    OCPoint normal={0,0,0};
+    double span=0;
+    for(int i=1;i<n;i++){
+        const OCPoint a={p[i].x-p[0].x,p[i].y-p[0].y,p[i].z-p[0].z};
+        span=fmax(span,oc_distance(p[i],p[0]));
+        if(i+1==n) break;
+        const OCPoint b={p[i+1].x-p[0].x,p[i+1].y-p[0].y,p[i+1].z-p[0].z};
+        normal.x+=a.y*b.z-a.z*b.y;
+        normal.y+=a.z*b.x-a.x*b.z;
+        normal.z+=a.x*b.y-a.y*b.x;
+    }
+    const double magnitude=hypot(hypot(normal.x,normal.y),normal.z);
+    if(!isfinite(magnitude) || magnitude<=span*span*1e-14) return NAN;
+    for(int i=1;i<n;i++){
+        const double residual=(p[i].x-p[0].x)*(normal.x/magnitude)
+                             +(p[i].y-p[0].y)*(normal.y/magnitude)
+                             +(p[i].z-p[0].z)*(normal.z/magnitude);
+        if(!isfinite(residual) || fabs(residual)>span*1e-9) return NAN;
+    }
+    return magnitude*0.5;
+}
