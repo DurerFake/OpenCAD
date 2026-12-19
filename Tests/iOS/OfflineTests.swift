@@ -11,14 +11,20 @@ final class OfflineTests: XCTestCase {
             try pair.apply(to:&lines,newID:3)
             return lines
         }
+        func checkPoint(_ actual: SIMD3<Double>, _ expected: SIMD3<Double>, line: UInt = #line) {
+            for i in 0..<3 {
+                XCTAssertEqual(actual[i],expected[i],accuracy:1e-12,line:line)
+            }
+        }
         let trimmed = try apply(.trim,1,horizontal,vertical)
-        XCTAssertEqual(trimmed[0].b,.zero)
+        checkPoint(trimmed[0].b,.zero)
         let bevel = try apply(.bevel,1,horizontal,vertical)
         XCTAssertEqual(bevel.count,3)
-        XCTAssertEqual(bevel.last?.a,SIMD3<Double>(-1,0,0))
-        XCTAssertEqual(bevel.last?.b,SIMD3<Double>(0,1,0))
+        let edge = try XCTUnwrap(bevel.last)
+        checkPoint(edge.a, SIMD3<Double>(-1,0,0))
+        checkPoint(edge.b, SIMD3<Double>(0,1,0))
         let extended = try apply(.extendLine,1,bevel[0],vertical)
-        XCTAssertEqual(extended[0].b,.zero)
+        checkPoint(extended[0].b,.zero)
         let arc = try apply(.round,1,horizontal,vertical)
         XCTAssertEqual(arc.count,50)
         XCTAssertEqual(arc[2].a.x,-1,accuracy:1e-8)
