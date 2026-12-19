@@ -45,6 +45,7 @@ extension Drawing {
         d.lines = base
         d.history = next
         d.layers = layers
+        d.labels = labels
         d.omissions = omissions
         d.warning = warning
         for move in next.done { try move.apply(to:&d.lines) }

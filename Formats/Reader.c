@@ -13,6 +13,8 @@ typedef struct {
     uint64_t id;
     const char *kind, *layer;
     unsigned remaining;
+    OCTextVisitor label;
+    int wide;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -43,6 +45,20 @@ static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
+    case DWG_TYPE_TEXT: {
+        Dwg_Entity_TEXT *p=e->tio.TEXT;
+        if (!s->label || !p || !p->text_value || !PLANAR(p)) break;
+        OCPoint a={p->ins_pt.x,p->ins_pt.y,p->elevation};
+        s->label(s->context,s->id,s->layer,p->text_value,s->wide,a,p->height,p->rotation);
+        return;
+    }
+    case DWG_TYPE_MTEXT: {
+        Dwg_Entity_MTEXT *p=e->tio.MTEXT;
+        if (!s->label || !p || !p->text || !PLANAR(p)) break;
+        s->label(s->context,s->id,s->layer,p->text,s->wide,POINT(p->ins_pt),
+                 p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x));
+        return;
+    }
     case DWG_TYPE_LINE: {
         Dwg_Entity_LINE *p=e->tio.LINE;
         if (!p) break;
@@ -91,12 +107,13 @@ static void geometry(Sink *s, Dwg_Object *o) {
     }
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
-int oc_read(const char *path, int isDXF, void *context, OCVisitor visit) {
+int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
-    Sink s={context,visit,0,NULL,NULL,1000000};
+    Sink s={context,visit,0,NULL,NULL,1000000,label,
+            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN)};
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;

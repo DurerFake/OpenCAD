@@ -92,6 +92,7 @@ struct Viewer: View {
     @State private var hidden = Set<String>()
     @State private var orbit = false
     @State private var panel = false
+    @State private var query = ""
     @State private var ruler = Measurement()
     @State private var marks: [Mark] = []
     @State private var notesReady = false
@@ -190,6 +191,7 @@ struct Viewer: View {
             }
             GeometryReader { proxy in
               Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
+                .overlay { TextOverlay(drawing:drawing,camera:adjusted(drag,scale),hidden:hidden,query:query) }
                 .overlay { Ruler(camera:adjusted(drag,scale),drawing:drawing,value:ruler) }
                 .contentShape(Rectangle())
                 .gesture(DragGesture().updating($drag) { v,state,_ in state = v.translation }
@@ -208,7 +210,7 @@ struct Viewer: View {
                     } else { ruler.hint = "附近没有可捕捉的端点" }
                 }
                 .overlay {
-                    if drawing.lines.isEmpty { Button("无可预览线条 · 查看报告") { panel = true } }
+                    if drawing.lines.isEmpty && drawing.labels.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
                 }
                 .overlay {
                     if camera.yaw == 0 && camera.pitch == 0 && !orbit {
@@ -269,9 +271,21 @@ struct Viewer: View {
             NavigationStack {
                 List {
                     Section("模型空间 · 线框预览") {
-                        Text("仅预览直线、平面圆弧与圆、轻量多段线和三维面边线。线宽、颜色、布局和图块内部未还原。")
+                        Text("文字使用系统字体近似显示。线宽、颜色、布局和图块内部未还原。")
                         Text("尚未验证完整性，当前版本未开放导出。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
+                    }
+                    if !query.isEmpty {
+                        Section("匹配文字 · 点选所在图层并高亮") {
+                            ForEach(drawing.labels.indices.filter { drawing.labels[$0].text.localizedCaseInsensitiveContains(query) }, id:\.self) { index in
+                                Button(drawing.labels[index].text) {
+                                    hidden.remove(drawing.labels[index].layer)
+                                    camera = Camera()
+                                    orbit = false
+                                    panel = false
+                                }
+                            }
+                        }
                     }
                     Section("未显示的对象 · 图层与类型") {
                         if drawing.omissions.isEmpty { Text("未记录到跳过的对象") }
@@ -287,6 +301,7 @@ struct Viewer: View {
                         }
                     }
                 }.navigationTitle("图纸报告")
+                    .searchable(text:$query,prompt:"搜索并高亮图中文字")
                     .toolbar { Button("完成") { panel = false } }
             }
         }

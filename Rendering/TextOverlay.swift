@@ -1,0 +1,23 @@
+import SwiftUI
+
+struct TextOverlay: View {
+    let drawing: Drawing
+    let camera: Camera
+    let hidden: Set<String>
+    let query: String
+    var body: some View {
+        Canvas { context,size in
+            let scale = Double(min(size.width,size.height))*0.86*camera.zoom/drawing.extent
+            for label in drawing.labels where !hidden.contains(label.layer) {
+                let p = camera.screen(label.position,in:drawing,size:size)
+                let match = !query.isEmpty && label.text.localizedCaseInsensitiveContains(query)
+                let height = min(128,max(match ? 14 : 4,label.height*scale))
+                var local = context
+                local.translateBy(x:p.x,y:p.y)
+                local.rotate(by:.radians(-label.angle-camera.yaw))
+                let text = Text(label.text).font(.system(size:CGFloat(height))).foregroundColor(match ? .yellow : .white)
+                local.draw(text,at:.zero,anchor:.bottomLeading)
+            }
+        }.allowsHitTesting(false)
+    }
+}
