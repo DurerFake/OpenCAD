@@ -40,7 +40,13 @@ struct CircularFeature {
     }
 
     func includes(_ p: SIMD3<Double>) -> Bool {
-        includesAngle(atan2(p.y-center.y,p.x-center.x))
+        let q = p-center
+        if let ellipse {
+            let x = (q.x*ellipse.v.y-q.y*ellipse.v.x)/ellipse.determinant
+            let y = (ellipse.u.x*q.y-ellipse.u.y*q.x)/ellipse.determinant
+            return includesAngle(atan2(y,x))
+        }
+        return includesAngle(atan2(q.y,q.x))
     }
 
     func quadrants(_ add: (SIMD3<Double>) -> Void) {

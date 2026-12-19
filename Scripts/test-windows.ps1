@@ -17,6 +17,12 @@ New-Item -Force -ItemType Directory .build | Out-Null
 Confirm-OpenCADStep
 & $Zig cc -IBridge -c Core/Geometry.cpp -o .build/geometry.o
 Confirm-OpenCADStep
+& $Zig cc -IBridge -c Core/ConicIntersections.cpp -o .build/conics.o
+Confirm-OpenCADStep
+& $Zig cc -IBridge Tests/conics.c .build/conics.o -o .build/conics.exe
+Confirm-OpenCADStep
+& .build/conics.exe
+Confirm-OpenCADStep
 & $Zig cc -IBridge Tests/read.c .build/reader.o .build/geometry.o $lib -o .build/read.exe
 Confirm-OpenCADStep
 & $Zig cc "-I$inc" -IBridge Tests/move.c .build/geometry.o $lib -o .build/move.exe

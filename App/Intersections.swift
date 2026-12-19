@@ -1,6 +1,18 @@
 import Foundation
 import simd
 
+private extension SIMD3 where Scalar == Double {
+    var nativePoint: OCPoint { OCPoint(x:x,y:y,z:z) }
+}
+
+private extension CircularFeature {
+    var nativeEllipse: OCEllipse {
+        let u = ellipse?.u ?? SIMD3(radius,0,0)
+        let v = ellipse?.v ?? SIMD3(0,radius,0)
+        return OCEllipse(center:center.nativePoint,u:u.nativePoint,v:v.nativePoint)
+    }
+}
+
 /// Finite model-space intersections only. A projected crossing of objects at
 /// different elevations cannot serve as a measured point.
 enum SnapGeometry {
@@ -18,6 +30,15 @@ enum SnapGeometry {
                (0...1).contains(t), (0...1).contains(u) { emit(.init(hit.x,hit.y,hit.z)) }
         case let (.curve(c),.segment(a,b)), let (.segment(a,b),.curve(c)):
             guard a.z == b.z, a.z == c.center.z else { return }
+            if c.ellipse != nil {
+                var hits = [OCPoint](repeating:OCPoint(),count:2)
+                let count = oc_segment_ellipse(a.nativePoint,b.nativePoint,c.nativeEllipse,&hits)
+                for hit in hits.prefix(Int(count)) {
+                    let p = SIMD3(hit.x,hit.y,hit.z)
+                    if c.includes(p) { emit(p) }
+                }
+                return
+            }
             let edge = Self.planar(b-a)
             let length = hypot(edge.x,edge.y)
             guard length.isFinite, length > 0 else { return }
@@ -34,6 +55,15 @@ enum SnapGeometry {
             }
         case let (.curve(a),.curve(b)):
             guard a.center.z == b.center.z else { return }
+            if a.ellipse != nil || b.ellipse != nil {
+                var hits = [OCPoint](repeating:OCPoint(),count:4)
+                let count = oc_ellipse_intersections(a.nativeEllipse,b.nativeEllipse,&hits)
+                for hit in hits.prefix(Int(count)) {
+                    let p = SIMD3(hit.x,hit.y,hit.z)
+                    if a.includes(p) && b.includes(p) { emit(p) }
+                }
+                return
+            }
             let delta = Self.planar(b.center-a.center)
             let distance = hypot(delta.x,delta.y)
             guard distance > 0, distance.isFinite, distance <= a.radius+b.radius,

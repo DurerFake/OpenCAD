@@ -562,6 +562,67 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testConicIntersectionParameters() throws {
+        func ellipse(_ a: Double,_ b: Double,_ sweep: Double = 2 * .pi) throws -> SnapGeometry {
+            let conic = try XCTUnwrap(Conic(center:.zero,u:.init(a,0,0),v:.init(0,b,0),
+                                           start:0,sweep:sweep,edges:1))
+            let edge = Segment(id:1,layer:"test",kind:"ELLIPSE",a:conic.point(0),b:conic.point(1))
+            return .curve(conic.feature(edge,at:0))
+        }
+        func intersections(_ a: SnapGeometry,_ b: SnapGeometry) -> [SIMD3<Double>] {
+            var result = [SIMD3<Double>]()
+            a.intersections(with:b) { result.append($0) }
+            return result
+        }
+        let horizontal = try ellipse(5,3), vertical = try ellipse(3,5)
+        let hits = intersections(horizontal,vertical)
+        XCTAssertEqual(hits.count,4)
+        let expected = 15/sqrt(34.0)
+        for p in hits {
+            XCTAssertEqual(abs(p.x),expected,accuracy:1e-10)
+            XCTAssertEqual(abs(p.y),expected,accuracy:1e-10)
+        }
+        let circle = CircularFeature(id:2,layer:"test",range:0..<1,center:.init(2,0,0),radius:3,
+                                     start:0,sweep:2 * .pi,closed:true)
+        let three = intersections(.curve(circle),horizontal)
+        XCTAssertEqual(three.count,3)
+        XCTAssertEqual(three.filter { abs($0.x-5) < 1e-10 }.count,1)
+        XCTAssertEqual(three.filter { abs($0.x-1.25) < 1e-10 }.count,2)
+        XCTAssertTrue(intersections(horizontal,horizontal).isEmpty)
+        let tangent = SnapGeometry.segment(.init(-9,3,0),.init(9,3,0))
+        XCTAssertEqual(intersections(tangent,horizontal),[.init(0,3,0)])
+        let mirror = try ellipse(5,-3,.pi/2)
+        XCTAssertTrue(intersections(mirror,tangent).isEmpty)
+        let one = intersections(vertical,mirror)
+        XCTAssertEqual(one.count,1)
+        XCTAssertLessThan(simd_distance(try XCTUnwrap(one.first),.init(expected,-expected,0)),1e-10)
+        let upper = try ellipse(5,-3,-Double.pi/2)
+        XCTAssertEqual(intersections(upper,tangent),[.init(0,3,0)])
+        XCTAssertTrue(intersections(upper,.segment(.init(-9,3,1),.init(9,3,1))).isEmpty)
+    }
+
+    func testBlockEllipseIntersectionPick() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Bearings",withExtension:"dxf"))
+        let (_,original) = try await Library.shared.importFile(url)
+        let line = Edit(create:try Primitive("LINE 80,-6 80,6",layer:"0"))
+        let d = try original.replay(History(done:[line]))
+        let size = CGSize(width:390,height:640)
+        for base in [Camera(),StandardView.iso.camera] {
+            for zoom in [6.0,2000.0] {
+                var camera = base
+                camera.zoom = zoom
+                let position = SIMD3<Double>(80,3,0)
+                let p = camera.screen(position,in:d,size:size)
+                camera.offset = CGSize(width:size.width/2-p.x,height:size.height/2-p.y)
+                let tap = CGPoint(x:size.width/2+1,y:size.height/2-1)
+                let snap = try XCTUnwrap(camera.nearest(tap,in:d,size:size,hidden:[],snap:.intersection))
+                XCTAssertLessThan(simd_distance(snap,position),1e-9)
+                XCTAssertNil(camera.nearest(tap,in:d,size:size,hidden:["Assembly"],snap:.intersection))
+                XCTAssertNil(camera.nearest(tap,in:d,size:size,hidden:["0"],snap:.intersection))
+            }
+        }
+    }
+
     func testPlanarIntersectionSnaps() throws {
         let camera = Camera()
         let size = CGSize(width:390,height:610)

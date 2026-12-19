@@ -92,16 +92,16 @@ extension Camera {
             candidates[key] = Candidate(model:v,view:q,distance:distance,curve:curve)
         }
         var nearby = [SnapGeometry]()
-        func closest(_ edge: Segment) -> Point? {
+        func closest(_ edge: Segment,within reach: Double = 24) -> Point? {
             let a = project(edge.a), b = project(edge.b)
-            guard min(a.x,b.x) <= 24, max(a.x,b.x) >= -24,
-                  min(a.y,b.y) <= 24, max(a.y,b.y) >= -24 else { return nil }
+            guard min(a.x,b.x) <= reach, max(a.x,b.x) >= -reach,
+                  min(a.y,b.y) <= reach, max(a.y,b.y) >= -reach else { return nil }
             let delta = b-a
             let length = delta.x*delta.x+delta.y*delta.y
             let t = length < 1e-16 ? (b.z > a.z ? 1.0 : 0.0) :
                 min(1,max(0,-(a.x*delta.x+a.y*delta.y)/length))
             let p = a+delta*t
-            guard p.x*p.x+p.y*p.y < 24*24 else { return nil }
+            guard p.x*p.x+p.y*p.y < reach*reach else { return nil }
             return edge.a+(edge.b-edge.a)*t
         }
         for feature in d.curves where d.visible(feature.layer,block:feature.block,hidden:hidden) {
@@ -122,7 +122,11 @@ extension Camera {
                     add(feature.point(1))
                 }
             case .intersection:
-                if feature.ellipse == nil && feature.range.contains(where:{ closest(d.lines[$0]) != nil }) {
+                // Include the maximum chord error at high zoom. Final candidates
+                // still have to lie within 24 screen points of the tap.
+                let step = feature.sweep / Double(feature.range.count)
+                let reach = 24 + feature.radius * scale/d.extent * step*step/8
+                if feature.range.contains(where:{ closest(d.lines[$0],within:reach) != nil }) {
                     nearby.append(.curve(feature))
                 }
             case nil:
