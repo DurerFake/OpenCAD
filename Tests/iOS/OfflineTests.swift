@@ -432,6 +432,71 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testBlockCurvesAndEllipses() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Bearings",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertEqual(d.blocks.count,6)
+        XCTAssertEqual(d.curves.count,10)
+        guard d.curves.count == 10 else { return }
+        let rotated = d.curves[0], mirror = d.curves[4], stretched = d.curves[6]
+        XCTAssertEqual(rotated.radius,6,accuracy:1e-10)
+        XCTAssertEqual(rotated.center.z,1)
+        XCTAssertEqual(rotated.id,stretched.id)
+        XCTAssertNotEqual(rotated.block,stretched.block)
+        XCTAssertLessThan(simd_distance(rotated.point(0),.init(0,6,1)),1e-10)
+        XCTAssertEqual(mirror.sweep,-Double.pi/2,accuracy:1e-10)
+        XCTAssertLessThan(simd_distance(mirror.point(0),.init(35,0,0)),1e-10)
+        XCTAssertLessThan(simd_distance(mirror.point(1),.init(40,5,0)),1e-10)
+        XCTAssertEqual(d.curves[2].length,4 * .pi,accuracy:1e-10)
+        XCTAssertEqual(d.curves[5].length,2 * .pi,accuracy:1e-10)
+        let ellipse = try XCTUnwrap(stretched.ellipse)
+        XCTAssertEqual(ellipse.major,6,accuracy:1e-10)
+        XCTAssertEqual(ellipse.minor,3,accuracy:1e-10)
+        XCTAssertTrue(stretched.label.contains("长半轴"))
+        XCTAssertFalse(stretched.label.contains("半径"))
+        XCTAssertEqual(stretched.area,18 * .pi,accuracy:1e-10)
+        XCTAssertEqual(stretched.length,29.065344661643,accuracy:1e-8)
+        let quarter = try XCTUnwrap(d.curves[7].ellipse)
+        XCTAssertEqual(quarter.length(),12.1105602756846,accuracy:1e-8)
+        XCTAssertGreaterThan(quarter.midpoint.y,quarter.point(0.5).y)
+        let native = try XCTUnwrap(d.curves.last?.ellipse)
+        XCTAssertEqual(native.major,10,accuracy:1e-10)
+        XCTAssertEqual(native.minor,5,accuracy:1e-10)
+        var bounds = [SIMD3<Double>]()
+        native.extrema { bounds.append($0) }
+        XCTAssertEqual(bounds.count,4)
+        XCTAssertEqual(try XCTUnwrap(bounds.map { $0.x }.max()),60+sqrt(73.0),accuracy:1e-10)
+
+        let camera = Camera(zoom:5), size = CGSize(width:390,height:620)
+        let tap = camera.screen(mirror.point(0.5),in:d,size:size)
+        XCTAssertEqual(camera.curve(at:tap,in:d,size:size,hidden:[])?.block,mirror.block)
+        XCTAssertNil(camera.curve(at:tap,in:d,size:size,hidden:["Assembly"]))
+        XCTAssertNil(camera.curve(at:tap,in:d,size:size,hidden:["Detail"]))
+        let node = try XCTUnwrap(rotated.block)
+        let change = BlockEdit(definition:d.blocks[node].definition,path:d.referencePath(node),
+                               member:nil,dx:1,dy:0,degrees:90,scale:2)
+        let history = History(done:[Edit(block:change)])
+        _ = try await Library.shared.save(history,item:item,source:d)
+        let reopened = try await Library.shared.open(item)
+        XCTAssertEqual(reopened.curves.count,10)
+        let moved = try XCTUnwrap(reopened.curves.first)
+        XCTAssertEqual(moved.radius,12,accuracy:1e-9)
+        XCTAssertLessThan(simd_distance(moved.center,.init(0,2,1)),1e-9)
+        XCTAssertLessThan(simd_distance(moved.point(0),reopened.lines[moved.range.lowerBound].a),1e-9)
+        XCTAssertEqual(reopened.curves[4].center,mirror.center)
+        XCTAssertEqual(reopened.curves[6].length,stretched.length,accuracy:1e-9)
+        let undo = try reopened.replay(History())
+        XCTAssertEqual(undo.curves[0].center,rotated.center)
+        XCTAssertEqual(undo.curves[0].radius,rotated.radius)
+        let all = BlockEdit(definition:d.blocks[node].definition,path:nil,member:nil,
+                            dx:0,dy:0,degrees:0,scale:1.5)
+        let changed = try d.replay(History(done:[Edit(block:all)]))
+        XCTAssertEqual(changed.curves[0].radius,9,accuracy:1e-9)
+        XCTAssertEqual(changed.curves[3].radius,4.5,accuracy:1e-9)
+        XCTAssertEqual(changed.curves[6].length,stretched.length*1.5,accuracy:1e-8)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testCurveMeasurementOnBothFormats() async throws {
         let size = CGSize(width:390,height:640)
         for ext in ["dwg","dxf"] {

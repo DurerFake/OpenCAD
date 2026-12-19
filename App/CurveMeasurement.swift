@@ -16,12 +16,19 @@ struct CircularFeature {
     let sweep: Double
     let closed: Bool
 
-    var length: Double { radius * abs(sweep) }
-    var area: Double { radius * length / 2 }
+    var block: Int?
+    var ellipse: Conic?
+
+    var length: Double { ellipse?.length() ?? radius * abs(sweep) }
+    var area: Double {
+        if let ellipse { return abs(ellipse.determinant*sweep)/2 }
+        return radius * length / 2
+    }
     var diameter: Double { radius * 2 }
     var degrees: Double { abs(sweep) * 180 / .pi }
 
     func point(_ t: Double) -> SIMD3<Double> {
+        if let ellipse { return ellipse.point(t) }
         let angle = start+sweep*t
         return center+SIMD3(cos(angle),sin(angle),0)*radius
     }
@@ -37,6 +44,7 @@ struct CircularFeature {
     }
 
     func quadrants(_ add: (SIMD3<Double>) -> Void) {
+        if let ellipse { ellipse.extrema(add); return }
         let offsets: [SIMD3<Double>] = [.init(radius,0,0),.init(0,radius,0),.init(-radius,0,0),.init(0,-radius,0)]
         for i in offsets.indices {
             if includesAngle(Double(i) * .pi / 2) { add(center+offsets[i]) }
@@ -44,6 +52,11 @@ struct CircularFeature {
     }
 
     var label: String {
+        if let ellipse {
+            let axes = String(format:"长半轴 %.9g   短半轴 %.9g",ellipse.major,ellipse.minor)
+            let format = closed ? "\n周长 ≈ %.8g   面积 %.9g" : "\n弧长 ≈ %.8g   扇形面积 %.9g"
+            return axes + String(format:format,length,area)
+        }
         let dimensions = String(format:"半径 %.9g   直径 %.9g",radius,diameter)
         if closed { return dimensions + String(format:"\n周长 %.9g   面积 %.9g",length,area) }
         return dimensions + String(format:"\n弧长 %.9g   圆心角 %.9g°\n扇形面积 %.9g",length,degrees,area)
@@ -55,11 +68,18 @@ extension Drawing {
     // vertex is used to infer the radius or the included angle.
     func indexCurves() {
         curves.removeAll(keepingCapacity:true)
-        guard !circles.isEmpty || !arcs.isEmpty || !polylines.isEmpty else { return }
         var i = 0
         while i < lines.count {
             let line = lines[i]
             let id = line.id
+            if let conic = line.conic {
+                let end = i + conic.edges
+                if end <= lines.count && lines[i..<end].allSatisfy({ $0.id == id && $0.block == line.block }) {
+                    curves.append(conic.feature(line,at:i))
+                    i = end
+                    continue
+                }
+            }
             guard line.block == nil && (line.kind == "CIRCLE" || line.kind == "ARC" || polylines[id] != nil) else {
                 i += 1
                 continue

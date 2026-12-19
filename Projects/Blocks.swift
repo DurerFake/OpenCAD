@@ -101,7 +101,7 @@ extension Drawing {
             let m = (transforms[node] ?? identity) * (member ?? identity)
             let a = try point(line.a,m), b = try point(line.b,m)
             guard a != b || line.a == line.b else { throw invalid }
-            lines[i] = Segment(id:line.id,layer:line.layer,kind:line.kind,a:a,b:b,block:node,rgb:line.rgb)
+            lines[i] = Segment(id:line.id,layer:line.layer,kind:line.kind,a:a,b:b,block:node,rgb:line.rgb,conic:try line.conic?.transformed(m))
         }
         guard remaining.values.allSatisfy({ $0.isEmpty }) else { throw invalid }
         for i in faces.indices {

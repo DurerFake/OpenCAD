@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MeasureMode: String, CaseIterable {
-    case off = "浏览", length = "距离", angle = "角度", area = "面积", curve = "圆弧"
+    case off = "浏览", length = "距离", angle = "角度", area = "面积", curve = "曲线"
     var limit: Int { self == .length ? 2 : self == .angle ? 3 : Int.max }
 }
 struct Measurement {
@@ -13,7 +13,7 @@ struct Measurement {
     mutating func tap(_ point: CGPoint,camera: Camera,drawing: Drawing,size: CGSize,hidden: Set<String>) {
         if mode == .curve {
             curve = camera.curve(at:point,in:drawing,size:size,hidden:hidden)
-            hint = curve == nil ? "请点选可见的圆、圆弧或多段线弧段" : nil
+            hint = curve == nil ? "请点选可见的圆、圆弧、椭圆或多段线弧段" : nil
         } else if let p = camera.nearest(point,in:drawing,size:size,hidden:hidden,snap:snap) {
             select(p)
         } else if snap == .intersection { hint = "未捕捉到同高交点，请放大后重试" }
@@ -26,7 +26,7 @@ struct Measurement {
     }
     var label: String {
         if let hint { return hint }
-        if mode == .curve { return curve?.label ?? "点选圆或弧线，尺寸使用图纸单位" }
+        if mode == .curve { return curve?.label ?? "点选圆、椭圆或弧线，尺寸使用图纸单位" }
         let v = vertices.map { OCPoint(x:$0.x,y:$0.y,z:$0.z) }
         if mode == .length && v.count == 2 {
             return String(format:"%.5g 图纸单位",oc_distance(v[0],v[1]))
@@ -104,18 +104,25 @@ extension Camera {
             guard p.x*p.x+p.y*p.y < 24*24 else { return nil }
             return edge.a+(edge.b-edge.a)*t
         }
-        for feature in d.curves where !hidden.contains(feature.layer) {
+        for feature in d.curves where d.visible(feature.layer,block:feature.block,hidden:hidden) {
             switch snap {
             case .center: add(feature.center)
             case .quadrant: feature.quadrants { add($0) }
-            case .midpoint: if !feature.closed { add(feature.point(0.5)) }
+            case .midpoint:
+                if !feature.closed {
+                    if let ellipse = feature.ellipse {
+                        let q = project(ellipse.center)
+                        let reach = 24 + ellipse.major*scale/d.extent
+                        if abs(q.x) < reach && abs(q.y) < reach { add(ellipse.midpoint) }
+                    } else { add(feature.point(0.5)) }
+                }
             case .endpoint:
                 if !feature.closed && d.polylines[feature.id] == nil {
                     add(feature.point(0))
                     add(feature.point(1))
                 }
             case .intersection:
-                if feature.range.contains(where:{ closest(d.lines[$0]) != nil }) {
+                if feature.ellipse == nil && feature.range.contains(where:{ closest(d.lines[$0]) != nil }) {
                     nearby.append(.curve(feature))
                 }
             case nil:

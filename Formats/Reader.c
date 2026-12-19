@@ -33,6 +33,7 @@ typedef struct {
     int dimension;
     OCCircleVisitor circle;
     OCArcVisitor curve;
+    OCConicVisitor conic;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -43,6 +44,14 @@ static OCPoint world(const Sink *s, OCPoint p) {
         p=(OCPoint){i->origin.x+x*i->cosine-y*i->sine,
                     i->origin.y+x*i->sine+y*i->cosine,
                     i->origin.z+(p.z-i->base.z)*i->scale.z};
+    }
+    return p;
+}
+static OCPoint world_vector(const Sink *s,OCPoint p){
+    for(unsigned depth=s->depth;depth>0;depth--){
+        const Instance *i=&s->stack[depth-1];
+        double x=p.x*i->scale.x,y=p.y*i->scale.y;
+        p=(OCPoint){x*i->cosine-y*i->sine,x*i->sine+y*i->cosine,0};
     }
     return p;
 }
@@ -68,6 +77,9 @@ static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
         return;
     }
     int n = 1+(int)(fabs(sweep)*24);
+    if(s->depth && s->conic && !s->dimension && s->remaining)
+        s->conic(s->context,s->id,world(s,c),world_vector(s,(OCPoint){r,0,0}),
+                 world_vector(s,(OCPoint){0,r,0}),start,sweep,(unsigned)n);
     OCPoint a={c.x+r*cos(start),c.y+r*sin(start),c.z};
     for(int i=1;i<=n && s->remaining;i++){
         double t=start+sweep*i/n;
@@ -209,15 +221,8 @@ static void geometry(Sink *s, Dwg_Object *o) {
         s->stack[s->depth++]=(Instance){block,POINT(header->base_pt),POINT(p->ins_pt),
                                         POINT(p->scale),cos(p->rotation),sin(p->rotation)};
         OCPoint origin=world(s,POINT(header->base_pt));
-        OCPoint x={1,0,0},y={0,1,0};
-        for(unsigned depth=s->depth;depth>0;depth--) {
-            const Instance *i=&s->stack[depth-1];
-            OCPoint *axes[]={&x,&y};
-            for(int k=0;k<2;k++){
-                double u=axes[k]->x*i->scale.x, v=axes[k]->y*i->scale.y;
-                *axes[k]=(OCPoint){u*i->cosine-v*i->sine,u*i->sine+v*i->cosine,0};
-            }
-        }
+        OCPoint x=world_vector(s,(OCPoint){1,0,0});
+        OCPoint y=world_vector(s,(OCPoint){0,1,0});
         if(s->instance) s->instance(s->context,1,s->id,block->handle.value,origin,x,y);
         traverse(s,block,s->layer);
         if(s->instance) s->instance(s->context,0,s->id,block->handle.value,origin,x,y);
@@ -256,6 +261,12 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if(!isfinite(sweep) || fabs(sweep)>tau+1e-8) break;
         if(sweep<=0) sweep+=tau;
         int steps=1+(int)(sweep*24);
+        if(s->conic && !s->dimension && s->remaining){
+            OCPoint u=POINT(p->sm_axis);
+            OCPoint v={-u.y*p->axis_ratio,u.x*p->axis_ratio,0};
+            s->conic(s->context,s->id,world(s,POINT(p->center)),world_vector(s,u),
+                     world_vector(s,v),p->start_angle,sweep,(unsigned)steps);
+        }
         OCPoint prev={0};
         for(int i=0;i<=steps && s->remaining;i++) {
             double t=p->start_angle+sweep*i/steps;
@@ -391,10 +402,10 @@ static void geometry(Sink *s, Dwg_Object *o) {
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
-    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL,NULL,NULL);
+    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
 }
 static void layer_table(Sink *,Dwg_Data *);
-int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve) {
+int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve, OCConicVisitor conic) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
@@ -403,6 +414,7 @@ int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, 
             d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill,style,0xffffff,0xffffff};
     s.circle=circle;
     s.curve=curve;
+    s.conic=conic;
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;

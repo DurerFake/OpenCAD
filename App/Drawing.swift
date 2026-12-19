@@ -24,6 +24,7 @@ struct Segment: Identifiable {
     let a, b: SIMD3<Double>
     var block: Int?
     var rgb: UInt32?
+    var conic: Conic?
 }
 
 struct Face: Equatable {
@@ -37,6 +38,7 @@ final class Drawing {
     var baseLayerInfo = [String:LayerInfo]()
     var layerInfo = [String:LayerInfo]()
     var invisibleCount = 0
+    private var pendingConic: Conic?
     private var activeRGB: UInt32?
     private var activeLayer = "0"
     var base: [Segment] = []
@@ -80,12 +82,14 @@ final class Drawing {
             let result = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8: layer) ?? "未知图层"
             let kind = String(cString: type)
+            let curve = result.pendingConic
+            result.pendingConic = nil
             guard let a = p?.pointee, let b = q?.pointee else {
                 result.omissions[name + " · " + kind, default: 0] += 1
                 return
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
-                                        a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock,rgb:result.activeRGB))
+                                        a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock,rgb:result.activeRGB,conic:curve))
         }, { raw, _, layer, bytes, wide, origin, height, angle, attachment in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
@@ -160,6 +164,11 @@ final class Drawing {
             guard let raw, id != 0 else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             d.arcs[id] = try? CADArc(center:.init(center.x,center.y,center.z),radius:radius,start:start,end:end)
+        }, { raw,_,center,u,v,start,sweep,edges in
+            guard let raw else { return }
+            let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            d.pendingConic = Conic(center:.init(center.x,center.y,center.z),u:.init(u.x,u.y,0),
+                                   v:.init(v.x,v.y,0),start:start,sweep:sweep,edges:Int(edges))
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")

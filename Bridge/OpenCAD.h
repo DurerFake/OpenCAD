@@ -40,7 +40,11 @@ typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);
 typedef void (*OCStyleVisitor)(void *, const char *, uint32_t, uint32_t, unsigned);
 typedef void (*OCCircleVisitor)(void *, uint64_t, OCPoint center, double radius);
 typedef void (*OCArcVisitor)(void *, uint64_t, OCPoint center, double radius, double start, double end);
-int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor);
+// Sent immediately before the first edge of a transformed arc or ellipse.
+// P(t) = center + u*cos(t) + v*sin(t), with a signed parameter sweep.
+typedef void (*OCConicVisitor)(void *, uint64_t, OCPoint center, OCPoint u, OCPoint v,
+                               double start, double sweep, unsigned edges);
+int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor, OCConicVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);

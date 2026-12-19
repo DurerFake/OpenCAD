@@ -81,6 +81,24 @@ static void emit(void *ctx,uint64_t id,const char *kind,const char *layer,const 
         ++segments;
     } else ++unsupported;
 }
+static unsigned conics;
+static void conic(void *ctx,uint64_t id,OCPoint center,OCPoint u,OCPoint v,double start,double sweep,unsigned edges){
+    if(!strstr((const char*)ctx,"Bearings.")) return;
+    unsigned group=conics/3, part=conics%3;
+    if(group<3){
+        assert(depth==2 && id);
+        if(part<2) {
+            double r=part ? 5 : 3;
+            assert(fabs(hypot(u.x,u.y)-r*(group==1?1:2))<1e-9);
+            assert(fabs(hypot(v.x,v.y)-r*(group==0?2:1))<1e-9);
+            assert((u.x*v.y-u.y*v.x<0)==(group==1));
+            assert(fabs(center.x-40*group)<1e-9 && fabs(center.y)<1e-9);
+            assert(fabs(center.z-(group==0))<1e-9);
+            assert(edges==(part?38:151));
+        } else assert(edges==76 && fabs(sweep-acos(-1))<1e-9);
+    } else assert(!depth && edges==151 && fabs(hypot(u.x,u.y)-10)<1e-9);
+    ++conics;
+}
 static void curve(void *ctx,uint64_t id,OCPoint center,double radius,double start,double end){
     if(strstr((const char*)ctx,"Arc.dwg")) assert(id && radius>0 && isfinite(center.x+center.y+start+end));
 }
@@ -113,8 +131,10 @@ int main(int argc,char **argv){
         vertices=closedVertices=0;
         fills=0;
         dimensionEdges=dimensionLabels=0;
+        conics=0;
         styles=unusedLayer=0;
-        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve);
+        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
+        if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
         if(strstr(argv[i],"Dimensions.")) assert(dimensionEdges==28 && dimensionLabels==7 && faces==5 && !unsupported);
