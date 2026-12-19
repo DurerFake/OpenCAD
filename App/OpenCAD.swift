@@ -450,7 +450,7 @@ struct Viewer: View {
                     Section("模型空间 · 图纸预览") {
                         Text("文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
                         Text("原图尺寸按保存的标注图形显示，不随本地改动重算。新增直线标注会随源直线更新。")
-                        Text("支持同格式原样副本及部分文本 DXF 直线和多段线编辑导出。填充修改与批注仅留在本机。")
+                        Text("支持同格式原样副本、部分文本 DXF 编辑以及 AC1015 DWG 的有限直线坐标写回。DWG 缩略图和范围缓存保留原值，重开后请使用全图。填充修改与批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }
                     if !query.isEmpty {

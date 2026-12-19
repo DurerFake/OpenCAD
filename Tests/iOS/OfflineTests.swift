@@ -3,6 +3,41 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testR2000PatchBoundaries() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let original = try Data(contentsOf:url)
+        let (item,d) = try await Library.shared.importFile(url)
+        var history = History()
+        history.done.append(try Edit(id:0x3b,command:"MOVE @120,0"))
+        history.done.append(try Edit(id:0x3e,command:"ROTATE 90"))
+        let scene = try d.replay(history)
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        XCTAssertEqual(output.bytes.count,original.count)
+        let differences = original.indices.filter { output.bytes[$0] != original[$0] }
+        XCTAssertEqual(differences.count,15)
+        let allowed = [5062...5087,5091...5092,5191...5216,5220...5221]
+        XCTAssertTrue(differences.allSatisfy { index in allowed.contains { $0.contains(index) } })
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let reread = try Drawing.load(temp)
+        XCTAssertEqual(reread.lines.first { $0.id == 0x3b }?.a,.init(150,0,0))
+        XCTAssertEqual(reread.lines.first { $0.id == 0x3e }?.b,.init(120,90,0))
+        for command in ["ROTATE 45","COPY @1,2","ERASE"] {
+            let invalid = try d.replay(History(done:[try Edit(id:0x3b,command:command)]))
+            do {
+                _ = try await Library.shared.export(item,scene:invalid,target:"dwg")
+                XCTFail("Must block unsupported DWG edit")
+            } catch is CADFailure {}
+        }
+        var bad = original
+        bad[5091] ^= 1
+        let moved = try XCTUnwrap(scene.lines.first { $0.id == 0x3b })
+        XCTAssertThrowsError(try DWGLinePatch.apply(bad,source:item.url,changed:[moved.id:moved]))
+        XCTAssertThrowsError(try DWGLinePatch.apply(Data("AC1032".utf8),source:item.url,changed:[moved.id:moved]))
+        XCTAssertEqual(try Data(contentsOf:item.url),original)
+    }
+
     func testDimensionGraphicsAndLinkedLength() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Dimensions",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)
@@ -490,16 +525,9 @@ final class OfflineTests: XCTestCase {
             let note = Mark(id:UUID(),tool:.label,points:[.init(12,18)],text:"核对墙线")
             try await Library.shared.persist([note],for:project)
             let loaded = try await Library.shared.open(project)
-            if ext == "dxf" {
-                let copy = try await Library.shared.export(project,scene:loaded,target:ext)
-                XCTAssertNotEqual(copy.bytes,original)
-                XCTAssertNil(copy.bytes.range(of:Data(note.text.utf8)))
-            } else {
-                do {
-                    _ = try await Library.shared.export(project,scene:loaded,target:ext)
-                    XCTFail("Unverified DWG rewrite must be blocked")
-                } catch is CADFailure { }
-            }
+            let copy = try await Library.shared.export(project,scene:loaded,target:ext)
+            XCTAssertNotEqual(copy.bytes,original)
+            XCTAssertNil(copy.bytes.range(of:Data(note.text.utf8)))
             let after = try XCTUnwrap(loaded.lines.first { $0.id == line.id })
             XCTAssertEqual(after.a.x,line.a.x+120,accuracy:1e-8)
             XCTAssertEqual(after.b.y,line.b.y,accuracy:1e-8)

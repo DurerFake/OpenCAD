@@ -1,9 +1,13 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
 typedef struct { double x,y,z; } OCPoint;
+typedef struct { uint64_t handle; OCPoint a,b; } OCLineUpdate;
+// Work on an in-memory copy only. Nonzero means discard the candidate.
+int oc_patch_dwg(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *updates, size_t count);
 // Strings are borrowed for the duration of the call. A null vertex pointer
 // denotes an unsupported object. Repeated segments share one source handle.
 typedef void (*OCVisitor)(void*, uint64_t, const char*, const char*,

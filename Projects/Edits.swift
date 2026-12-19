@@ -139,9 +139,16 @@ struct Edit: Codable {
         case .offset:
             guard oc_move_line(&a,&b,-dy/length*x,dx/length*x) == 1 else { throw invalid }
         case .rotate:
-            let t = x * .pi / 180
-            b.x = a.x + dx*cos(t) - dy*sin(t)
-            b.y = a.y + dx*sin(t) + dy*cos(t)
+            let degrees = x.truncatingRemainder(dividingBy:360)
+            switch degrees {
+            case 90,-270: b.x = a.x-dy; b.y = a.y+dx
+            case -90,270: b.x = a.x+dy; b.y = a.y-dx
+            case 180,-180: b.x = a.x-dx; b.y = a.y-dy
+            default:
+                let t = degrees * .pi / 180
+                b.x = a.x + dx*cos(t) - dy*sin(t)
+                b.y = a.y + dx*sin(t) + dy*cos(t)
+            }
         case .scale: b.x = a.x+dx*x; b.y = a.y+dy*x
         case .mirror: b.x = a.x+dx*x; b.y = a.y-dy*x
         case .erase: return

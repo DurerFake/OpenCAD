@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-struct CADLabel {
+struct CADLabel: Equatable {
     let position: SIMD3<Double>
     let layer: String
     let text: String
@@ -19,7 +19,7 @@ struct Segment: Identifiable {
     var block: Int?
 }
 
-struct Face {
+struct Face: Equatable {
     let layer: String
     let a,b,c: SIMD3<Double>
     var block: Int?

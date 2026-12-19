@@ -82,6 +82,31 @@ enum DXFPatch {
     }
 }
 
+enum DWGLinePatch {
+    static func apply(_ original: Data, source: URL, changed: [UInt64:Segment]) throws -> Data {
+        guard original.starts(with:Data("AC1015".utf8)) else {
+            throw CADFailure(reason:"直线坐标写回仅支持 R2000 系列 DWG（AC1015）。已保留本地修改。")
+        }
+        let updates = changed.values.sorted { $0.id < $1.id }.map { line in
+            OCLineUpdate(handle:line.id,a:OCPoint(x:line.a.x,y:line.a.y,z:line.a.z),
+                         b:OCPoint(x:line.b.x,y:line.b.y,z:line.b.z))
+        }
+        var output = original
+        let result = output.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Int32 in
+            updates.withUnsafeBufferPointer { lines in
+                oc_patch_dwg(source.path,buffer.bindMemory(to:UInt8.self).baseAddress,
+                             buffer.count,lines.baseAddress,lines.count)
+            }
+        }
+        switch result {
+        case 0: return output
+        case 3: throw CADFailure(reason:"DWG 含尺寸、填充或关联对象，已阻止修改导出。")
+        case 4: throw CADFailure(reason:"直线含附加属性或修改会改变 DWG 记录长度，已保留本地修改。")
+        default: throw CADFailure(reason:"无法验证 DWG 编码和完整性，未生成副本。")
+        }
+    }
+}
+
 extension Library {
     func export(_ project: Project, scene: Drawing, target: String) throws -> CADCopy {
         let ext = project.url.pathExtension.lowercased()
@@ -90,8 +115,8 @@ extension Library {
             throw CADFailure(reason:"跨格式转换尚未通过对象完整性验证，已阻止导出。")
         }
         if scene.history.done.isEmpty { return CADCopy(original) }
-        guard ext == "dxf", scene.warning == 0 else {
-            throw CADFailure(reason:"当前只能验证部分文本 DXF 编辑。已保留本机工作副本。")
+        guard (ext == "dxf" || ext == "dwg"), scene.warning == 0 else {
+            throw CADFailure(reason:"文件有解析警告或格式不支持修改导出，已保留本机工作副本。")
         }
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
@@ -145,11 +170,22 @@ extension Library {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        let updated = changed.isEmpty ? original : try DXFPatch.update(original,lines:changed)
-        let paths = try DXFPolyline.patch(updated,shapes:shapes)
-        let appended = try DXFAppend.write(paths,additions:additions,parents:parents)
-        let patched = appended.data
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
+        if changed.isEmpty && shapes.isEmpty && parents.isEmpty { return CADCopy(original) }
+        let patched: Data
+        var handles = [UInt64:UInt64]()
+        if ext == "dwg" {
+            guard additions.isEmpty, shapes.isEmpty, scene.omissions.isEmpty else {
+                throw CADFailure(reason:"DWG 写回仅支持无缺失预览的已有二维直线坐标修改。")
+            }
+            patched = try DWGLinePatch.apply(original,source:project.url,changed:changed)
+        } else {
+            let updated = changed.isEmpty ? original : try DXFPatch.update(original,lines:changed)
+            let paths = try DXFPolyline.patch(updated,shapes:shapes)
+            let appended = try DXFAppend.write(paths,additions:additions,parents:parents)
+            patched = appended.data
+            handles = appended.handles
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         try patched.write(to:url,options:.atomic)
         defer { try? FileManager.default.removeItem(at:url) }
         let check = try Drawing.load(url)
@@ -158,10 +194,11 @@ extension Library {
         let before = scene.lines.filter { shapes[$0.id] == nil }
         let after = check.lines.filter { shapes[$0.id] == nil }
         guard check.warning == 0, check.omissions == scene.omissions,
+              check.labels == scene.labels, check.faces == scene.faces, check.layers == scene.layers,
               check.polylines == scene.polylines,
               after.count == before.count,
               zip(after,before).allSatisfy({ a,b in
-                  a.id == (appended.handles[b.id] ?? b.id) && a.layer == b.layer && a.kind == b.kind && a.a == b.a && a.b == b.b
+                  a.id == (handles[b.id] ?? b.id) && a.layer == b.layer && a.kind == b.kind && a.a == b.a && a.b == b.b
               }) else { throw CADFailure(reason:"导出复核不一致，未生成副本。") }
         return CADCopy(patched)
     }

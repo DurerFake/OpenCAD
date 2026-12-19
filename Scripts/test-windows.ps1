@@ -28,11 +28,22 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & .build/read.exe Fixtures/Dimensions.dxf .build/Dimensions.dwg
 Confirm-OpenCADStep
+& $Zig cc "-I$inc" -IBridge Tests/patch.c Formats/DWGPatch.c $lib -o .build/patch.exe
+Confirm-OpenCADStep
+$candidate = Join-Path .build ("patched-" + [Guid]::NewGuid().ToString() + ".dwg")
+$originalHash = (Get-FileHash Fixtures/Studio.dwg).Hash
+& .build/patch.exe Fixtures/Studio.dwg $candidate .build/Dimensions.dwg
+Confirm-OpenCADStep
+if ((Get-FileHash Fixtures/Studio.dwg).Hash -ne $originalHash) { throw "Source DWG changed" }
+& .build/read.exe $candidate
+Confirm-OpenCADStep
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+    & dotnet $extra[1] --verify-lines Fixtures/Studio.dwg $candidate
+    Confirm-OpenCADStep
 }
 & $Python Research/probe.py --bin $Libre --move .build/move.exe @extra | Set-Content -Encoding utf8 .build/results.json
 Confirm-OpenCADStep
