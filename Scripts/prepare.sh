@@ -7,6 +7,7 @@ for platform in iphoneos iphonesimulator; do
   arch=arm64
   if [[ "$platform" == iphonesimulator ]]; then arch=$(uname -m); fi
   dir=".build/$platform"
+  if [[ -n "${GITHUB_ACTIONS:-}" && -s "$dir/libredwg.a" ]]; then continue; fi
   # Darwin's endian.h lacks the glibc helpers. Select LibreDWG's OSByteOrder path.
   cmake -S Vendor/libredwg -B "$dir" -G Ninja \
     -DHAVE_ENDIAN_H=OFF -DHAVE_SYS_ENDIAN_H=OFF -DHAVE_MACHINE_ENDIAN_H=ON \

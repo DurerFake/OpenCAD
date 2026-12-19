@@ -21,8 +21,24 @@ targets:
         LIBRARY_SEARCH_PATHS: "$(SRCROOT)/.build/$(PLATFORM_NAME)"
         OTHER_LDFLAGS: "$(inherited) -lredwg -liconv -lsqlite3 -lz"
         CLANG_CXX_LANGUAGE_STANDARD: c++17
+  OpenCADTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests/iOS
+      - path: Fixtures
+        buildPhase: resources
+    dependencies:
+      - target: OpenCAD
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.opencad.viewer.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
 schemes:
   OpenCAD:
     build:
       targets:
         OpenCAD: all
+    test:
+      targets: [OpenCADTests]

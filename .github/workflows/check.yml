@@ -6,11 +6,30 @@ jobs:
   ios:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: true
           persist-credentials: false
       - run: brew install ninja xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - id: sdk
+        run: echo "build=$(git -C Vendor/libredwg rev-parse HEAD)-$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: cache
+        with:
+          path: |
+            .build/iphoneos/libredwg.a
+            .build/iphonesimulator/libredwg.a
+          key: redwg-${{ runner.arch }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('Scripts/prepare.sh', 'Vendor/libredwg/include/dwg.h', 'Vendor/libredwg/CMakeLists.txt') }}
       - run: bash Scripts/prepare.sh
+      - uses: actions/cache/save@v5
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .build/iphoneos/libredwg.a
+            .build/iphonesimulator/libredwg.a
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
       - run: xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - run: bash Scripts/simulator.sh
