@@ -137,6 +137,7 @@ struct Viewer: View {
     @State private var saving = false
     @State private var failure: String?
     @State private var camera = Camera()
+    @State private var canvasSize = CGSize.zero
     @State private var hidden = Set<String>()
     @State private var layersReady = false
     init(item: Project,drawing: Drawing) {
@@ -186,7 +187,7 @@ struct Viewer: View {
             do {
                 drawing = try await Library.shared.save(history,item:item,source:drawing)
                 ruler = Measurement()
-                camera = Camera()
+                camera = Camera().fitted(drawing,hidden:hidden,size:canvasSize)
                 pick(nil)
             } catch { failure = error.localizedDescription }
         }
@@ -253,6 +254,9 @@ struct Viewer: View {
     private func adjusted(_ translation: CGSize, _ magnification: CGFloat) -> Camera {
         var result = camera
         result.zoom = min(2000,max(0.02,camera.zoom*Double(magnification)))
+        let ratio = CGFloat(result.zoom/camera.zoom)
+        result.offset.width *= ratio
+        result.offset.height *= ratio
         if orbit {
             result.yaw += Double(translation.width)*0.01
             result.pitch += Double(translation.height)*0.01
@@ -284,6 +288,19 @@ struct Viewer: View {
             }
             GeometryReader { proxy in
               Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
+                .onAppear {
+                    canvasSize = proxy.size
+                    camera = Camera().fitted(drawing,hidden:hidden,size:proxy.size)
+                }
+                .onChange(of:proxy.size) { size in
+                    let old = min(canvasSize.width,canvasSize.height)
+                    if old > 0 {
+                        let ratio = min(size.width,size.height)/old
+                        camera.offset.width *= ratio
+                        camera.offset.height *= ratio
+                    }
+                    canvasSize = size
+                }
                 .overlay { TextOverlay(drawing:drawing,camera:adjusted(drag,scale),hidden:hidden,query:query) }
                 .overlay { Ruler(camera:adjusted(drag,scale),drawing:drawing,value:ruler) }
                 .contentShape(Rectangle())
@@ -356,7 +373,16 @@ struct Viewer: View {
                 Spacer()
                 Button { orbit = true } label: { Label("旋转",systemImage:"rotate.3d") }.tint(orbit ? .mint : .gray)
                 Spacer()
-                Button { camera = Camera(); orbit = false } label: { Label("全图",systemImage:"viewfinder") }
+                Button { camera = Camera().fitted(drawing,hidden:hidden,size:canvasSize); orbit = false } label: { Label("全图",systemImage:"viewfinder") }
+                Spacer()
+                Menu {
+                    ForEach(StandardView.allCases,id:\.self) { view in
+                        Button(view.rawValue) {
+                            camera = view.camera.fitted(drawing,hidden:hidden,size:canvasSize)
+                            orbit = false
+                        }
+                    }
+                } label: { Image(systemName:"cube").frame(width:40,height:40) }.accessibilityLabel("标准视图")
             }.padding()
             } else {
                 Text("二维批注仅保存在本机").font(.caption).padding()
@@ -375,6 +401,7 @@ struct Viewer: View {
         .task {
             do {
                 hidden = try await Library.shared.hiddenLayers(for:item,fallback:drawing.originalHidden)
+                camera = Camera().fitted(drawing,hidden:hidden,size:canvasSize)
             } catch { failure = "无法读取图层设置，已使用原图状态。" }
             layersReady = true
             do {
@@ -478,14 +505,14 @@ struct Viewer: View {
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }
                     if !query.isEmpty {
-                        Section("匹配文字 · 点选所在图层并高亮") {
+                        Section("匹配文字 · 点选定位并高亮") {
                             ForEach(drawing.labels.indices.filter { drawing.labels[$0].text.localizedCaseInsensitiveContains(query) }, id:\.self) { index in
                                 Button(drawing.labels[index].text) {
                                     hidden.remove(drawing.labels[index].layer)
                                     if let block = drawing.labels[index].block {
                                         for i in drawing.ancestry(block) { hidden.remove(drawing.blocks[i].layer) }
                                     }
-                                    camera = Camera()
+                                    camera = Camera.focused(drawing.labels[index],in:drawing,size:canvasSize)
                                     orbit = false
                                     panel = false
                                 }

@@ -3,6 +3,32 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testVisibleFitAndLabelFocus() throws {
+        let d = Drawing()
+        d.lines = [
+            Segment(id:1,layer:"A",kind:"LINE",a:.init(2,3,4),b:.init(12,13,14)),
+            Segment(id:2,layer:"B",kind:"LINE",a:.init(500,500,0),b:.init(600,600,0))
+        ]
+        d.fit()
+        let size = CGSize(width:390,height:650)
+        for view in StandardView.allCases {
+            let camera = view.camera.fitted(d,hidden:["B"],size:size)
+            let a = camera.screen(d.lines[0].a,in:d,size:size)
+            let b = camera.screen(d.lines[0].b,in:d,size:size)
+            XCTAssertEqual((a.x+b.x)/2,195,accuracy:1e-7)
+            XCTAssertEqual((a.y+b.y)/2,325,accuracy:1e-7)
+            XCTAssertTrue(CGRect(origin:.zero,size:size).contains(a))
+            XCTAssertTrue(CGRect(origin:.zero,size:size).contains(b))
+            XCTAssertGreaterThan(camera.zoom,20)
+        }
+        let label = CADLabel(position:.init(510,300,0),layer:"B",text:"管道",height:3,angle:0)
+        let camera = Camera.focused(label,in:d,size:size)
+        let point = camera.screen(label.position,in:d,size:size)
+        XCTAssertEqual(point.x,195,accuracy:1e-7)
+        XCTAssertEqual(point.y,325,accuracy:1e-7)
+        XCTAssertEqual(camera.model(point,in:d,size:size).x,510,accuracy:1e-8)
+    }
+
     func testLayerColorsAndVisibility() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)
