@@ -5,6 +5,12 @@ struct Project: Identifiable {
     let id: String
     let name: String
     let url: URL
+    var summary: String {
+        let info = try? url.resourceValues(forKeys:[.fileSizeKey,.creationDateKey])
+        let size = ByteCountFormatter.string(fromByteCount:Int64(info?.fileSize ?? 0),countStyle:.file)
+        let date = info?.creationDate?.formatted(date:.abbreviated,time:.shortened) ?? "本机"
+        return "\(size) · \(date) · \(id.prefix(4))"
+    }
 }
 
 // Serialize native file operations and keep security-scoped URLs only during import.

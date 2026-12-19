@@ -42,3 +42,11 @@ with mesh.edit_data() as data:
     data.vertices = [(0,0,0),(3,0,4),(0,2,0),(3,2,4)]
     data.faces = [(0,1,3,2)]
 doc.saveas(target/"Mesh.dxf")
+
+doc = ezdxf.new("R2010")
+m = doc.modelspace()
+m.add_polyline2d([(0,0),(3,0),(3,4)],close=True)
+m.add_ellipse((30,4),(6,0),0.5)
+m.add_solid([(5,0),(10,0),(5,5),(10,5)])
+m.add_text("构件 甲",height=1).set_placement((0,8))
+doc.saveas(target/"Plan.dxf")

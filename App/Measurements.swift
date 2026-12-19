@@ -44,7 +44,7 @@ extension Camera {
         var distance: CGFloat = 24
         for line in d.lines where !hidden.contains(line.layer) {
             // A tessellated curve's interior vertices are not exact object snaps.
-            guard ["LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D"].contains(line.kind) else { continue }
+            guard ["LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"].contains(line.kind) else { continue }
             for v in [line.a,line.b] {
                 let p = screen(v,in:d,size:size)
                 let delta = hypot(tap.x-p.x,tap.y-p.y)

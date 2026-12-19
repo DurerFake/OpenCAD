@@ -2,6 +2,15 @@ import XCTest
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testPlanWithChineseLabel() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Plan",withExtension:"dxf"))
+        let (_,plan) = try await Library.shared.importFile(url)
+        XCTAssertEqual(plan.faces.count,2)
+        XCTAssertEqual(plan.lines.count,158)
+        XCTAssertEqual(plan.labels.first?.text,"构件 甲")
+        XCTAssertTrue(plan.omissions.isEmpty)
+    }
+
     func testBlockAndMesh() async throws {
         let bundle = Bundle(for:Self.self)
         let nestedURL = try XCTUnwrap(bundle.url(forResource:"Nested",withExtension:"dxf"))

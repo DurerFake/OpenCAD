@@ -10,6 +10,7 @@ struct Home: View {
     @State private var projects: [Project] = []
     @State private var showing = false
     @State private var busy = false
+    @State private var search = ""
     @State private var opened: Opened?
     @State private var errorText: String?
     struct Opened: Identifiable {
@@ -28,13 +29,13 @@ struct Home: View {
                 } footer: { Text("DWG / DXF · 编辑自动保存到本地工作副本。") }
                 Section("本地项目") {
                     if projects.isEmpty { Text("导入第一张图纸后，将在这里显示。").foregroundStyle(.secondary) }
-                    ForEach(projects) { item in
+                    ForEach(projects.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { item in
                         Button { load(item:item) } label: {
                             HStack {
                                 Image(systemName:"square.3.layers.3d").font(.title2)
                                 VStack(alignment:.leading) {
                                     Text(item.name).foregroundStyle(.primary).lineLimit(1)
-                                    Text(String(item.id.prefix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    Text(item.summary).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName:"chevron.right").font(.caption)
@@ -42,8 +43,23 @@ struct Home: View {
                         }
                     }
                 }
+                if search.isEmpty {
+                    Section("离线示例") {
+                        sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
+                        sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")
+                        sample("Nested","dxf","嵌套图块","square.stack.3d.up")
+                        sample("Mesh","dxf","三维网格","cube")
+                    }
+                }
             }
             .navigationTitle("OpenCAD")
+            .searchable(text:$search,prompt:"搜索本地项目")
+            .onOpenURL { url in
+                guard url.isFileURL else { return }
+                if opened != nil || busy {
+                    errorText = "请先返回项目列表，再从“文件”打开新图纸。"
+                } else { load(url:url) }
+            }
             .disabled(busy)
             .overlay { if busy { ProgressView("正在解析图纸").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)) } }
             .task {
@@ -59,6 +75,18 @@ struct Home: View {
             .alert("无法打开图纸",isPresented:Binding(get:{errorText != nil},set:{if !$0 {errorText=nil}})) {
                 Button("好",role:.cancel) {}
             } message: { Text(errorText ?? "") }
+        }
+    }
+    @ViewBuilder
+    private func sample(_ stem: String,_ ext: String,_ title: String,_ icon: String) -> some View {
+        if let url = Bundle.main.url(forResource:stem,withExtension:ext) {
+            Button { load(url:url) } label: {
+                HStack {
+                    Label(title,systemImage:icon)
+                    Spacer()
+                    Text(ext.uppercased()).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+            }
         }
     }
     func load(item: Project? = nil, url: URL? = nil) {

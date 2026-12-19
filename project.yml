@@ -6,7 +6,37 @@ targets:
   OpenCAD:
     type: application
     platform: iOS
-    sources: [App, Bridge, Core, Formats, Rendering, Projects]
+    sources:
+      - App
+      - Bridge
+      - Core
+      - Formats
+      - Rendering
+      - Projects
+      - path: Fixtures
+        buildPhase: resources
+    info:
+      path: .build/OpenCAD-Info.plist
+      properties:
+        CFBundleDisplayName: OpenCAD
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: CAD Drawing
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.autodesk.dwg, com.autodesk.dxf]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.autodesk.dwg
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [dwg]
+          - UTTypeIdentifier: com.autodesk.dxf
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [dxf, dxfb]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.opencad.viewer

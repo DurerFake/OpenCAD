@@ -6,10 +6,11 @@
 #include <assert.h>
 static int segments,unsupported,labels,studio;
 static int nested;
-static int faces;
+static int faces,chinese;
 static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) { ++faces; }
 static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle) {
     ++labels;
+    if(!wide && !strcmp(text,"构件 甲")) ++chinese;
     if(!wide && strcmp(text,"OpenCAD")==0 && strcmp(layer,"Symbols")==0) studio++;
 }
 static void emit(void *ctx,uint64_t id,const char *kind,const char *layer,const OCPoint *a,const OCPoint *b) {
@@ -32,13 +33,14 @@ int main(int argc,char **argv){
     int failed=0;
     for(int i=1;i<argc;i++){
         segments=unsupported=labels=studio=nested=0;
-        faces=0;
+        faces=chinese=0;
         int code=oc_read(argv[i],strstr(argv[i],".dxf")!=NULL,NULL,emit,label,face);
         printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);
         if(code<0 || !segments) failed++;
         if(strstr(argv[i],"Studio.") && (code!=0 || segments!=661 || unsupported!=0 || studio!=1 || faces!=1)) failed++;
         if(strstr(argv[i],"Nested.") && (code!=0 || segments!=2 || unsupported!=0 || nested!=2)) failed++;
         if(strstr(argv[i],"Mesh.dxf") && (code!=0 || segments!=4 || unsupported!=0 || faces!=2)) failed++;
+        if(strstr(argv[i],"Plan.dxf") && (code!=0 || segments!=158 || unsupported!=0 || faces!=2 || chinese!=1)) failed++;
     }
     return failed;
 }

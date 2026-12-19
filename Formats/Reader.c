@@ -79,6 +79,15 @@ static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
     --s->remaining;
     s->face(s->context,s->layer,world(s,a),world(s,b),world(s,c));
 }
+static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
+    if(fabs(k)<1e-12) { line(s,a,b); return; }
+    double h=(1/k-k)/4;
+    OCPoint c={(a.x+b.x)/2-h*(b.y-a.y),(a.y+b.y)/2+h*(b.x-a.x),a.z};
+    const char *saved=s->kind;
+    s->kind="LWPOLYLINE_ARC";
+    arc(s,c,hypot(a.x-c.x,a.y-c.y),atan2(a.y-c.y,a.x-c.x),4*atan(k));
+    s->kind=saved;
+}
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
@@ -123,6 +132,35 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if (!p || !PLANAR(p)) break;
         arc(s,POINT(p->center),p->radius,0,tau); return;
     }
+    case DWG_TYPE_ELLIPSE: {
+        Dwg_Entity_ELLIPSE *p=e->tio.ELLIPSE;
+        if(!p || !PLANAR(p) || p->sm_axis.z!=0 || !(p->axis_ratio>0)) break;
+        double sweep=p->end_angle-p->start_angle;
+        if(!isfinite(sweep) || fabs(sweep)>tau+1e-8) break;
+        if(sweep<=0) sweep+=tau;
+        int steps=1+(int)(sweep*24);
+        OCPoint prev={0};
+        for(int i=0;i<=steps && s->remaining;i++) {
+            double t=p->start_angle+sweep*i/steps;
+            double a=cos(t), b=sin(t)*p->axis_ratio;
+            OCPoint q={p->center.x+p->sm_axis.x*a-p->sm_axis.y*b,
+                       p->center.y+p->sm_axis.y*a+p->sm_axis.x*b,p->center.z};
+            if(i) line(s,prev,q);
+            prev=q;
+        }
+        return;
+    }
+    case DWG_TYPE_SOLID: {
+        Dwg_Entity_SOLID *p=e->tio.SOLID;
+        if(!p || !PLANAR(p)) break;
+        OCPoint a={p->corner1.x,p->corner1.y,p->elevation};
+        OCPoint b={p->corner2.x,p->corner2.y,p->elevation};
+        OCPoint c={p->corner3.x,p->corner3.y,p->elevation};
+        OCPoint d={p->corner4.x,p->corner4.y,p->elevation};
+        line(s,a,b); line(s,b,d); line(s,d,c); line(s,c,a);
+        triangle(s,a,b,c); triangle(s,b,c,d);
+        return;
+    }
     case DWG_TYPE_ARC: {
         Dwg_Entity_ARC *p=e->tio.ARC;
         if (!p || !PLANAR(p)) break;
@@ -136,6 +174,27 @@ static void geometry(Sink *s, Dwg_Object *o) {
         for(int i=0;i<4;i++) if(!(p->invis_flags&(1<<i))) line(s,v[i],v[(i+1)%4]);
         triangle(s,v[0],v[1],v[2]);
         triangle(s,v[0],v[2],v[3]);
+        return;
+    }
+    case DWG_TYPE_POLYLINE_2D: {
+        Dwg_Entity_POLYLINE_2D *p=e->tio.POLYLINE_2D;
+        if(!p || !PLANAR(p) || (p->flag & 6)) break;
+        OCPoint first={0},prev={0};
+        double bulge=0;
+        unsigned n=0;
+        for(Dwg_Object *child=get_first_owned_subentity(o); child && s->remaining;
+            child=get_next_owned_subentity(o,child)){
+            if(child->fixedtype!=DWG_TYPE_VERTEX_2D || !child->tio.entity ||
+               !child->tio.entity->tio.VERTEX_2D || n>=o->parent->num_objects) break;
+            Dwg_Entity_VERTEX_2D *v=child->tio.entity->tio.VERTEX_2D;
+            OCPoint q={v->point.x,v->point.y,p->elevation};
+            if(n++==0) first=q;
+            else poly_edge(s,prev,q,bulge);
+            prev=q;
+            bulge=v->bulge;
+        }
+        if(n<2) break;
+        if(p->flag&1) poly_edge(s,prev,first,bulge);
         return;
     }
     case DWG_TYPE_POLYLINE_3D: {
@@ -188,15 +247,7 @@ static void geometry(Sink *s, Dwg_Object *o) {
             OCPoint a={p->points[i].x,p->points[i].y,p->elevation};
             OCPoint b={p->points[j].x,p->points[j].y,p->elevation};
             double k=(p->bulges && i<p->num_bulges)?p->bulges[i]:0;
-            if(fabs(k)<1e-12) line(s,a,b);
-            else {
-                double h=(1/k-k)/4;
-                OCPoint c={(a.x+b.x)/2-h*(b.y-a.y),(a.y+b.y)/2+h*(b.x-a.x),a.z};
-                const char *saved=s->kind;
-                s->kind="LWPOLYLINE_ARC";
-                arc(s,c,hypot(a.x-c.x,a.y-c.y),atan2(a.y-c.y,a.x-c.x),4*atan(k));
-                s->kind=saved;
-            }
+            poly_edge(s,a,b,k);
         }
         return;
     }
