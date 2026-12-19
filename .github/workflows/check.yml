@@ -30,6 +30,6 @@ jobs:
             .build/iphoneos/libredwg.a
             .build/iphonesimulator/libredwg.a
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - run: xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
-      - run: xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-      - run: bash Scripts/simulator.sh
+      - run: bash Scripts/check-build.sh 'generic/platform=iOS Simulator'
+      - run: bash Scripts/check-build.sh 'generic/platform=iOS'
+      - run: bash Scripts/check-build.sh test
