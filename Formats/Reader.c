@@ -23,6 +23,7 @@ typedef struct {
     int wide;
     OCFaceVisitor face;
     OCBlockVisitor instance;
+    OCVertexVisitor vertex;
     Instance stack[24];
     unsigned depth, objects;
 } Sink;
@@ -203,6 +204,10 @@ static void geometry(Sink *s, Dwg_Object *o) {
                !child->tio.entity->tio.VERTEX_2D || n>=o->parent->num_objects) break;
             Dwg_Entity_VERTEX_2D *v=child->tio.entity->tio.VERTEX_2D;
             OCPoint q={v->point.x,v->point.y,p->elevation};
+            if(!s->depth && s->vertex)
+                s->vertex(s->context,s->id,s->layer,n,p->flag&1,q,v->bulge,
+                          v->start_width ? v->start_width : p->start_width,
+                          v->end_width ? v->end_width : p->end_width);
             if(n++==0) first=q;
             else poly_edge(s,prev,q,bulge);
             prev=q;
@@ -257,6 +262,18 @@ static void geometry(Sink *s, Dwg_Object *o) {
         Dwg_Entity_LWPOLYLINE *p=e->tio.LWPOLYLINE;
         if (!p || !PLANAR(p) || !p->points || p->num_points<2 || p->num_points>2000000) break;
         unsigned n=p->num_points;
+        if(!s->depth && s->vertex && n<=s->remaining+1) {
+            for(unsigned i=0;i<n;i++) {
+                OCPoint q={p->points[i].x,p->points[i].y,p->elevation};
+                double k=p->bulges && i<p->num_bulges ? p->bulges[i] : 0;
+                double start=p->const_width,end=start;
+                if(p->widths && i<p->num_widths && !start){
+                    start=p->widths[i].start;
+                    end=p->widths[i].end;
+                }
+                s->vertex(s->context,s->id,s->layer,i,!!(p->flag&512),q,k,start,end);
+            }
+        }
         for (unsigned i=0;i<n-1+!!(p->flag&512) && s->remaining;i++){
             unsigned j=(i+1)%n;
             OCPoint a={p->points[i].x,p->points[i].y,p->elevation};
@@ -271,15 +288,15 @@ static void geometry(Sink *s, Dwg_Object *o) {
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
-    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL);
+    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL);
 }
-int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance) {
+int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
-            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance};
+            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex};
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;

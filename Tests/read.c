@@ -6,6 +6,13 @@
 #include <assert.h>
 static int segments,unsupported,labels,studio;
 static int nested;
+static unsigned vertices,closedVertices;
+static void vertex(void *ctx,uint64_t id,const char *layer,unsigned index,int closed,OCPoint point,double bulge,double start,double end){
+    ++vertices;
+    if(closed) ++closedVertices;
+    if(strstr((const char *)ctx,"Studio.") || strstr((const char *)ctx,"Plan.dxf"))
+        assert(index+1==vertices && closed && bulge==0 && start==0 && end==0);
+}
 static unsigned depth,leaves;
 static uint64_t refs[24],defs[24];
 static void block(void *ctx,int enter,uint64_t ref,uint64_t def,OCPoint p,OCPoint x,OCPoint y){
@@ -61,8 +68,11 @@ int main(int argc,char **argv){
         segments=unsupported=labels=studio=nested=0;
         faces=chinese=0;
         depth=leaves=0;
-        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block);
+        vertices=closedVertices=0;
+        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
+        if(strstr(argv[i],"Studio.")) assert(vertices==4 && closedVertices==4);
+        if(strstr(argv[i],"Plan.dxf")) assert(vertices==3 && closedVertices==3);
         printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);
         if(code<0 || !segments) failed++;
         if(strstr(argv[i],"Studio.") && (code!=0 || segments!=661 || unsupported!=0 || studio!=1 || faces!=1)) failed++;

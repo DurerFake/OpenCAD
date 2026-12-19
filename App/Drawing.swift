@@ -26,6 +26,10 @@ struct Face {
 
 final class Drawing {
     var base: [Segment] = []
+    var polylines: [UInt64:Polyline] = [:]
+    var basePolylines: [UInt64:Polyline] = [:]
+    var ribbons: [Face] = []
+    private var ambiguousPolylines = Set<UInt64>()
     var baseLabels: [CADLabel] = []
     var baseFaces: [Face] = []
     var blocks: [BlockInstance] = []
@@ -94,12 +98,29 @@ final class Drawing {
             } else if let current = d.activeBlock {
                 d.activeBlock = d.blocks[current].parent
             }
+        }, { raw,id,layer,index,closed,p,k,start,end in
+            guard let raw, let layer, id != 0 else { return }
+            let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            guard !d.ambiguousPolylines.contains(id) else { return }
+            if index == 0 && d.polylines[id] == nil {
+                d.polylines[id] = Polyline(id:id,layer:String(validatingUTF8:layer) ?? "未知图层",z:p.z,closed:closed != 0)
+            }
+            guard d.polylines[id]?.vertices.count == Int(index), index < 100000,
+                  p.x.isFinite, p.y.isFinite, p.z.isFinite, k.isFinite, start.isFinite, end.isFinite else {
+                d.ambiguousPolylines.insert(id)
+                d.polylines.removeValue(forKey:id)
+                d.omissions["多段线不可编辑",default:0] += 1
+                return
+            }
+            d.polylines[id]?.vertices.append(PolyVertex(point:.init(p.x,p.y),bulge:k,start:start,end:end))
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
         }
         d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer } + d.faces.map { $0.layer }).sorted()
         d.base = d.lines
+        d.basePolylines = d.polylines
+        d.refreshWidths()
         d.baseLabels = d.labels
         d.baseFaces = d.faces
         d.fit()

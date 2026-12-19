@@ -72,12 +72,19 @@ struct MovePanel: View {
     }
 }
 
+enum PickMode: String {
+    case line = "选择直线", pair = "选第一条线", block = "点选图块边线", array = "选阵列源或成员", poly = "点选多段线"
+}
 extension Camera {
-    func pickLine(_ point: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>, block: Bool = false) -> Segment? {
+    func pickLine(_ point: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>, mode: PickMode = .line) -> Segment? {
         var best: Segment?
         var distance: CGFloat = 18
         for line in d.lines where !hidden.contains(line.layer) && line.a.z == line.b.z {
-            guard block ? line.block != nil : line.kind == "LINE" else { continue }
+            switch mode {
+            case .block: guard line.block != nil else { continue }
+            case .poly: guard line.block == nil, d.polylines[line.id] != nil else { continue }
+            default: guard line.kind == "LINE" else { continue }
+            }
             let a = screen(line.a,in:d,size:size)
             let b = screen(line.b,in:d,size:size)
             let dx = b.x-a.x, dy = b.y-a.y

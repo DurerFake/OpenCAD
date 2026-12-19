@@ -99,6 +99,9 @@ extension Library {
         var changed: [UInt64:Segment] = [:]
         var parents: [UInt64:UInt64] = [:]
         for edit in scene.history.done {
+            guard edit.poly == nil else {
+                throw CADFailure(reason:"多段线拓扑与属性写回尚未验证，已保留本地工作副本。")
+            }
             guard edit.blockEdit == nil else {
                 throw CADFailure(reason:"无法保证图块引用关系完整，已保留本地修改并阻止导出。")
             }

@@ -115,12 +115,15 @@ struct Viewer: View {
     @State private var selected: Segment?
     @State private var patternSource: Segment?
     @State private var blockSource: Segment?
-    @State private var blockMode = false
-    @State private var arrayMode = false
-    @State private var pairing = false
+    @State private var polySource: Polyline?
+    @State private var picking: PickMode?
+    private func pick(_ mode: PickMode?) {
+        picking = mode
+        firstLine = nil
+        if mode != nil { ruler = Measurement() }
+    }
     @State private var firstLine: Segment?
     @State private var secondLine: Segment?
-    @State private var moving = false
     @State private var adding = false
     @State private var exporting = false
     @State private var exportCopy: CADCopy?
@@ -172,7 +175,7 @@ struct Viewer: View {
                 drawing = try await Library.shared.save(history,item:item,source:drawing)
                 ruler = Measurement()
                 camera = Camera()
-                moving = false
+                pick(nil)
             } catch { failure = error.localizedDescription }
         }
     }
@@ -186,7 +189,7 @@ struct Viewer: View {
                         camera.yaw = 0
                         camera.pitch = 0
                         orbit = false
-                        moving = false
+                        pick(nil)
                         ruler = Measurement()
                     }
                 }
@@ -198,22 +201,17 @@ struct Viewer: View {
                 Spacer()
                 Button("完成批注") { pen = nil }
             } else {
-            if moving {
-                Button("取消选线") { moving = false; pairing = false; firstLine = nil }
-                Text(blockMode ? "点选图块边线" : (arrayMode ? "选阵列源或成员" : (pairing && firstLine != nil ? "选第二条线" : "选择直线"))).font(.caption)
+            if let picking {
+                Button("取消选线") { pick(nil) }
+                Text(picking == .pair && firstLine != nil ? "选第二条线" : picking.rawValue).font(.caption)
             } else {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
-                    Button("单条直线") { blockMode = false; arrayMode = false; pairing = false; moving = true; ruler = Measurement() }
-                    Button("图块与块内直线") {
-                        blockMode = true; arrayMode = false; pairing = false; moving = true; ruler = Measurement()
-                    }.disabled(drawing.blocks.isEmpty)
-                    Button("创建或修改阵列") {
-                        blockMode = false; arrayMode = true; pairing = false; moving = true; ruler = Measurement()
-                    }
-                    Button("修剪、延伸、倒角、圆角") {
-                        blockMode = false; arrayMode = false; pairing = true; firstLine = nil; moving = true; ruler = Measurement()
-                    }
+                    Button("单条直线") { pick(.line) }
+                    Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
+                    Button("图块与块内直线") { pick(.block) }.disabled(drawing.blocks.isEmpty)
+                    Button("创建或修改阵列") { pick(.array) }
+                    Button("修剪、延伸、倒角、圆角") { pick(.pair) }
                 }
             }
             Spacer()
@@ -271,18 +269,20 @@ struct Viewer: View {
                 .simultaneousGesture(MagnificationGesture().updating($scale) { v,state,_ in state = v }
                     .onEnded { camera = adjusted(.zero,$0) })
                 .onTapGesture { point in
-                    if moving {
-                        guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,block:blockMode) else {
-                            failure = blockMode ? "请点选图块的二维边线" : "请点选一条可见的二维直线"; return
+                    if let picking {
+                        guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:picking) else {
+                            failure = picking.rawValue; return
                         }
-                        if blockMode {
+                        if picking == .poly {
+                            polySource = drawing.polylines[picked.id]
+                        } else if picking == .block {
                             blockSource = picked
-                        } else if arrayMode {
+                        } else if picking == .array {
                             let source = drawing.owners[picked.id] ?? picked.id
                             patternSource = drawing.lines.first { $0.id == source }
                         } else if drawing.owners[picked.id] != nil {
                             failure = "这是关联阵列成员。请编辑源直线，或通过“创建或修改阵列”解除关联。"
-                        } else if !pairing { selected = picked }
+                        } else if picking != .pair { selected = picked }
                         else if firstLine == nil { firstLine = picked }
                         else if firstLine?.id == picked.id { failure = "请选择另一条直线" }
                         else { secondLine = picked }
@@ -317,7 +317,7 @@ struct Viewer: View {
                 ForEach(MeasureMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).padding(.horizontal).padding(.top,8)
                 .onChange(of:ruler.mode) { mode in
-                    if mode != .off { moving = false }
+                    if mode != .off { pick(nil) }
                     ruler = Measurement(mode:mode)
                 }
             HStack {
@@ -339,7 +339,7 @@ struct Viewer: View {
             } catch { failure = "批注读取失败，已保护原记录。" }
         }
         .disabled(saving)
-        .sheet(item:$secondLine,onDismiss:{ firstLine = nil; moving = false; pairing = false }) { line in
+        .sheet(item:$secondLine,onDismiss:{ pick(nil) }) { line in
             if let firstLine {
                 PairPanel(first:firstLine,second:line) { edit in
                     var state = drawing.history
@@ -354,15 +354,23 @@ struct Viewer: View {
             if case let .failure(error) = result { failure = error.localizedDescription }
         }
         .sheet(isPresented:$adding) {
-            DrawPanel(layers:drawing.layers) { shape in
+            DrawPanel(layers:drawing.layers) { edit,layer in
                 var state = drawing.history
-                state.done.append(Edit(create:shape))
+                state.done.append(edit)
                 state.redo.removeAll()
-                hidden.remove(shape.layer)
+                hidden.remove(layer)
                 save(state)
             }
         }
-        .sheet(item:$blockSource,onDismiss:{ moving = false; blockMode = false }) { line in
+        .sheet(item:$polySource,onDismiss:{ pick(nil) }) { shape in
+            PolyPanel(source:shape,others:drawing.polylines) { change in
+                var state = drawing.history
+                state.done.append(Edit(poly:change))
+                state.redo.removeAll()
+                save(state)
+            }
+        }
+        .sheet(item:$blockSource,onDismiss:{ pick(nil) }) { line in
             if let index = line.block {
                 BlockPanel(drawing:drawing,line:line,index:index) { edit in
                     var state = drawing.history
@@ -372,7 +380,7 @@ struct Viewer: View {
                 }
             }
         }
-        .sheet(item:$patternSource,onDismiss:{ moving = false; arrayMode = false }) { line in
+        .sheet(item:$patternSource,onDismiss:{ pick(nil) }) { line in
             PatternPanel(source:line,previous:drawing.patterns[line.id]) { edit in
                 var state = drawing.history
                 state.done.append(edit)

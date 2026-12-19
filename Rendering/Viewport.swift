@@ -39,7 +39,7 @@ struct Viewport: UIViewRepresentable {
                 }
             }
             r.count = points.count
-            for face in drawing.faces where !hidden.contains(face.layer) {
+            for face in [drawing.faces,drawing.ribbons].joined() where !hidden.contains(face.layer) {
                 let n = simd_cross(face.b-face.a,face.c-face.a)
                 let len = simd_length(n)
                 guard len > 0, len.isFinite else { continue }

@@ -15,7 +15,9 @@ typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint);
 // ancestor transforms and scale. Handles are local to the source document.
 typedef void (*OCBlockVisitor)(void*, int entering, uint64_t reference, uint64_t definition,
                                OCPoint origin, OCPoint xAxis, OCPoint yAxis);
-int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor);
+typedef void (*OCVertexVisitor)(void *, uint64_t, const char *layer, unsigned index,
+                                int closed, OCPoint point, double bulge, double startWidth, double endWidth);
+int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);

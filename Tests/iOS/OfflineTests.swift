@@ -3,6 +3,76 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testArcWidthsSplitJoinAndReverse() throws {
+        var p = try Polyline.parse("PLINE 0,0,1 @10,0 10,10",layer:"A")
+        p.vertices[0].start = 2
+        p.vertices[0].end = 6
+        let original = p
+        try p.bisect(0)
+        XCTAssertEqual(p.vertices[1].point.x,5,accuracy:1e-9)
+        XCTAssertEqual(p.vertices[1].point.y,-5,accuracy:1e-9)
+        XCTAssertEqual(p.vertices[0].bulge,tan(Double.pi/8),accuracy:1e-12)
+        XCTAssertEqual(p.vertices[0].end,4)
+        XCTAssertEqual(p.vertices[1].start,4)
+        let geo = try p.geometry()
+        XCTAssertEqual(geo.ribbon.count,(geo.edges.count-1)*2)
+        XCTAssertEqual(geo.edges.first?.a,SIMD3<Double>.zero)
+        let pieces = try p.broken(at:1)
+        XCTAssertEqual(pieces.count,2)
+        XCTAssertEqual(try pieces[0].joined(with:pieces[1]),p)
+        var backward = pieces[1]
+        backward.reverse()
+        XCTAssertEqual(try pieces[0].joined(with:backward),p)
+        var reversed = original
+        reversed.reverse()
+        XCTAssertEqual(reversed.vertices[1].bulge,-1)
+        XCTAssertEqual(reversed.vertices[1].start,6)
+        XCTAssertEqual(reversed.vertices[1].end,2)
+        reversed.reverse()
+        XCTAssertEqual(reversed,original)
+        XCTAssertThrowsError(try Polyline.parse("PLINE 0,0 0,0",layer:"A"))
+        XCTAssertThrowsError(try Polyline.parse("PLINE 0,0,nan 1,1",layer:"A"))
+        XCTAssertThrowsError(try p.broken(at:0))
+        let distant = try Polyline.parse("PLINE 100,100 110,110",layer:"A")
+        XCTAssertThrowsError(try p.joined(with:distant))
+    }
+
+    func testImportedPolylineRecovery() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let source = try XCTUnwrap(d.polylines.values.first)
+            XCTAssertEqual(source.vertices.count,4)
+            XCTAssertTrue(source.closed)
+            let opened = try XCTUnwrap(source.broken(at:1).first)
+            XCTAssertFalse(opened.closed)
+            XCTAssertEqual(opened.vertices.first?.point,opened.vertices.last?.point)
+            var p = source
+            p.vertices[0].bulge = 0.5
+            p.vertices[0].start = 1
+            try p.bisect(0)
+            var state = History()
+            state.done.append(Edit(poly:PolyChange(remove:[source.id],add:[p])))
+            _ = try await Library.shared.save(state,item:item,source:d)
+            let loaded = try await Library.shared.open(item)
+            XCTAssertEqual(loaded.polylines[source.id],p)
+            XCTAssertFalse(loaded.ribbons.isEmpty)
+            XCTAssertGreaterThan(loaded.lines.count,d.lines.count)
+            state.redo.append(state.done.removeLast())
+            let undone = try loaded.replay(state)
+            XCTAssertEqual(undone.polylines[source.id],source)
+            XCTAssertEqual(undone.lines.count,d.lines.count)
+            XCTAssertTrue(undone.ribbons.isEmpty)
+            state.done.append(state.redo.removeLast())
+            XCTAssertEqual(try undone.replay(state).polylines[source.id],p)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+            do {
+                _ = try await Library.shared.export(item,scene:loaded,target:ext)
+                XCTFail("Unsupported topology export")
+            } catch is CADFailure {}
+        }
+    }
+
     func testVisibleSnapsAndSlopedArea() throws {
         let d = Drawing()
         let size = CGSize(width:390,height:600)
@@ -211,6 +281,7 @@ final class OfflineTests: XCTestCase {
         let (_,plan) = try await Library.shared.importFile(url)
         XCTAssertEqual(plan.faces.count,2)
         XCTAssertEqual(plan.lines.count,158)
+        XCTAssertEqual(plan.polylines.values.first?.vertices.count,3)
         XCTAssertEqual(plan.labels.first?.text,"构件 甲")
         XCTAssertTrue(plan.omissions.isEmpty)
     }

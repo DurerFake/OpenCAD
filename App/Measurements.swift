@@ -69,6 +69,9 @@ extension Camera {
             candidates[key] = Candidate(model:v,view:q,distance:distance)
         }
         let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"]
+        for shape in d.polylines.values where !hidden.contains(shape.layer) {
+            for v in shape.vertices { add(Point(v.point.x,v.point.y,shape.z)) }
+        }
         for line in d.lines where !hidden.contains(line.layer) {
             guard kinds.contains(line.kind) else { continue }
             add(line.a)
