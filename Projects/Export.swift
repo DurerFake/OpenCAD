@@ -91,16 +91,23 @@ extension Library {
         }
         if scene.history.done.isEmpty { return CADCopy(original) }
         guard ext == "dxf", scene.warning == 0 else {
-            throw CADFailure(reason:"当前只能验证文本 DXF 的直线坐标修改。已保留本机工作副本。")
+            throw CADFailure(reason:"当前只能验证部分文本 DXF 编辑。已保留本机工作副本。")
         }
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
         var changed: [UInt64:Segment] = [:]
         var parents: [UInt64:UInt64] = [:]
+        var shapes: [UInt64:Polyline] = [:]
         for edit in scene.history.done {
-            guard edit.poly == nil else {
-                throw CADFailure(reason:"多段线拓扑与属性写回尚未验证，已保留本地工作副本。")
+            if let poly = edit.poly {
+                guard poly.remove.count == 1, poly.add.count == 1, let id = poly.remove.first,
+                      poly.add.first?.id == id, scene.basePolylines[id] != nil,
+                      let shape = scene.polylines[id] else {
+                    throw CADFailure(reason:"无法安全增加或删除多段线对象，已保留本地工作副本。")
+                }
+                shapes[id] = shape
+                continue
             }
             guard edit.blockEdit == nil else {
                 throw CADFailure(reason:"无法保证图块引用关系完整，已保留本地修改并阻止导出。")
@@ -124,15 +131,21 @@ extension Library {
         let additions = scene.lines.filter { parents[$0.id] != nil }
         guard additions.count == parents.count else { throw CADFailure(reason:"无法确认副本数量。") }
         let updated = changed.isEmpty ? original : try DXFPatch.update(original,lines:changed)
-        let appended = try DXFAppend.write(updated,additions:additions,parents:parents)
+        let paths = try DXFPolyline.patch(updated,shapes:shapes)
+        let appended = try DXFAppend.write(paths,additions:additions,parents:parents)
         let patched = appended.data
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
         try patched.write(to:url,options:.atomic)
         defer { try? FileManager.default.removeItem(at:url) }
         let check = try Drawing.load(url)
+        // Replaced paths can move within the local display list. Verify their
+        // original vertices and arc parameters directly, not tessellation order.
+        let before = scene.lines.filter { shapes[$0.id] == nil }
+        let after = check.lines.filter { shapes[$0.id] == nil }
         guard check.warning == 0, check.omissions == scene.omissions,
-              check.lines.count == scene.lines.count,
-              zip(check.lines,scene.lines).allSatisfy({ a,b in
+              check.polylines == scene.polylines,
+              after.count == before.count,
+              zip(after,before).allSatisfy({ a,b in
                   a.id == (appended.handles[b.id] ?? b.id) && a.layer == b.layer && a.kind == b.kind && a.a == b.a && a.b == b.b
               }) else { throw CADFailure(reason:"导出复核不一致，未生成副本。") }
         return CADCopy(patched)

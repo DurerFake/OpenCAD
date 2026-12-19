@@ -66,10 +66,22 @@ final class OfflineTests: XCTestCase {
             state.done.append(state.redo.removeLast())
             XCTAssertEqual(try undone.replay(state).polylines[source.id],p)
             XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
-            do {
-                _ = try await Library.shared.export(item,scene:loaded,target:ext)
-                XCTFail("Unsupported topology export")
-            } catch is CADFailure {}
+            if ext == "dxf" {
+                let output = try await Library.shared.export(item,scene:loaded,target:ext)
+                let original = try Data(contentsOf:url)
+                let start = try XCTUnwrap(original.range(of:Data("AcDbPolyline".utf8)))
+                XCTAssertTrue(output.bytes.starts(with:original[..<start.upperBound]))
+                let tail = try XCTUnwrap(original.range(of:Data("LINE".utf8),in:start.upperBound..<original.endIndex))
+                XCTAssertEqual(Data(output.bytes.suffix(original.count-tail.lowerBound)),Data(original[tail.lowerBound...]))
+                var linked = String(decoding:original,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+                linked = linked.replacingOccurrences(of:"  0\nEOF",with:"330\n3A\n  0\nEOF")
+                XCTAssertThrowsError(try DXFPolyline.patch(Data(linked.utf8),shapes:[p.id:p]))
+            } else {
+                do {
+                    _ = try await Library.shared.export(item,scene:loaded,target:ext)
+                    XCTFail("Unverified DWG rewrite")
+                } catch is CADFailure {}
+            }
         }
     }
 
