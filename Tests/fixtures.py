@@ -22,3 +22,23 @@ for x in (75,95,115,135):
 m.add_3dface([(140,5,0),(170,5,40),(140,25,0)],dxfattribs={"layer":"Model"})
 m.add_text("OpenCAD",height=4,dxfattribs={"layer":"Symbols"}).set_placement((0,110))
 doc.saveas(target / "Studio.dxf")
+
+# Two nested, independently rotated references, both with nonzero bases.
+doc = ezdxf.new("R2000")
+doc.header["$DIMSTYLE"] = "Standard"
+doc.layers.add("Doors")
+leaf = doc.blocks.new("Leaf",base_point=(2,1))
+leaf.add_line((2,1),(5,1))
+frame = doc.blocks.new("Frame",base_point=(1,1))
+frame.add_blockref("Leaf",(4,1),dxfattribs={"rotation":90,"xscale":2})
+for x in (10,30):
+    doc.modelspace().add_blockref("Frame",(x,5),dxfattribs={"rotation":90,"layer":"Doors"})
+doc.saveas(target/"Nested.dxf")
+
+doc = ezdxf.new("R2010")
+mesh = doc.modelspace().add_mesh()
+mesh.dxf.subdivision_levels = 0
+with mesh.edit_data() as data:
+    data.vertices = [(0,0,0),(3,0,4),(0,2,0),(3,2,4)]
+    data.faces = [(0,1,3,2)]
+doc.saveas(target/"Mesh.dxf")

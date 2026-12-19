@@ -5,12 +5,18 @@
 #include <string.h>
 #include <assert.h>
 static int segments,unsupported,labels,studio;
+static int nested;
+static int faces;
+static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) { ++faces; }
 static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle) {
     ++labels;
     if(!wide && strcmp(text,"OpenCAD")==0 && strcmp(layer,"Symbols")==0) studio++;
 }
 static void emit(void *ctx,uint64_t id,const char *kind,const char *layer,const OCPoint *a,const OCPoint *b) {
     if(a && b) {
+        if(!strcmp(kind,"BLOCK_EDGE") && !strcmp(layer,"Doors") &&
+           fabs(a->x-(10+20*segments))<1e-8 && fabs(a->y-8)<1e-8 &&
+           fabs(b->x-(4+20*segments))<1e-8 && fabs(b->y-8)<1e-8) ++nested;
         if(!segments) printf("%s %s %g,%g -> %g,%g ",kind,layer,a->x,a->y,b->x,b->y);
         ++segments;
     } else ++unsupported;
@@ -25,11 +31,14 @@ int main(int argc,char **argv){
     assert(oc_move_line(rect,rect+1,-120,0) && rect[0].x==0 && rect[1].x==3);
     int failed=0;
     for(int i=1;i<argc;i++){
-        segments=unsupported=labels=studio=0;
-        int code=oc_read(argv[i],strstr(argv[i],".dxf")!=NULL,NULL,emit,label);
-        printf("%s status=%d segments=%d unsupported=%d\n",argv[i],code,segments,unsupported);
+        segments=unsupported=labels=studio=nested=0;
+        faces=0;
+        int code=oc_read(argv[i],strstr(argv[i],".dxf")!=NULL,NULL,emit,label,face);
+        printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);
         if(code<0 || !segments) failed++;
-        if(strstr(argv[i],"Studio.") && (code!=0 || segments!=661 || unsupported!=0 || studio!=1)) failed++;
+        if(strstr(argv[i],"Studio.") && (code!=0 || segments!=661 || unsupported!=0 || studio!=1 || faces!=1)) failed++;
+        if(strstr(argv[i],"Nested.") && (code!=0 || segments!=2 || unsupported!=0 || nested!=2)) failed++;
+        if(strstr(argv[i],"Mesh.dxf") && (code!=0 || segments!=4 || unsupported!=0 || faces!=2)) failed++;
     }
     return failed;
 }

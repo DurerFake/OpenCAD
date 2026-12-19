@@ -15,11 +15,17 @@ struct Segment: Identifiable {
     let a, b: SIMD3<Double>
 }
 
+struct Face {
+    let layer: String
+    let a,b,c: SIMD3<Double>
+}
+
 final class Drawing {
     var base: [Segment] = []
     var history = History()
     var lines: [Segment] = []
     var labels: [CADLabel] = []
+    var faces: [Face] = []
     var omissions: [String: Int] = [:]
     var warning: Int32 = 0
     var layers: [String] = []
@@ -58,23 +64,38 @@ final class Drawing {
             let plain = value.replacingOccurrences(of:"\\P",with:"\n")
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
                                      text:plain,height:height,angle:angle))
+        }, { raw,layer,a,b,c in
+            guard let raw,let layer else { return }
+            let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            guard (a.x+a.y+a.z+b.x+b.y+b.z+c.x+c.y+c.z).isFinite else {
+                scene.omissions["无效面片",default:0] += 1
+                return
+            }
+            scene.faces.append(Face(layer:String(validatingUTF8:layer) ?? "未知图层",
+                                    a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z)))
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
         }
-        d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer }).sorted()
+        d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer } + d.faces.map { $0.layer }).sorted()
         d.base = d.lines
         d.fit()
         return d
     }
     func fit() {
         let d = self
-        if let start = d.lines.first?.a ?? d.labels.first?.position {
+        if let start = d.lines.first?.a ?? d.labels.first?.position ?? d.faces.first?.a {
             var low = start, high = start
             for line in d.lines {
                 for i in 0..<3 {
                     low[i] = min(low[i],line.a[i],line.b[i])
                     high[i] = max(high[i],line.a[i],line.b[i])
+                }
+            }
+            for face in faces {
+                for i in 0..<3 {
+                    low[i] = min(low[i],face.a[i],face.b[i],face.c[i])
+                    high[i] = max(high[i],face.a[i],face.b[i],face.c[i])
                 }
             }
             for label in labels {

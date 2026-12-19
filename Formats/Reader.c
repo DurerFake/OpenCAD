@@ -1,12 +1,18 @@
 #include "OpenCAD.h"
 #include <stdlib.h>
 #include <math.h>
+#include <string.h>
 #include <dwg.h>
 #include <dwg_api.h>
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
+typedef struct {
+    Dwg_Object *block;
+    OCPoint base, origin, scale;
+    double cosine, sine;
+} Instance;
 typedef struct {
     void *context;
     OCVisitor visit;
@@ -15,17 +21,34 @@ typedef struct {
     unsigned remaining;
     OCTextVisitor label;
     int wide;
+    OCFaceVisitor face;
+    Instance stack[24];
+    unsigned depth, objects;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
+static OCPoint world(const Sink *s, OCPoint p) {
+    for(unsigned depth=s->depth;depth>0;depth--) {
+        const Instance *i=&s->stack[depth-1];
+        double x=(p.x-i->base.x)*i->scale.x, y=(p.y-i->base.y)*i->scale.y;
+        p=(OCPoint){i->origin.x+x*i->cosine-y*i->sine,
+                    i->origin.y+x*i->sine+y*i->cosine,
+                    i->origin.z+(p.z-i->base.z)*i->scale.z};
+    }
+    return p;
+}
 static void line(Sink *s, OCPoint a, OCPoint b) {
     if (!s->remaining) return;
+    a=world(s,a);
+    b=world(s,b);
     if (!isfinite(a.x+a.y+a.z+b.x+b.y+b.z)) {
         s->visit(s->context,s->id,"INVALID",s->layer,NULL,NULL);
         return;
     }
     --s->remaining;
-    s->visit(s->context,s->id,s->kind,s->layer,&a,&b);
+    // Block definition handles are shared. Do not expose them as top-level
+    // editable lines until a specific instance has been selected.
+    s->visit(s->context,s->id,s->depth ? "BLOCK_EDGE" : s->kind,s->layer,&a,&b);
 }
 static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
     if (!isfinite(start+sweep+r) || r<=0 || fabs(sweep)>tau+1e-8) {
@@ -42,21 +65,52 @@ static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
     }
 }
 #define PLANAR(p) ((p)->extrusion.x==0 && (p)->extrusion.y==0 && (p)->extrusion.z>=0)
+static void traverse(Sink *sink,Dwg_Object *model,const char *inherited);
+static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle){
+    OCPoint start=world(s,p);
+    OCPoint x=world(s,(OCPoint){p.x+cos(angle),p.y+sin(angle),p.z});
+    OCPoint y=world(s,(OCPoint){p.x-sin(angle),p.y+cos(angle),p.z});
+    s->label(s->context,s->id,s->layer,text,s->wide,start,
+             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x));
+}
+static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
+    if(!s->face || !s->remaining) return;
+    if(b.x==c.x && b.y==c.y && b.z==c.z) return;
+    --s->remaining;
+    s->face(s->context,s->layer,world(s,a),world(s,b),world(s,c));
+}
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
+    case DWG_TYPE_INSERT: {
+        Dwg_Entity_INSERT *p=e->tio.INSERT;
+        if(!p || !PLANAR(p) || !p->block_header || s->depth>=24) break;
+        Dwg_Object *block=p->block_header->obj;
+        if(!block || block->fixedtype!=DWG_TYPE_BLOCK_HEADER || !block->tio.object) break;
+        Dwg_Object_BLOCK_HEADER *header=block->tio.object->tio.BLOCK_HEADER;
+        if(!header || header->blkisxref || block==dwg_model_space_object(o->parent)) break;
+        for(unsigned i=0;i<s->depth;i++) if(block==s->stack[i].block){
+            s->visit(s->context,s->id,"CYCLIC INSERT",s->layer,NULL,NULL);
+            return;
+        }
+        if(p->has_attribs) s->visit(s->context,s->id,"INSERT ATTRIBUTES",s->layer,NULL,NULL);
+        s->stack[s->depth++]=(Instance){block,POINT(header->base_pt),POINT(p->ins_pt),
+                                        POINT(p->scale),cos(p->rotation),sin(p->rotation)};
+        traverse(s,block,s->layer);
+        --s->depth;
+        return;
+    }
     case DWG_TYPE_TEXT: {
         Dwg_Entity_TEXT *p=e->tio.TEXT;
         if (!s->label || !p || !p->text_value || !PLANAR(p)) break;
         OCPoint a={p->ins_pt.x,p->ins_pt.y,p->elevation};
-        s->label(s->context,s->id,s->layer,p->text_value,s->wide,a,p->height,p->rotation);
+        emit_text(s,p->text_value,a,p->height,p->rotation);
         return;
     }
     case DWG_TYPE_MTEXT: {
         Dwg_Entity_MTEXT *p=e->tio.MTEXT;
         if (!s->label || !p || !p->text || !PLANAR(p)) break;
-        s->label(s->context,s->id,s->layer,p->text,s->wide,POINT(p->ins_pt),
-                 p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x));
+        emit_text(s,p->text,POINT(p->ins_pt),p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x));
         return;
     }
     case DWG_TYPE_LINE: {
@@ -80,6 +134,49 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if (!p) break;
         OCPoint v[]={POINT(p->corner1),POINT(p->corner2),POINT(p->corner3),POINT(p->corner4)};
         for(int i=0;i<4;i++) if(!(p->invis_flags&(1<<i))) line(s,v[i],v[(i+1)%4]);
+        triangle(s,v[0],v[1],v[2]);
+        triangle(s,v[0],v[2],v[3]);
+        return;
+    }
+    case DWG_TYPE_POLYLINE_3D: {
+        if(!e->tio.POLYLINE_3D) break;
+        OCPoint first={0},last={0};
+        unsigned n=0;
+        for(Dwg_Object *child=get_first_owned_subentity(o); child && s->remaining;
+            child=get_next_owned_subentity(o,child)){
+            if(child->fixedtype!=DWG_TYPE_VERTEX_3D || !child->tio.entity ||
+               !child->tio.entity->tio.VERTEX_3D || n>=o->parent->num_objects) break;
+            OCPoint v=POINT(child->tio.entity->tio.VERTEX_3D->point);
+            if(n++==0) first=v;
+            else line(s,last,v);
+            last=v;
+        }
+        if(n<2) break;
+        if(e->tio.POLYLINE_3D->flag&1) line(s,last,first);
+        return;
+    }
+    case DWG_TYPE_MESH: {
+        Dwg_Entity_MESH *p=e->tio.MESH;
+        if(!p || !p->vertex || !p->num_vertex || !p->faces || !p->num_faces ||
+           p->num_faces>4000000 || p->num_vertex>1000000) break;
+        unsigned cursor=0;
+        int partial=0;
+        while(cursor<p->num_faces && s->remaining) {
+            unsigned n=p->faces[cursor++];
+            if(n<3 || n>p->num_faces-cursor){ partial=1; break; }
+            unsigned *indices=p->faces+cursor;
+            cursor+=n;
+            int valid=1;
+            for(unsigned i=0;i<n;i++) if(indices[i]>=p->num_vertex){ valid=0; break; }
+            if(!valid){ partial=1; continue; }
+            for(unsigned i=0;i<n && s->remaining;i++)
+                line(s,POINT(p->vertex[indices[i]]),POINT(p->vertex[indices[(i+1)%n]]));
+            if(n<=4) {
+                triangle(s,POINT(p->vertex[indices[0]]),POINT(p->vertex[indices[1]]),POINT(p->vertex[indices[2]]));
+                if(n==4) triangle(s,POINT(p->vertex[indices[0]]),POINT(p->vertex[indices[2]]),POINT(p->vertex[indices[3]]));
+            } else partial=1;
+        }
+        if(partial || p->num_subdiv_vertex>0) s->visit(s->context,s->id,"MESH (partial)",s->layer,NULL,NULL);
         return;
     }
     case DWG_TYPE_LWPOLYLINE: {
@@ -107,19 +204,29 @@ static void geometry(Sink *s, Dwg_Object *o) {
     }
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
-int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label) {
+int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
-            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN)};
+            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face};
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;
+        if(model) traverse(&s,model,NULL);
+        if(!s.remaining) err=-3;
+    } else err=-1;
+    dwg_free(d);
+    free(d);
+    return err;
+}
+static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
+        Sink s=*sink;
+        Dwg_Data *d=model->parent;
         unsigned seen=0;
         for(Dwg_Object *o=model?get_first_owned_entity(model):NULL;o;o=get_next_owned_entity(model,o)){
-            if(++seen>d->num_objects || !s.remaining){err=-3; break;}
+            if(++seen>d->num_objects || !s.remaining || ++s.objects>1000000){s.remaining=0; break;}
             if(o->supertype!=DWG_SUPERTYPE_ENTITY || !o->tio.entity) continue;
             Dwg_Object_Entity *e=o->tio.entity;
             s.id=o->handle.value;
@@ -146,12 +253,10 @@ int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextV
 #endif
             }
             s.layer=name?name:"?";
+            if(inherited && name && !strcmp(name,"0")) s.layer=inherited;
             geometry(&s,o);
             if(owned) free(name);
         }
-        if(!s.remaining) err=-3;
-    } else err=-1;
-    dwg_free(d);
-    free(d);
-    return err;
+        sink->remaining=s.remaining;
+        sink->objects=s.objects;
 }

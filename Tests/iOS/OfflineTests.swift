@@ -2,12 +2,30 @@ import XCTest
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testBlockAndMesh() async throws {
+        let bundle = Bundle(for:Self.self)
+        let nestedURL = try XCTUnwrap(bundle.url(forResource:"Nested",withExtension:"dxf"))
+        let (_,nested) = try await Library.shared.importFile(nestedURL)
+        XCTAssertEqual(nested.lines.count,2)
+        XCTAssertEqual(nested.layers,["Doors"])
+        let first = try XCTUnwrap(nested.lines.first)
+        XCTAssertEqual(first.a.x,10,accuracy:1e-8)
+        XCTAssertEqual(first.b.x,4,accuracy:1e-8)
+        XCTAssertEqual(first.b.y,8,accuracy:1e-8)
+        let meshURL = try XCTUnwrap(bundle.url(forResource:"Mesh",withExtension:"dxf"))
+        let (_,mesh) = try await Library.shared.importFile(meshURL)
+        XCTAssertEqual(mesh.lines.count,4)
+        XCTAssertEqual(mesh.faces.count,2)
+        XCTAssertTrue(mesh.omissions.isEmpty)
+    }
+
     func testImportsAndRecovery() async throws {
         for ext in ["dwg", "dxf"] {
             let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource:"Studio",withExtension:ext))
             let original = try Data(contentsOf:url)
             let (project,drawing) = try await Library.shared.importFile(url)
             XCTAssertEqual(drawing.lines.count,661)
+            XCTAssertEqual(drawing.faces.count,1)
             XCTAssertTrue(drawing.labels.contains { $0.text == "OpenCAD" && $0.layer == "Symbols" })
             XCTAssertTrue(drawing.omissions.isEmpty)
             let line = try XCTUnwrap(drawing.lines.first { $0.kind == "LINE" && $0.layer == "Walls" })

@@ -234,7 +234,7 @@ struct Viewer: View {
                     } else { ruler.hint = "附近没有可捕捉的端点" }
                 }
                 .overlay {
-                    if drawing.lines.isEmpty && drawing.labels.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
+                    if drawing.lines.isEmpty && drawing.labels.isEmpty && drawing.faces.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
                 }
                 .overlay {
                     if camera.yaw == 0 && camera.pitch == 0 && !orbit {
@@ -307,8 +307,8 @@ struct Viewer: View {
         .sheet(isPresented:$panel) {
             NavigationStack {
                 List {
-                    Section("模型空间 · 线框预览") {
-                        Text("文字使用系统字体近似显示。线宽、颜色、布局和图块内部未还原。")
+                    Section("模型空间 · 图纸预览") {
+                        Text("文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
                         Text("支持同格式原样副本及已验证的文本 DXF 直线坐标变更。批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }

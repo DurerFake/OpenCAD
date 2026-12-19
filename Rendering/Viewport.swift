@@ -1,5 +1,6 @@
 import SwiftUI
 import MetalKit
+import simd
 
 struct Camera {
     var zoom = 1.0
@@ -18,6 +19,7 @@ struct Viewport: UIViewRepresentable {
         let view = MTKView(frame:.zero,device:MTLCreateSystemDefaultDevice())
         view.clearColor = MTLClearColorMake(0.035,0.065,0.11,1)
         view.isPaused = true
+        view.depthStencilPixelFormat = .depth32Float
         view.enableSetNeedsDisplay = true
         context.coordinator.setup(view)
         view.delegate = context.coordinator
@@ -37,6 +39,17 @@ struct Viewport: UIViewRepresentable {
                 }
             }
             r.count = points.count
+            for face in drawing.faces where !hidden.contains(face.layer) {
+                let n = simd_cross(face.b-face.a,face.c-face.a)
+                let len = simd_length(n)
+                guard len > 0, len.isFinite else { continue }
+                let light = abs(simd_dot(n/len,simd_normalize(SIMD3<Double>(0.35,-0.45,1))))
+                for p in [face.a,face.b,face.c] {
+                    let q = (p-drawing.center)/drawing.extent
+                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),Float(-1-light)))
+                }
+            }
+            r.faceCount = points.count-r.count
             r.buffer = points.withUnsafeBytes { bytes in
                 guard let data = bytes.baseAddress, bytes.count > 0 else { return nil }
                 return view.device?.makeBuffer(bytes:data,length:bytes.count,options:.storageModeShared)
@@ -51,6 +64,8 @@ struct Viewport: UIViewRepresentable {
         var camera = Camera()
         var buffer: MTLBuffer?
         var count = 0
+        var faceCount = 0
+        var depth: MTLDepthStencilState?
         var pipeline: MTLRenderPipelineState?
         var queue: MTLCommandQueue?
 
@@ -61,6 +76,11 @@ struct Viewport: UIViewRepresentable {
             desc.vertexFunction = lib.makeFunction(name:"lineVertex")
             desc.fragmentFunction = lib.makeFunction(name:"lineFragment")
             desc.colorAttachments[0].pixelFormat = view.colorPixelFormat
+            desc.depthAttachmentPixelFormat = view.depthStencilPixelFormat
+            let z = MTLDepthStencilDescriptor()
+            z.depthCompareFunction = .lessEqual
+            z.isDepthWriteEnabled = true
+            depth = device.makeDepthStencilState(descriptor:z)
             pipeline = try? device.makeRenderPipelineState(descriptor:desc)
         }
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.setNeedsDisplay() }
@@ -72,11 +92,15 @@ struct Viewport: UIViewRepresentable {
             let scale = min(w,h)*1.72*camera.zoom
             let params = [SIMD4<Float>(Float(scale/w),Float(scale/h),Float(2*camera.offset.width/w),Float(-2*camera.offset.height/h)),
                           SIMD4<Float>(Float(cos(camera.yaw)),Float(sin(camera.yaw)),Float(cos(camera.pitch)),Float(sin(camera.pitch)))]
-            if let buffer, count > 0 {
+            if let buffer, count + faceCount > 0 {
                 encoder.setRenderPipelineState(pipeline)
+                encoder.setDepthStencilState(depth)
                 encoder.setVertexBuffer(buffer,offset:0,index:0)
                 params.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!,length:$0.count,index:1) }
-                encoder.drawPrimitives(type:.line,vertexStart:0,vertexCount:count)
+                if faceCount > 0 {
+                    encoder.drawPrimitives(type:.triangle,vertexStart:count,vertexCount:faceCount)
+                }
+                if count > 0 { encoder.drawPrimitives(type:.line,vertexStart:0,vertexCount:count) }
             }
             encoder.endEncoding()
             cmd.present(frame)

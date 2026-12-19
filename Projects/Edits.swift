@@ -122,10 +122,11 @@ extension Drawing {
         d.history = next
         d.layers = layers
         d.labels = labels
+        d.faces = faces
         d.omissions = omissions
         d.warning = warning
         for edit in next.done { try edit.apply(to:&d.lines) }
-        d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer }).sorted()
+        d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer } + d.faces.map { $0.layer }).sorted()
         d.fit()
         return d
     }
