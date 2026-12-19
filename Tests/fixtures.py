@@ -1,0 +1,24 @@
+"""Generate the redistributable, synthetic OpenCAD verification drawing."""
+from pathlib import Path
+import ezdxf
+
+target = Path(__file__).resolve().parents[1] / "Fixtures"
+target.mkdir(exist_ok=True)
+doc = ezdxf.new("R2000")
+doc.header["$DIMSTYLE"] = "Standard"
+for name in ("Walls", "Grid", "Symbols", "Model"):
+    doc.layers.add(name)
+m = doc.modelspace()
+for x in (0, 60, 120, 180):
+    m.add_line((x,-8),(x,108),dxfattribs={"layer":"Grid"})
+for y in (0,50,100):
+    m.add_line((-8,y),(188,y),dxfattribs={"layer":"Grid"})
+m.add_lwpolyline([(0,0),(180,0),(180,100),(0,100)], close=True,dxfattribs={"layer":"Walls"})
+for a,b in [((30,0),(30,60)), ((30,78),(30,100)), ((30,60),(48,60)), ((120,30),(180,30))]:
+    m.add_line(a,b,dxfattribs={"layer":"Walls"})
+m.add_arc((30,60),18,0,90,dxfattribs={"layer":"Symbols"})
+for x in (75,95,115,135):
+    m.add_circle((x,70),6,dxfattribs={"layer":"Symbols"})
+m.add_3dface([(140,5,0),(170,5,40),(140,25,0)],dxfattribs={"layer":"Model"})
+m.add_text("OpenCAD",height=4,dxfattribs={"layer":"Symbols"}).set_placement((0,110))
+doc.saveas(target / "Studio.dxf")

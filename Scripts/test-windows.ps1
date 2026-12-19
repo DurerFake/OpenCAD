@@ -1,0 +1,38 @@
+param(
+    [string]$Libre = ".local",
+    [string]$Zig = ".local/compiler/ziglang/zig.exe",
+    [string]$Python = "python",
+    [switch]$Compare
+)
+$ErrorActionPreference = "Stop"
+Set-Location (Join-Path $PSScriptRoot "..")
+function Confirm-OpenCADStep {
+    if ($LASTEXITCODE -ne 0) { throw "Test step failed with exit code $LASTEXITCODE" }
+}
+$inc = Join-Path $Libre include
+$lib = Join-Path $Libre lib/libredwg.dll.a
+$env:Path = "$(Resolve-Path $Libre);$env:Path"
+New-Item -Force -ItemType Directory .build | Out-Null
+& $Zig cc "-I$inc" -IBridge -c Formats/Reader.c -o .build/reader.o
+Confirm-OpenCADStep
+& $Zig cc -IBridge -c Core/Geometry.cpp -o .build/geometry.o
+Confirm-OpenCADStep
+& $Zig cc -IBridge Tests/read.c .build/reader.o .build/geometry.o $lib -o .build/read.exe
+Confirm-OpenCADStep
+& $Zig cc "-I$inc" -IBridge Tests/move.c .build/geometry.o $lib -o .build/move.exe
+Confirm-OpenCADStep
+$d = "Vendor/libredwg/test/test-data"
+& .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" Fixtures/Studio.dxf Fixtures/Studio.dwg
+Confirm-OpenCADStep
+$extra = @()
+if ($Compare) {
+    dotnet build Research/Compare -c Release
+    Confirm-OpenCADStep
+    $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+}
+& $Python Research/probe.py --bin $Libre --move .build/move.exe @extra | Set-Content -Encoding utf8 .build/results.json
+Confirm-OpenCADStep
+$rows = Get-Content .build/results.json -Raw | ConvertFrom-Json
+$rows | Group-Object engine,result | Select-Object Count,Name
+$basic = @($rows | Where-Object { $_.engine -eq "LibreDWG" -and $_.input.StartsWith("basic") -and $_.result -eq "subset_match" })
+if ($basic.Count -ne 4) { throw "Basic conversion regression" }

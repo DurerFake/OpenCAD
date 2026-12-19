@@ -1,0 +1,16 @@
+name: Native checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: brew install ninja xcodegen
+      - run: bash Scripts/prepare.sh
+      - run: xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - run: xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

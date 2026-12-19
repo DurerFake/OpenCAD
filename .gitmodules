@@ -1,0 +1,3 @@
+[submodule "Vendor/libredwg"]
+	path = Vendor/libredwg
+	url = https://github.com/LibreDWG/libredwg.git

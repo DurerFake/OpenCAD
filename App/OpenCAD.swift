@@ -1,0 +1,294 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct OpenCAD: App {
+    var body: some Scene { WindowGroup { Home() } }
+}
+
+struct Home: View {
+    @State private var projects: [Project] = []
+    @State private var showing = false
+    @State private var busy = false
+    @State private var opened: Opened?
+    @State private var errorText: String?
+    struct Opened: Identifiable {
+        let id = UUID()
+        let item: Project
+        let drawing: Drawing
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button { showing = true } label: {
+                        Label("导入本机图纸",systemImage:"square.and.arrow.down")
+                            .font(.headline).padding(.vertical,8)
+                    }
+                } footer: { Text("DWG / DXF · 本地工作副本，当前支持移动直线。") }
+                Section("本地项目") {
+                    if projects.isEmpty { Text("导入第一张图纸后，将在这里显示。").foregroundStyle(.secondary) }
+                    ForEach(projects) { item in
+                        Button { load(item:item) } label: {
+                            HStack {
+                                Image(systemName:"square.3.layers.3d").font(.title2)
+                                VStack(alignment:.leading) {
+                                    Text(item.name).foregroundStyle(.primary).lineLimit(1)
+                                    Text(String(item.id.prefix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName:"chevron.right").font(.caption)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("OpenCAD")
+            .disabled(busy)
+            .overlay { if busy { ProgressView("正在解析图纸").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:14)) } }
+            .task {
+                do { projects = try await Library.shared.list() }
+                catch { errorText = error.localizedDescription }
+            }
+            .fileImporter(isPresented:$showing,allowedContentTypes:[.data]) { result in
+                do { load(url:try result.get()) } catch { errorText = error.localizedDescription }
+            }
+            .fullScreenCover(item:$opened) { state in
+                Viewer(item:state.item,drawing:state.drawing)
+            }
+            .alert("无法打开图纸",isPresented:Binding(get:{errorText != nil},set:{if !$0 {errorText=nil}})) {
+                Button("好",role:.cancel) {}
+            } message: { Text(errorText ?? "") }
+        }
+    }
+    func load(item: Project? = nil, url: URL? = nil) {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                if let item {
+                    let drawing = try await Library.shared.open(item)
+                    opened = Opened(item:item,drawing:drawing)
+                } else if let url {
+                    let (project,drawing) = try await Library.shared.importFile(url)
+                    projects.insert(project,at:0)
+                    opened = Opened(item:project,drawing:drawing)
+                }
+            } catch { errorText = error.localizedDescription }
+        }
+    }
+}
+
+struct Viewer: View {
+    @Environment(\.dismiss) private var close
+    let item: Project
+    @State var drawing: Drawing
+    @State private var selected: Segment?
+    @State private var moving = false
+    @State private var saving = false
+    @State private var failure: String?
+    @State private var camera = Camera()
+    @State private var hidden = Set<String>()
+    @State private var orbit = false
+    @State private var panel = false
+    @State private var ruler = Measurement()
+    @State private var marks: [Mark] = []
+    @State private var notesReady = false
+    @State private var pen: Mark.Tool?
+    @GestureState private var drag = CGSize.zero
+    @GestureState private var scale: CGFloat = 1
+
+    private func saveMarks(_ next: [Mark]) {
+        guard notesReady && !saving else { return }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await Library.shared.persist(next,for:item)
+                marks = next
+            } catch { failure = error.localizedDescription }
+        }
+    }
+    private func save(_ history: History) {
+        guard !saving else { return }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                drawing = try await Library.shared.save(history,item:item,source:drawing)
+                ruler = Measurement()
+                camera = Camera()
+                moving = false
+            } catch { failure = error.localizedDescription }
+        }
+    }
+
+    private var editBar: some View {
+        HStack {
+            Menu {
+                ForEach(Mark.Tool.allCases,id:\.self) { tool in
+                    Button(tool.rawValue) {
+                        pen = tool
+                        camera.yaw = 0
+                        camera.pitch = 0
+                        orbit = false
+                        moving = false
+                        ruler = Measurement()
+                    }
+                }
+                Button("撤销最后一条批注") { saveMarks(Array(marks.dropLast())) }
+                    .disabled(marks.isEmpty)
+            } label: { Label(pen?.rawValue ?? "批注",systemImage:"pencil.tip") }
+                .disabled(!notesReady)
+            if pen != nil {
+                Spacer()
+                Button("完成批注") { pen = nil }
+            } else {
+            Button(moving ? "取消选线" : "移动直线") {
+                moving.toggle()
+                ruler = Measurement()
+            }
+            Spacer()
+            Button("撤销") {
+                var state = drawing.history
+                if let last = state.done.popLast() { state.redo.append(last); save(state) }
+            }.disabled(drawing.history.done.isEmpty)
+            Button("重做") {
+                var state = drawing.history
+                if let last = state.redo.popLast() { state.done.append(last); save(state) }
+            }.disabled(drawing.history.redo.isEmpty)
+            }
+        }.padding(.horizontal)
+    }
+
+    private func adjusted(_ translation: CGSize, _ magnification: CGFloat) -> Camera {
+        var result = camera
+        result.zoom = min(2000,max(0.02,camera.zoom*Double(magnification)))
+        if orbit {
+            result.yaw += Double(translation.width)*0.01
+            result.pitch += Double(translation.height)*0.01
+        } else {
+            result.offset.width += translation.width
+            result.offset.height += translation.height
+        }
+        return result
+    }
+    var body: some View {
+        VStack(spacing:0) {
+            HStack {
+                Button { close() } label: { Image(systemName:"chevron.backward").frame(width:44,height:44) }
+                Text(item.name).lineLimit(1).truncationMode(.middle).font(.headline)
+                Spacer()
+                Button("图层与报告") { panel = true }
+            }.padding(.trailing)
+            if !drawing.omissions.isEmpty || drawing.warning != 0 {
+                Button { panel = true } label: {
+                    Label("预览可能不完整 · 查看报告",systemImage:"exclamationmark.triangle")
+                        .frame(maxWidth:.infinity).padding(9).background(.orange.opacity(0.14))
+                }.foregroundStyle(.orange).font(.subheadline)
+            }
+            GeometryReader { proxy in
+              Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
+                .overlay { Ruler(camera:adjusted(drag,scale),drawing:drawing,value:ruler) }
+                .contentShape(Rectangle())
+                .gesture(DragGesture().updating($drag) { v,state,_ in state = v.translation }
+                    .onEnded { camera = adjusted($0.translation,1) })
+                .simultaneousGesture(MagnificationGesture().updating($scale) { v,state,_ in state = v }
+                    .onEnded { camera = adjusted(.zero,$0) })
+                .onTapGesture { point in
+                    if moving {
+                        selected = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden)
+                        if selected == nil { failure = "请点选一条可见的二维直线" }
+                        return
+                    }
+                    guard ruler.mode != .off else { return }
+                    if let p = camera.nearest(point,in:drawing,size:proxy.size,hidden:hidden) {
+                        ruler.select(p)
+                    } else { ruler.hint = "附近没有可捕捉的端点" }
+                }
+                .overlay {
+                    if drawing.lines.isEmpty { Button("无可预览线条 · 查看报告") { panel = true } }
+                }
+                .overlay {
+                    if camera.yaw == 0 && camera.pitch == 0 && !orbit {
+                        Markup(drawing:drawing,camera:adjusted(drag,scale),marks:marks,tool:pen) { mark in
+                            saveMarks(marks + [mark])
+                        }
+                    }
+                }
+            }
+            if ruler.mode != .off {
+                HStack {
+                    Text(ruler.label).font(.footnote.monospacedDigit())
+                    Spacer()
+                    Button("清除") { ruler = Measurement(mode:ruler.mode) }
+                }.padding(.horizontal).padding(.top,8)
+            }
+            editBar
+            if pen == nil {
+            Picker("测量",selection:$ruler.mode) {
+                ForEach(MeasureMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).padding(.horizontal).padding(.top,8)
+                .onChange(of:ruler.mode) { mode in
+                    if mode != .off { moving = false }
+                    ruler = Measurement(mode:mode)
+                }
+            HStack {
+                Button { orbit = false } label: { Label("平移",systemImage:"hand.draw") }.tint(orbit ? .gray : .mint)
+                Spacer()
+                Button { orbit = true } label: { Label("旋转",systemImage:"rotate.3d") }.tint(orbit ? .mint : .gray)
+                Spacer()
+                Button { camera = Camera(); orbit = false } label: { Label("全图",systemImage:"viewfinder") }
+            }.padding()
+            } else {
+                Text("二维批注仅保存在本机").font(.caption).padding()
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            do {
+                marks = try await Library.shared.notes(for:item)
+                notesReady = true
+            } catch { failure = "批注读取失败，已保护原记录。" }
+        }
+        .disabled(saving)
+        .sheet(item:$selected) { line in
+            MovePanel(selection:line) { move in
+                var state = drawing.history
+                state.done.append(move)
+                state.redo.removeAll()
+                save(state)
+            }
+        }
+        .alert("编辑提示",isPresented:Binding(get:{failure != nil},set:{if !$0 {failure=nil}})) {
+            Button("好",role:.cancel) {}
+        } message: { Text(failure ?? "") }
+        .tint(.mint)
+        .sheet(isPresented:$panel) {
+            NavigationStack {
+                List {
+                    Section("模型空间 · 线框预览") {
+                        Text("仅预览直线、平面圆弧与圆、轻量多段线和三维面边线。线宽、颜色、布局和图块内部未还原。")
+                        Text("尚未验证完整性，当前版本未开放导出。")
+                        if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
+                    }
+                    Section("未显示的对象 · 图层与类型") {
+                        if drawing.omissions.isEmpty { Text("未记录到跳过的对象") }
+                        ForEach(drawing.omissions.keys.sorted(),id:\.self) { name in
+                            LabeledContent(name,value:String(drawing.omissions[name] ?? 0))
+                        }
+                    }
+                    Section("可见图层") {
+                        ForEach(drawing.layers,id:\.self) { layer in
+                            Toggle(layer,isOn:Binding(get:{ !hidden.contains(layer) },set:{ on in
+                                if on { hidden.remove(layer) } else { hidden.insert(layer) }
+                            }))
+                        }
+                    }
+                }.navigationTitle("图纸报告")
+                    .toolbar { Button("完成") { panel = false } }
+            }
+        }
+    }
+}

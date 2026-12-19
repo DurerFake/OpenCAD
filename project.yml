@@ -1,0 +1,28 @@
+name: OpenCAD
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  OpenCAD:
+    type: application
+    platform: iOS
+    sources: [App, Bridge, Core, Formats, Rendering, Projects]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.opencad.viewer
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Bridge/OpenCAD.h
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Bridge $(SRCROOT)/Vendor/libredwg/include"
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/.build/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -lredwg -liconv -lsqlite3 -lz"
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
+schemes:
+  OpenCAD:
+    build:
+      targets:
+        OpenCAD: all

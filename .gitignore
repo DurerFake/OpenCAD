@@ -1,0 +1,13 @@
+.local/
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcodeproj/
+.DS_Store
+__pycache__/
+*.p12
+*.mobileprovision
+
+Research/Compare/bin/
+Research/Compare/obj/

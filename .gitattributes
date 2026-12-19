@@ -1,0 +1,5 @@
+*.dwg binary
+*.dxf binary
+*.dxfb binary
+*.sh text eol=lf
+*.py text eol=lf

@@ -1,0 +1,282 @@
+[
+  {
+    "engine": "LibreDWG",
+    "input": "basic.dxf",
+    "output": ".dwg",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "basic.dxf",
+    "output": ".dwg",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "basic.dxf",
+    "output": ".dxf",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "basic.dxf",
+    "output": ".dxf",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "binary.dxf",
+    "output": ".dwg",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "binary.dxf",
+    "output": ".dwg",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "binary.dxf",
+    "output": ".dxf",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "binary.dxf",
+    "output": ".dxf",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "basic.dwg",
+    "output": ".dwg",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "basic.dwg",
+    "output": ".dwg",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "basic.dwg",
+    "output": ".dxf",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "basic.dwg",
+    "output": ".dxf",
+    "count": 5,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "Line.dwg",
+    "output": ".dwg",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "Line.dwg",
+    "output": ".dwg",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "Line.dwg",
+    "output": ".dxf",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "Line.dwg",
+    "output": ".dxf",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "Arc.dwg",
+    "output": ".dwg",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "Arc.dwg",
+    "output": ".dwg",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "Arc.dwg",
+    "output": ".dxf",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "Arc.dwg",
+    "output": ".dxf",
+    "count": 1,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "example_2018.dwg",
+    "output": ".dwg",
+    "count": 68,
+    "missing": 10,
+    "extra": 10,
+    "result": "mismatch",
+    "examples": [
+      "['DIMENSION', 'Tavolo 3', '']",
+      "['DIMENSION', 'Tavolo 3']"
+    ]
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "example_2018.dwg",
+    "output": ".dwg",
+    "count": 68,
+    "missing": 1,
+    "extra": 0,
+    "result": "mismatch",
+    "examples": [
+      "['LIGHT', '*ADSK_SYSTEM_LIGHTS', 'Spotlight1']",
+      ""
+    ]
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "example_2018.dwg",
+    "output": ".dxf",
+    "count": 68,
+    "missing": 0,
+    "extra": 0,
+    "result": "subset_match"
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "example_2018.dwg",
+    "output": ".dxf",
+    "count": 68,
+    "missing": 11,
+    "extra": 10,
+    "result": "mismatch",
+    "examples": [
+      "['DIMENSION', 'Tavolo 3', '']",
+      "['DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0)]"
+    ]
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "example_2000.dxf",
+    "output": ".dwg",
+    "count": 68,
+    "missing": 1,
+    "extra": 1,
+    "result": "mismatch",
+    "examples": [
+      "['ACAD_TABLE', '0', (3298.794777, 839.613348, 0.0)]",
+      "['ACAD_TABLE', '0', (0.0, 0.0, 0.0)]"
+    ]
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "example_2000.dxf",
+    "output": ".dwg",
+    "count": 68,
+    "missing": 1,
+    "extra": 0,
+    "result": "mismatch",
+    "examples": [
+      "['LIGHT', 'ADSK_SYSTEM_LIGHTS', 'Spotlight1']",
+      ""
+    ]
+  },
+  {
+    "engine": "LibreDWG",
+    "input": "example_2000.dxf",
+    "output": ".dxf",
+    "count": 68,
+    "missing": 11,
+    "extra": 11,
+    "result": "mismatch",
+    "examples": [
+      "['INSERT', 'Tavolo 3', (3642.137358, 6066.049567, 0.0), 'bloko']",
+      "['INSERT', 'Tavolo 3', (3642.137358, 6066.049567, 0.0), '']"
+    ]
+  },
+  {
+    "engine": "ACadSharp",
+    "input": "example_2000.dxf",
+    "output": ".dxf",
+    "count": 68,
+    "missing": 12,
+    "extra": 10,
+    "result": "mismatch",
+    "examples": [
+      "['DIMENSION', 'Tavolo 3']",
+      "['DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0)]"
+    ]
+  }
+]
