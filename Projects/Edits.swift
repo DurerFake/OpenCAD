@@ -178,6 +178,8 @@ extension Drawing {
     func replay(_ next: History) throws -> Drawing {
         let d = Drawing()
         d.base = base
+        d.baseCircles = baseCircles
+        d.circles = baseCircles
         d.baseLayerInfo = baseLayerInfo
         d.layerInfo = baseLayerInfo
         d.invisibleCount = invisibleCount
@@ -204,6 +206,9 @@ extension Drawing {
                 d.hatchSpecs[hatch.boundary] = hatch.spec
             } else if let poly = edit.poly {
                 try d.replacePolylines(poly)
+            } else if let shape = edit.primitive, shape.kind == .circle {
+                try edit.apply(to:&d.lines)
+                d.circles[edit.id] = CADCircle(center:.init(shape.first.x,shape.first.y,0),radius:shape.radius)
             } else if let shape = edit.primitive, shape.kind == .rectangle {
                 let vertices = shape.segments(id:edit.id).map { PolyVertex(point:.init($0.a.x,$0.a.y)) }
                 let rect = Polyline(id:edit.id,layer:shape.layer,closed:true,vertices:vertices)

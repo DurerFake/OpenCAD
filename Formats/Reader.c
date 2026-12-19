@@ -31,6 +31,7 @@ typedef struct {
     Instance stack[24];
     unsigned depth, objects;
     int dimension;
+    OCCircleVisitor circle;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -243,6 +244,8 @@ static void geometry(Sink *s, Dwg_Object *o) {
     case DWG_TYPE_CIRCLE: {
         Dwg_Entity_CIRCLE *p=e->tio.CIRCLE;
         if (!p || !PLANAR(p)) break;
+        if(s->circle && !s->depth && !s->dimension && p->radius>0 && isfinite(p->radius))
+            s->circle(s->context,s->id,POINT(p->center),p->radius);
         arc(s,POINT(p->center),p->radius,0,tau); return;
     }
     case DWG_TYPE_ELLIPSE: {
@@ -385,16 +388,17 @@ static void geometry(Sink *s, Dwg_Object *o) {
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
-    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL);
+    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL,NULL);
 }
 static void layer_table(Sink *,Dwg_Data *);
-int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style) {
+int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
             d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill,style,0xffffff,0xffffff};
+    s.circle=circle;
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;

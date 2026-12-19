@@ -12,6 +12,11 @@ struct CADLabel: Equatable {
     var rgb: UInt32?
 }
 
+struct CADCircle: Equatable {
+    let center: SIMD3<Double>
+    let radius: Double
+}
+
 struct Segment: Identifiable {
     let id: UInt64
     var layer: String
@@ -35,6 +40,8 @@ final class Drawing {
     private var activeRGB: UInt32?
     private var activeLayer = "0"
     var base: [Segment] = []
+    var circles = [UInt64:CADCircle]()
+    var baseCircles = [UInt64:CADCircle]()
     var polylines: [UInt64:Polyline] = [:]
     var basePolylines: [UInt64:Polyline] = [:]
     var ribbons: [Face] = []
@@ -142,6 +149,10 @@ final class Drawing {
             d.activeRGB = flags&16 == 0 ? rgb : nil
             d.layerInfo[name] = LayerInfo(rgb:layerRGB,off:flags&1 != 0,frozen:flags&2 != 0,locked:flags&4 != 0)
             if flags&8 != 0 { d.invisibleCount += 1 }
+        }, { raw,id,center,radius in
+            guard let raw, id != 0 else { return }
+            let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            d.circles[id] = CADCircle(center:.init(center.x,center.y,center.z),radius:radius)
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
@@ -150,6 +161,7 @@ final class Drawing {
         d.importedHatches = d.hatches
         d.refreshLayers()
         d.base = d.lines
+        d.baseCircles = d.circles
         d.basePolylines = d.polylines
         d.refreshWidths()
         d.baseLabels = d.labels

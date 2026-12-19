@@ -124,12 +124,22 @@ extension Library {
         var changed: [UInt64:Segment] = [:]
         var parents: [UInt64:UInt64] = [:]
         var shapes: [UInt64:Polyline] = [:]
+        var created = Set<UInt64>()
+        let unsupported = CADFailure(reason:"当前格式无法安全写入此类图元，修改仍保存在本机。")
+        func copy(_ id: UInt64, from source: UInt64) {
+            if created.contains(source) { created.insert(id) }
+            else { parents[id] = parents[source] ?? source }
+        }
         var properties = scene.history.done.compactMap { $0.properties }
         guard properties.isEmpty || ext == "dxf" else {
             throw CADFailure(reason:"属性写回目前仅支持部分文本 DXF，已保留本机修改。")
         }
         for edit in scene.history.done {
             if edit.properties != nil { continue }
+            if edit.primitive != nil {
+                guard ext == "dxf", created.insert(edit.id).inserted else { throw unsupported }
+                continue
+            }
             if edit.dimension != nil {
                 guard scene.dimensions.isEmpty else {
                     throw CADFailure(reason:"无法安全写入尺寸关联，已保留本地工作副本。")
@@ -143,12 +153,18 @@ extension Library {
                 continue
             }
             if let poly = edit.poly {
-                guard poly.remove.count == 1, poly.add.count == 1, let id = poly.remove.first,
-                      poly.add.first?.id == id, scene.basePolylines[id] != nil,
-                      let shape = scene.polylines[id] else {
-                    throw CADFailure(reason:"无法安全增加或删除多段线对象，已保留本地工作副本。")
+                guard ext == "dxf" else { throw unsupported }
+                for id in poly.remove {
+                    if scene.basePolylines[id] != nil {
+                        guard let shape = scene.polylines[id], poly.add.contains(where:{ $0.id == id }) else {
+                            throw CADFailure(reason:"无法保留被移除的原始多段线引用，已阻止导出。")
+                        }
+                        shapes[id] = shape
+                    } else if created.remove(id) == nil { throw unsupported }
                 }
-                shapes[id] = shape
+                for path in poly.add where scene.basePolylines[path.id] == nil {
+                    guard created.insert(path.id).inserted else { throw unsupported }
+                }
                 continue
             }
             guard edit.blockEdit == nil else {
@@ -156,26 +172,49 @@ extension Library {
             }
             if let pattern = edit.pattern {
                 if !pattern.linked {
-                    for id in pattern.ids { parents[id] = parents[edit.id] ?? edit.id }
+                    for id in pattern.ids { copy(id,from:edit.id) }
                 }
                 continue
             }
             if let id = edit.duplicate, let tool = edit.tool, [.copy,.offset,.mirror].contains(tool) {
-                parents[id] = parents[edit.id] ?? edit.id
+                copy(id,from:edit.id)
                 continue
             }
-            guard edit.primitive == nil, edit.pair == nil, [.move,.rotate,.scale].contains(edit.tool ?? .move),
+            if let pair = edit.pair {
+                guard ext == "dxf", pair.tool != .round else { throw unsupported }
+                let affected = pair.tool.corner ? [pair.first,pair.second] : [pair.first]
+                for id in affected where !created.contains(id) && parents[id] == nil {
+                    guard let line = scene.lines.first(where:{ $0.id == id && $0.kind == "LINE" }) else { throw unsupported }
+                    changed[id] = line
+                }
+                if pair.tool == .bevel { created.insert(edit.id) }
+                continue
+            }
+            if created.contains(edit.id) || parents[edit.id] != nil {
+                if edit.tool == .erase {
+                    created.remove(edit.id)
+                    parents.removeValue(forKey:edit.id)
+                    properties.removeAll { $0.object == edit.id }
+                }
+                continue
+            }
+            guard [.move,.rotate,.scale].contains(edit.tool ?? .move),
                   let line = scene.lines.first(where:{ $0.id == edit.id && $0.kind == "LINE" }) else {
                 throw CADFailure(reason:"当前版本无法安全写入此类编辑，修改仍保存在本机。")
             }
             if parents[edit.id] == nil { changed[edit.id] = line }
         }
-        let additions = scene.lines.filter { parents[$0.id] != nil }
+        var seen = Set<UInt64>()
+        let additions = scene.lines.filter { line in
+            (created.contains(line.id) || parents[line.id] != nil) && seen.insert(line.id).inserted
+        }
+        let newPaths = scene.polylines.filter { created.contains($0.key) }
+        let newCircles = scene.circles.filter { created.contains($0.key) }
         if (!changed.isEmpty || !shapes.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
-        guard additions.count == parents.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if changed.isEmpty && shapes.isEmpty && parents.isEmpty && properties.isEmpty { return CADCopy(original) }
+        guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
+        if changed.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
@@ -190,7 +229,9 @@ extension Library {
                 if let source = scene.basePolylines[id] { geometry[id]?.layer = source.layer }
             }
             let paths = try DXFPolyline.patch(updated,shapes:geometry)
-            let appended = try DXFAppend.write(paths,additions:additions,parents:parents)
+            let newLayers = Set(properties.filter { $0.create }.map { $0.layer })
+            let appended = try DXFAppend.write(paths,additions:additions,parents:parents,
+                                               paths:newPaths,circles:newCircles,created:created,newLayers:newLayers)
             handles = appended.handles
             if !properties.isEmpty {
                 for line in additions where line.rgb != nil {
@@ -205,8 +246,21 @@ extension Library {
         let check = try Drawing.load(url)
         // Replaced paths can move within the local display list. Verify their
         // original vertices and arc parameters directly, not tessellation order.
-        let before = scene.lines.filter { shapes[$0.id] == nil }
-        let after = check.lines.filter { shapes[$0.id] == nil }
+        var expectedPaths = scene.polylines
+        var expectedCircles = scene.circles
+        let analytic = Set(newPaths.keys).union(newCircles.keys)
+        var mapped = Set<UInt64>()
+        for id in analytic {
+            guard let handle = handles[id], mapped.insert(handle).inserted else { throw unsupported }
+            if var path = expectedPaths.removeValue(forKey:id) {
+                path.id = handle
+                expectedPaths[handle] = path
+            } else if let circle = expectedCircles.removeValue(forKey:id) {
+                expectedCircles[handle] = circle
+            } else { throw unsupported }
+        }
+        let before = scene.lines.filter { shapes[$0.id] == nil && !analytic.contains($0.id) }
+        let after = check.lines.filter { shapes[$0.id] == nil && !mapped.contains($0.id) }
         func mismatch(_ field: String) -> CADFailure {
             CADFailure(reason:"导出复核不一致（\(field)），未生成副本。")
         }
@@ -216,7 +270,20 @@ extension Library {
         guard check.faces == scene.faces else { throw mismatch("面片") }
         guard check.layers == scene.layers else { throw mismatch("图层列表") }
         guard check.layerInfo == scene.layerInfo else { throw mismatch("图层颜色或状态") }
-        guard check.polylines == scene.polylines else { throw mismatch("多段线") }
+        guard check.polylines == expectedPaths else { throw mismatch("多段线") }
+        guard check.circles == expectedCircles else { throw mismatch("圆心或半径") }
+        var styles = [UInt64:Segment]()
+        for line in additions where analytic.contains(line.id) {
+            guard let handle = handles[line.id] else { throw unsupported }
+            styles[handle] = line
+        }
+        var verified = Set<UInt64>()
+        for line in check.lines where mapped.contains(line.id) {
+            guard let source = styles[line.id], line.block == nil,
+                  source.layer == line.layer, source.rgb == line.rgb else { throw mismatch("新图元属性") }
+            verified.insert(line.id)
+        }
+        guard verified == mapped else { throw mismatch("新图元数量") }
         guard after.count == before.count else { throw mismatch("线段数量") }
         for (a,b) in zip(after,before) {
             let key = String(b.id,radix:16,uppercase:true)

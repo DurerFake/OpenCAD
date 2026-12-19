@@ -16,6 +16,8 @@ struct Primitive: Codable {
     let first: SIMD2<Double>
     let second: SIMD2<Double>
     let layer: String
+    private var inputRadius: Double?
+    var radius: Double { inputRadius ?? (second.x - first.x) }
 
     init(_ text: String, layer: String) throws {
         let args = text.uppercased().split(whereSeparator: { $0.isWhitespace })
@@ -31,6 +33,7 @@ struct Primitive: Codable {
         var b: SIMD2<Double>
         if shape == .circle {
             guard let radius = Double(args[2]), radius > 0 else { throw error }
+            inputRadius = radius
             b = a + SIMD2(radius,0)
         } else if args[2].first == "@" {
             b = a + (try point(args[2].dropFirst()))
@@ -52,7 +55,7 @@ struct Primitive: Codable {
         case .line: points = [a,b]
         case .rectangle: points = [a,.init(b.x,a.y),b,.init(a.x,b.y),a]
         case .circle:
-            let r = b.x - a.x
+            let r = radius
             points = (0...144).map { i in
                 let t = Double(i % 144) * Double.pi / 72
                 return a + SIMD2(cos(t),sin(t)) * r

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Append independent copies of plain model-space LINEs only. Do not clone
+/// Append native model-space geometry and plain LINE copies. Do not clone
 /// reactors, extension dictionaries, XData, custom styles or paper-space data.
 enum DXFAppend {
     struct Output {
@@ -8,9 +8,11 @@ enum DXFAppend {
         let handles: [UInt64:UInt64]
     }
 
-    static func write(_ data: Data, additions: [Segment], parents: [UInt64:UInt64]) throws -> Output {
+    static func write(_ data: Data, additions: [Segment], parents: [UInt64:UInt64],
+                      paths: [UInt64:Polyline] = [:], circles: [UInt64:CADCircle] = [:],
+                      created: Set<UInt64> = [], newLayers: Set<String> = []) throws -> Output {
         if additions.isEmpty { return Output(data:data,handles:[:]) }
-        let invalid = CADFailure(reason:"无法确认直线属性、模型空间或新编号安全，未导出副本。")
+        let invalid = CADFailure(reason:"无法确认图元属性、模型空间或新编号安全，未导出副本。")
         guard additions.count <= 10000, !data.contains(0) else { throw invalid }
         var index = data.startIndex
         func read() throws -> Range<Int> {
@@ -24,6 +26,8 @@ enum DXFAppend {
             String(decoding:data[range],as:UTF8.self).trimmingCharacters(in:.whitespaces)
         }
         var section = "", record = "", variable = ""
+        var version = ""
+        var layerNames = Set<String>()
         var seed: Range<Int>?
         var boundary: Int?
         var owner: UInt64?
@@ -67,6 +71,8 @@ enum DXFAppend {
             }
             if record == "SECTION", code == 2, section.isEmpty { section = v }
             if section == "HEADER", code == 9 { variable = v }
+            if section == "HEADER", variable == "$ACADVER", code == 1 { version = v }
+            if section == "TABLES", record == "LAYER", code == 2 { layerNames.insert(v) }
             if code == 5 || code == 105 {
                 if section == "HEADER" {
                     if variable == "$HANDSEED" && code == 5 {
@@ -93,22 +99,53 @@ enum DXFAppend {
                 values.append(v)
             }
         }
-        guard let owner, let boundary, let seed, seed.upperBound < boundary, record == "EOF",
+        guard ["AC1015","AC1018","AC1021","AC1024","AC1027","AC1032"].contains(version),
+              let owner, let boundary, let seed, seed.upperBound < boundary, record == "EOF",
               var handle = UInt64(text(seed),radix:16), handle > maximum,
               handle < UInt64(UInt32.max)-UInt64(additions.count) else { throw invalid }
         let eol = data[seed.upperBound] == 13 ? "\r\n" : "\n"
         var records = Data()
         var handles = [UInt64:UInt64]()
         for line in additions {
-            guard let parent = parents[line.id], let (space,layer) = sources[parent],
-                  space == owner, layer == line.layer, line.kind == "LINE", handles[line.id] == nil,
-                  line.a.z == line.b.z, line.a != line.b,
-                  (0..<3).allSatisfy({ line.a[$0].isFinite && line.b[$0].isFinite }) else { throw invalid }
-            let fields = ["  0","LINE","  5",String(handle,radix:16,uppercase:true),
-                          "330",String(owner,radix:16,uppercase:true),"100","AcDbEntity","  8",layer,
-                          "100","AcDbLine"," 10",String(line.a.x)," 20",String(line.a.y)," 30",String(line.a.z),
-                          " 11",String(line.b.x)," 21",String(line.b.y)," 31",String(line.b.z)]
-            records.append(contentsOf:(fields.joined(separator:eol)+eol).utf8)
+            guard handles[line.id] == nil, !used.contains(line.id), line.block == nil,
+                  layerNames.contains(line.layer) || newLayers.contains(line.layer),
+                  PropertyChange.validName(line.layer),
+                  version >= "AC1021" || line.layer.utf8.allSatisfy({ $0 < 127 }) else { throw invalid }
+            if let parent = parents[line.id] {
+                guard let (space,_) = sources[parent], space == owner, line.kind == "LINE" else { throw invalid }
+            } else if !created.contains(line.id) { throw invalid }
+            let kind: String
+            if paths[line.id] != nil { kind = "LWPOLYLINE" }
+            else if circles[line.id] != nil { kind = "CIRCLE" }
+            else { kind = "LINE" }
+            let header = ["  0",kind,"  5",String(handle,radix:16,uppercase:true),
+                          "330",String(owner,radix:16,uppercase:true),"100","AcDbEntity","  8",line.layer]
+            records.append(contentsOf:(header.joined(separator:eol)+eol).utf8)
+            func write(_ fields: [String]) {
+                records.append(contentsOf:(fields.joined(separator:eol)+eol).utf8)
+            }
+            if let p = paths[line.id] {
+                guard p.id == line.id, p.layer == line.layer, p.z.isFinite,
+                      (2...100000).contains(p.vertices.count) else { throw invalid }
+                write(["100","AcDbPolyline"," 90",String(p.vertices.count)," 70",p.closed ? "1" : "0"])
+                if p.z != 0 { write([" 38",String(p.z)]) }
+                for v in p.vertices {
+                    guard v.point.x.isFinite, v.point.y.isFinite, v.start.isFinite, v.end.isFinite,
+                          v.start >= 0, v.end >= 0, v.bulge.isFinite else { throw invalid }
+                    write([" 10",String(v.point.x)," 20",String(v.point.y)," 40",String(v.start),
+                           " 41",String(v.end)," 42",String(v.bulge)])
+                }
+            } else if let c = circles[line.id] {
+                guard line.kind == "CIRCLE", c.radius > 0, c.radius.isFinite,
+                      (0..<3).allSatisfy({ c.center[$0].isFinite }) else { throw invalid }
+                write(["100","AcDbCircle"," 10",String(c.center.x)," 20",String(c.center.y),
+                       " 30",String(c.center.z)," 40",String(c.radius)])
+            } else {
+                guard line.kind == "LINE", line.a.z == line.b.z, line.a != line.b,
+                      (0..<3).allSatisfy({ line.a[$0].isFinite && line.b[$0].isFinite }) else { throw invalid }
+                write(["100","AcDbLine"," 10",String(line.a.x)," 20",String(line.a.y)," 30",String(line.a.z),
+                       " 11",String(line.b.x)," 21",String(line.b.y)," 31",String(line.b.z)])
+            }
             handles[line.id] = handle
             handle += 1
         }

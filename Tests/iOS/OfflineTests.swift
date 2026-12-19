@@ -700,6 +700,77 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testNativeGeometryExport() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let line = Edit(create:try Primitive("LINE 1,2 @3,4",layer:"Walls"))
+        let circle = Edit(create:try Primitive("CIRCLE 12.5,20 0.1",layer:"Walls"))
+        let rectangle = Edit(create:try Primitive("RECTANG 1,2 4,6",layer:"Walls"))
+        var path = try Polyline.parse("PLINE 0,0,0.5 20,0 20,10",layer:"Walls")
+        path.vertices[0].start = 1
+        path.vertices[0].end = 2
+        let edits = [line,circle,rectangle,Edit(poly:PolyChange(remove:[],add:[path])),
+                     try Edit(id:line.id,command:"MOVE @2,3"),
+                     Edit(properties:PropertyChange(object:circle.id,layer:"Walls",rgb:0x456789)),
+                     try Edit(id:line.id,command:"COPY @10,0")]
+        _ = try await Library.shared.save(History(done:edits),item:item,source:d)
+        let loaded = try await Library.shared.open(item)
+        let output = try await Library.shared.export(item,scene:loaded,target:"dxf")
+        let normalized = String(decoding:output.bytes,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        // Independent reference decoded and audited with ezdxf.
+        let digest = SHA256.hash(data:Data(normalized.utf8)).map { String(format:"%02x",$0) }.joined()
+        XCTAssertEqual(digest,"870bde275e4206b6201abd33c923f5360986231e1cfc120f4b647f2da637024c")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try output.bytes.write(to:file)
+        let check = try Drawing.load(file)
+        XCTAssertEqual(check.circles[0x47],CADCircle(center:.init(12.5,20,0),radius:0.1))
+        XCTAssertEqual(check.lines.first { $0.id == 0x47 }?.rgb,0x456789)
+        XCTAssertEqual(check.polylines[0x48]?.closed,true)
+        XCTAssertEqual(check.polylines[0x49]?.vertices,path.vertices)
+        XCTAssertEqual(check.lines.first { $0.id == 0x4a }?.a,.init(13,5,0))
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        let restored = try loaded.replay(History())
+        XCTAssertEqual(restored.circles,d.circles)
+        let untouched = try await Library.shared.export(item,scene:restored,target:"dxf")
+        XCTAssertEqual(untouched.bytes,try Data(contentsOf:url))
+    }
+
+    func testNewGeometryWithEditsAndGuards() async throws {
+        let bundle = Bundle(for:Self.self)
+        let first = Edit(create:try Primitive("LINE 0,0 10,0",layer:"Walls"))
+        let second = Edit(create:try Primitive("LINE 10,0 10,10",layer:"Walls"))
+        let corner = Edit(pair:LinePair(first:first.id,second:second.id,firstStart:false,
+                                      secondStart:true,tool:.bevel,amount:2))
+        let poly = try Polyline.parse("PLINE 0,0 10,10 20,0",layer:"Walls")
+        let split = try poly.broken(at:1)
+        let history = History(done:[first,second,corner,Edit(poly:PolyChange(remove:[],add:[poly])),
+                                    Edit(poly:PolyChange(remove:[poly.id],add:split))])
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(bundle.url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let result = try d.replay(history)
+            if ext == "dwg" {
+                do {
+                    _ = try await Library.shared.export(item,scene:result,target:ext)
+                    XCTFail("Omitted new geometry")
+                } catch is CADFailure {}
+            } else {
+                let output = try await Library.shared.export(item,scene:result,target:ext)
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
+                defer { try? FileManager.default.removeItem(at:file) }
+                try output.bytes.write(to:file)
+                let read = try Drawing.load(file)
+                XCTAssertEqual(read.polylines.count,d.polylines.count+2)
+                XCTAssertEqual(read.lines.count,d.lines.count+5)
+                XCTAssertTrue(read.lines.contains { $0.a == .init(8,0,0) && $0.b == .init(10,2,0) })
+                let erased = try d.replay(History(done:[first,try Edit(id:first.id,command:"ERASE")]))
+                let copy = try await Library.shared.export(item,scene:erased,target:ext)
+                XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
+            }
+        }
+    }
+
     func testDrawingCommands() throws {
         let d = Drawing()
         var state = History()
