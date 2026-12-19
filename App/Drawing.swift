@@ -163,7 +163,7 @@ final class Drawing {
         names.formUnion(faces.map { $0.layer })
         names.formUnion(hatches.map { $0.layer })
         names.formUnion(blocks.map { $0.layer })
-        names.formUnion(base.map { $0.layer })
+        names.formUnion(layerInfo.keys)
         names.formUnion(history.done.compactMap { $0.properties?.layer })
         layers = names.sorted()
     }

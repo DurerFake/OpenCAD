@@ -124,10 +124,12 @@ extension Library {
         var changed: [UInt64:Segment] = [:]
         var parents: [UInt64:UInt64] = [:]
         var shapes: [UInt64:Polyline] = [:]
+        var properties = scene.history.done.compactMap { $0.properties }
+        guard properties.isEmpty || ext == "dxf" else {
+            throw CADFailure(reason:"属性写回目前仅支持部分文本 DXF，已保留本机修改。")
+        }
         for edit in scene.history.done {
-            guard edit.properties == nil else {
-                throw CADFailure(reason:"图层和对象属性修改仅保存在本机，已阻止不完整导出。")
-            }
+            if edit.properties != nil { continue }
             if edit.dimension != nil {
                 guard scene.dimensions.isEmpty else {
                     throw CADFailure(reason:"无法安全写入尺寸关联，已保留本地工作副本。")
@@ -173,7 +175,7 @@ extension Library {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if changed.isEmpty && shapes.isEmpty && parents.isEmpty { return CADCopy(original) }
+        if changed.isEmpty && shapes.isEmpty && parents.isEmpty && properties.isEmpty { return CADCopy(original) }
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
@@ -183,10 +185,19 @@ extension Library {
             patched = try DWGLinePatch.apply(original,source:project.url,changed:changed)
         } else {
             let updated = changed.isEmpty ? original : try DXFPatch.update(original,lines:changed)
-            let paths = try DXFPolyline.patch(updated,shapes:shapes)
+            var geometry = shapes
+            for id in shapes.keys {
+                if let source = scene.basePolylines[id] { geometry[id]?.layer = source.layer }
+            }
+            let paths = try DXFPolyline.patch(updated,shapes:geometry)
             let appended = try DXFAppend.write(paths,additions:additions,parents:parents)
-            patched = appended.data
             handles = appended.handles
+            if !properties.isEmpty {
+                for line in additions where line.rgb != nil {
+                    properties.append(PropertyChange(object:line.id,layer:line.layer,rgb:line.rgb))
+                }
+            }
+            patched = try DXFProperties.patch(appended.data,scene:scene,changes:properties,handles:handles)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         try patched.write(to:url,options:.atomic)
@@ -198,10 +209,10 @@ extension Library {
         let after = check.lines.filter { shapes[$0.id] == nil }
         guard check.warning == 0, check.omissions == scene.omissions,
               check.labels == scene.labels, check.faces == scene.faces, check.layers == scene.layers,
-              check.polylines == scene.polylines,
+              check.layerInfo == scene.layerInfo, check.polylines == scene.polylines,
               after.count == before.count,
               zip(after,before).allSatisfy({ a,b in
-                  a.id == (handles[b.id] ?? b.id) && a.layer == b.layer && a.kind == b.kind && a.a == b.a && a.b == b.b
+                  a.id == (handles[b.id] ?? b.id) && a.layer == b.layer && a.kind == b.kind && a.rgb == b.rgb && a.a == b.a && a.b == b.b
               }) else { throw CADFailure(reason:"导出复核不一致，未生成副本。") }
         return CADCopy(patched)
     }

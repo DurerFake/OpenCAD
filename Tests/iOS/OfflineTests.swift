@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 import simd
 @testable import OpenCAD
 
@@ -49,10 +50,25 @@ final class OfflineTests: XCTestCase {
             _ = try await Library.shared.save(invalid,item:item,source:loaded)
             XCTFail("Changed a locked object")
         } catch is CADFailure {}
-        do {
-            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
-            XCTFail("Dropped properties during export")
-        } catch is CADFailure {}
+        let note = Mark(id:UUID(),tool:.label,points:[.zero],text:"LOCAL_ONLY")
+        try await Library.shared.persist([note],for:item)
+        let output = try await Library.shared.export(item,scene:loaded,target:"dxf")
+        let normalized = String(decoding:output.bytes,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        XCTAssertFalse(normalized.contains(note.text))
+        // Independent Layers.dxf reference audited by ezdxf, including table size,
+        // handle seed, new layer, explicit true color and untouched opaque data.
+        let digest = SHA256.hash(data:Data(normalized.utf8)).map { String(format:"%02x",$0) }.joined()
+        XCTAssertEqual(digest,"b9cc24996720aad2590d8e0d51684199122beee37a19611eaa4914f1aeb67b17")
+        let notes = try await Library.shared.notes(for:item)
+        XCTAssertEqual(notes.first?.id,note.id)
+        let original = String(decoding:try Data(contentsOf:url),as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        for (a,b) in [("AC1021","AC1015"),("$HANDSEED\n  5\n46","$HANDSEED\n  5\n30"),
+                      ("  5\n30\n330\n17","  5\n30\n330\n18"),("Defpoints","校核")] {
+            let unsafe = original.replacingOccurrences(of:a,with:b)
+            XCTAssertNotEqual(unsafe,original)
+            XCTAssertThrowsError(try DXFProperties.patch(Data(unsafe.utf8),scene:loaded,
+                                                        changes:history.done.compactMap { $0.properties },handles:[:]))
+        }
         history.redo.append(history.done.removeLast())
         let undone = try loaded.replay(history)
         XCTAssertTrue(undone.editable("校核"))
@@ -70,6 +86,35 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try restore.replay(History(done:[Edit(properties:PropertyChange(object:line.id,layer:"Locked"))])))
         XCTAssertThrowsError(try restore.replay(History(done:[Edit(properties:PropertyChange(layer:"walls",rgb:0,create:true))])))
         XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
+    func testLayerAndEntityColorWriteback() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertTrue(d.layers.contains("Defpoints"))
+        let edits = [
+            Edit(properties:PropertyChange(layer:"Walls",rgb:0x112233)),
+            Edit(properties:PropertyChange(object:0x39,layer:"Walls")),
+            Edit(properties:PropertyChange(object:0x3a,layer:"Details",rgb:0x123456)),
+            try Edit(id:0x30,command:"MOVE @10,0"),
+            Edit(properties:PropertyChange(layer:"Walls",rgb:0x112233,locked:true)),
+            Edit(properties:PropertyChange(layer:"Empty",rgb:0x654321,create:true))
+        ]
+        let edited = try d.replay(History(done:edits))
+        let output = try await Library.shared.export(item,scene:edited,target:"dxf")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try output.bytes.write(to:file)
+        let check = try Drawing.load(file)
+        XCTAssertEqual(check.layerInfo["Empty"]?.rgb,0x654321)
+        XCTAssertEqual(check.layerInfo["Walls"]?.rgb,0x112233)
+        XCTAssertFalse(check.editable("Walls"))
+        XCTAssertEqual(check.lines.first { $0.id == 0x30 }?.a.x,10)
+        XCTAssertNil(try XCTUnwrap(check.lines.first { $0.id == 0x39 }).rgb)
+        XCTAssertEqual(check.lines.first { $0.id == 0x3a }?.rgb,0x123456)
+        XCTAssertEqual(check.lines.first { $0.id == 0x3a }?.layer,"Details")
+        XCTAssertEqual(check.originalHidden,d.originalHidden)
+        XCTAssertEqual(check.invisibleCount,d.invisibleCount)
     }
 
     func testLayerColorsAndVisibility() async throws {
@@ -605,7 +650,8 @@ final class OfflineTests: XCTestCase {
         let nestedURL = try XCTUnwrap(bundle.url(forResource:"Nested",withExtension:"dxf"))
         let (_,nested) = try await Library.shared.importFile(nestedURL)
         XCTAssertEqual(nested.lines.count,2)
-        XCTAssertEqual(nested.layers,["Doors"])
+        XCTAssertTrue(nested.layers.contains("Doors"))
+        XCTAssertTrue(nested.lines.allSatisfy { $0.layer == "Doors" })
         let first = try XCTUnwrap(nested.lines.first)
         XCTAssertEqual(first.a.x,10,accuracy:1e-8)
         XCTAssertEqual(first.b.x,4,accuracy:1e-8)

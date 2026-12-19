@@ -76,7 +76,7 @@ struct PropertiesPanel: View {
                         Label("随图层更新",systemImage:"circle.fill").foregroundStyle(LayerInfo.color(drawing.layerInfo[layer]?.rgb ?? 0xffffff))
                     }
                 } footer: {
-                    Text("仅修改本机工作副本，可撤销。含属性修改的图纸暂不支持导出。")
+                    Text("自动保存到本机，可撤销。部分 2007 及以后的文本 DXF 可导出属性，DWG 暂不支持属性写回。")
                 }
             }.navigationTitle(line == nil ? "图层管理" : "对象属性")
             .navigationBarTitleDisplayMode(.inline)

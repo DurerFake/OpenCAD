@@ -387,6 +387,7 @@ static void geometry(Sink *s, Dwg_Object *o) {
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
     return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL);
 }
+static void layer_table(Sink *,Dwg_Data *);
 int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
@@ -397,6 +398,7 @@ int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, 
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;
+        if(model && style) layer_table(&s,d);
         if(model) traverse(&s,model,NULL);
         if(!s.remaining) err=-3;
     } else err=-1;
@@ -412,6 +414,54 @@ static uint32_t resolve_color(const Dwg_Color *c,uint32_t layer,uint32_t parent)
     if(method==0xc0 || index>=256) return layer;
     return dwg_rgb_palette_index((unsigned short)index);
 }
+static char *set_layer(Sink *s,Dwg_Data *d,Dwg_Object *layer,const Sink *sink,const char *inherited){
+    int bad=0;
+
+    char *name=NULL;
+    int owned=0;
+    if(layer && layer->fixedtype==DWG_TYPE_LAYER && layer->tio.object && layer->tio.object->tio.LAYER){
+        char *raw=layer->tio.object->tio.LAYER->name;
+#ifdef _WIN32
+        // The Windows release DLL may use a different CRT heap.
+        if(raw && d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN)){
+            const WCHAR *w=(const WCHAR *)raw;
+            int n=WideCharToMultiByte(CP_UTF8,0,w,-1,NULL,0,NULL,NULL);
+            if(n>0 && (name=malloc(n))){
+                WideCharToMultiByte(CP_UTF8,0,w,-1,name,n,NULL,NULL);
+                owned=1;
+            }
+        } else name=raw;
+#else
+        name=dwg_obj_table_get_name(layer,&bad);
+        owned=name && name!=raw;
+#endif
+    }
+    s->layer=name?name:"?";
+    s->layer_rgb=0xffffff;
+    s->flags=0;
+    if(inherited && name && !strcmp(name,"0")){
+        s->layer=inherited;
+        s->flags=sink->flags;
+        s->layer_rgb=sink->layer_rgb;
+    } else if(layer && layer->fixedtype==DWG_TYPE_LAYER && layer->tio.object && layer->tio.object->tio.LAYER){
+        Dwg_Object_LAYER *l=layer->tio.object->tio.LAYER;
+        s->layer_rgb=resolve_color(&l->color,0xffffff,0xffffff);
+        if(l->off || l->color.index<0) s->flags|=1;
+        if(l->frozen || (l->flag&1)) s->flags|=2;
+        if(l->locked || (l->flag&4)) s->flags|=4;
+    }
+    return owned?name:NULL;
+}
+static void layer_table(Sink *sink,Dwg_Data *d){
+    Sink s=*sink;
+    for(unsigned i=0;i<d->num_objects;i++){
+        Dwg_Object *o=&d->object[i];
+        if(o->fixedtype!=DWG_TYPE_LAYER || !o->tio.object || !o->tio.object->tio.LAYER) continue;
+        char *owned=set_layer(&s,d,o,NULL,NULL);
+        s.style(s.context,s.layer,s.layer_rgb,s.layer_rgb,s.flags|32);
+        free(owned);
+    }
+}
 static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
         Sink s=*sink;
         Dwg_Data *d=model->parent;
@@ -422,48 +472,14 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
             Dwg_Object_Entity *e=o->tio.entity;
             s.id=o->handle.value;
             s.kind=o->name?o->name:"UNKNOWN";
-            int bad=0;
-            Dwg_Object *layer=e->layer?e->layer->obj:NULL;
-            char *name=NULL;
-            int owned=0;
-            if(layer && layer->fixedtype==DWG_TYPE_LAYER && layer->tio.object && layer->tio.object->tio.LAYER){
-                char *raw=layer->tio.object->tio.LAYER->name;
-#ifdef _WIN32
-                // The Windows release DLL may use a different CRT heap.
-                if(raw && d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN)){
-                    const WCHAR *w=(const WCHAR *)raw;
-                    int n=WideCharToMultiByte(CP_UTF8,0,w,-1,NULL,0,NULL,NULL);
-                    if(n>0 && (name=malloc(n))){
-                        WideCharToMultiByte(CP_UTF8,0,w,-1,name,n,NULL,NULL);
-                        owned=1;
-                    }
-                } else name=raw;
-#else
-                name=dwg_obj_table_get_name(layer,&bad);
-                owned=name && name!=raw;
-#endif
-            }
-            s.layer=name?name:"?";
-            s.layer_rgb=0xffffff;
-            s.flags=0;
-            if(inherited && name && !strcmp(name,"0")){
-                s.layer=inherited;
-                s.flags=sink->flags;
-                s.layer_rgb=sink->layer_rgb;
-            } else if(layer && layer->fixedtype==DWG_TYPE_LAYER && layer->tio.object && layer->tio.object->tio.LAYER){
-                Dwg_Object_LAYER *l=layer->tio.object->tio.LAYER;
-                s.layer_rgb=resolve_color(&l->color,0xffffff,0xffffff);
-                if(l->off || l->color.index<0) s.flags|=1;
-                if(l->frozen || (l->flag&1)) s.flags|=2;
-                if(l->locked || (l->flag&4)) s.flags|=4;
-            }
+            char *owned=set_layer(&s,d,e->layer?e->layer->obj:NULL,sink,inherited);
             s.rgb=resolve_color(&e->color,s.layer_rgb,sink->rgb);
             unsigned method=e->color.rgb>>24;
             int by_layer=abs((int)e->color.index)>=256 && method!=0xc1 &&
                 method!=0xc2 && !(method==0 && (e->color.flag&0x80));
             if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(e->invisible?8:0)|(by_layer?16:0));
             if(!e->invisible) geometry(&s,o);
-            if(owned) free(name);
+            free(owned);
         }
         sink->remaining=s.remaining;
         sink->objects=s.objects;
