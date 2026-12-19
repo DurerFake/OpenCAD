@@ -20,7 +20,8 @@
 git submodule update --init Vendor/libredwg
 brew install cmake ninja xcodegen
 bash Scripts/prepare.sh
-xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+bash Scripts/check-build.sh 'generic/platform=iOS Simulator'
+bash Scripts/check-build.sh test
 open OpenCAD.xcodeproj
 ```
 

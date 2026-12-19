@@ -5,6 +5,8 @@ trap 'rm -f "$log"' EXIT
 build() {
   if [[ "$1" == test ]]; then
     bash Scripts/simulator.sh
+  elif [[ "$1" == *Simulator* ]]; then
+    xcodebuild -quiet -project OpenCAD.xcodeproj -scheme OpenCAD -destination "$1" ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
   else
     xcodebuild -quiet -project OpenCAD.xcodeproj -scheme OpenCAD -destination "$1" CODE_SIGNING_ALLOWED=NO build
   fi

@@ -9,4 +9,4 @@ phones.sort(key=lambda p:p["name"]!="iPhone 13")
 print(phones[0]["udid"])')
 echo "Testing on simulator $device"
 xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination "platform=iOS Simulator,id=$device" \
-  -parallel-testing-enabled NO -only-testing:OpenCADTests test
+  ARCHS="$(uname -m)" -parallel-testing-enabled NO -only-testing:OpenCADTests test
