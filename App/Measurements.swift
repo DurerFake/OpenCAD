@@ -72,13 +72,13 @@ extension Camera {
         for shape in d.polylines.values where !hidden.contains(shape.layer) {
             for v in shape.vertices { add(Point(v.point.x,v.point.y,shape.z)) }
         }
-        for line in d.lines where !hidden.contains(line.layer) {
+        for line in d.lines where d.visible(line.layer,block:line.block,hidden:hidden) {
             guard kinds.contains(line.kind) else { continue }
             add(line.a)
             add(line.b)
         }
         var triangles = [(Point,Point,Point,Double)]()
-        for face in d.faces where !hidden.contains(face.layer) {
+        for face in d.faces where d.visible(face.layer,block:face.block,hidden:hidden) {
             let a = project(face.a), b = project(face.b), c = project(face.c)
             guard min(a.x,b.x,c.x) <= 24, max(a.x,b.x,c.x) >= -24,
                   min(a.y,b.y,c.y) <= 24, max(a.y,b.y,c.y) >= -24 else { continue }

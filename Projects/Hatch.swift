@@ -248,7 +248,7 @@ extension Drawing {
         hatches.append(h)
     }
 
-    func loadHatch(_ source: OCHatch,id: UInt64,layer: String) throws {
+    func loadHatch(_ source: OCHatch,id: UInt64,layer: String,rgb: UInt32?) throws {
         guard let points = source.points, id != 0, importedFillIDs.insert(id).inserted else { throw Hatch.invalid }
         var paths = [Polyline]()
         for v in UnsafeBufferPointer(start:points,count:Int(source.vertices)) {
@@ -270,7 +270,7 @@ extension Drawing {
             h.firstRGB = source.firstRGB
             h.lastRGB = source.lastRGB
         } else if source.gradient == 0 {
-            h.firstRGB = 0x39b7a6
+            h.firstRGB = rgb ?? 0x39b7a6
             h.lastRGB = h.firstRGB
         }
         guard let outer = paths.first else { throw Hatch.invalid }

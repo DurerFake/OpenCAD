@@ -154,7 +154,7 @@ struct Edit: Codable {
         case .erase: return
         }
         guard b.x.isFinite && b.y.isFinite && (b.x != a.x || b.y != a.y) else { throw invalid }
-        let updated = Segment(id:duplicate ?? id,layer:old.layer,kind:old.kind,a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z))
+        let updated = Segment(id:duplicate ?? id,layer:old.layer,kind:old.kind,a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),rgb:old.rgb)
         if let duplicate {
             guard !lines.contains(where:{ $0.id == duplicate }) else { throw invalid }
             lines.append(updated)
@@ -171,6 +171,8 @@ extension Drawing {
     func replay(_ next: History) throws -> Drawing {
         let d = Drawing()
         d.base = base
+        d.layerInfo = layerInfo
+        d.invisibleCount = invisibleCount
         d.lines = base
         d.basePolylines = basePolylines
         d.importedHatches = importedHatches
@@ -218,6 +220,7 @@ extension Drawing {
 
 extension Library {
     func save(_ next: History, item: Project, source: Drawing) throws -> Drawing {
+        for edit in next.done.dropFirst(source.history.done.count) { try source.checkLayers(edit) }
         let d = try source.replay(next)
         let data = try JSONEncoder().encode(next)
         try store(data, for:item.id)

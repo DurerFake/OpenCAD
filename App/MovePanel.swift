@@ -81,7 +81,7 @@ extension Camera {
     func pickLine(_ point: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>, mode: PickMode = .line) -> Segment? {
         var best: Segment?
         var distance: CGFloat = 18
-        for line in d.lines where !hidden.contains(line.layer) && line.a.z == line.b.z {
+        for line in d.lines where d.visible(line.layer,block:line.block,hidden:hidden) && line.a.z == line.b.z {
             switch mode {
             case .hatch: guard line.block == nil, d.polylines[line.id]?.closed == true else { continue }
             case .block: guard line.block != nil else { continue }

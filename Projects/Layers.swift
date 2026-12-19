@@ -1,0 +1,90 @@
+import SwiftUI
+
+struct LayerInfo: Equatable {
+    let rgb: UInt32
+    let off, frozen, locked: Bool
+    var status: String {
+        [off ? "关闭" : nil,frozen ? "冻结" : nil,locked ? "锁定" : nil].compactMap { $0 }.joined(separator:" · ")
+    }
+
+    static func color(_ value: UInt32) -> Color {
+        let v = value == 0 ? 0xffffff : value
+        return Color(.sRGB,red:Double(v >> 16 & 255)/255,green:Double(v >> 8 & 255)/255,blue:Double(v & 255)/255)
+    }
+}
+
+extension Drawing {
+    var originalHidden: Set<String> {
+        Set(layerInfo.compactMap { name,info in info.off || info.frozen ? name : nil })
+    }
+
+    func visible(_ layer: String,block: Int?,hidden: Set<String>) -> Bool {
+        if hidden.isEmpty { return true }
+        if hidden.contains(layer) { return false }
+        var node = block
+        while let i = node {
+            if hidden.contains(blocks[i].layer) { return false }
+            node = blocks[i].parent
+        }
+        return true
+    }
+
+    func editable(_ layer: String,block: Int? = nil) -> Bool {
+        if layerInfo[layer]?.locked == true { return false }
+        var node = block
+        while let i = node {
+            if layerInfo[blocks[i].layer]?.locked == true { return false }
+            node = blocks[i].parent
+        }
+        return true
+    }
+
+    func checkLayers(_ edit: Edit) throws {
+        guard layerInfo.values.contains(where:{ $0.locked }) else { return }
+        let failure = CADFailure(reason:"操作涉及原图锁定的图层，已保留上次保存的版本。")
+        if let block = edit.blockEdit {
+            let roots = Set(try targets(block))
+            var affected = Set<Int>()
+            for (i,b) in blocks.enumerated() where roots.contains(i) || (b.parent.map { affected.contains($0) } ?? false) {
+                guard editable(b.layer,block:b.parent) else { throw failure }
+                affected.insert(i)
+            }
+            func protected(_ layer: String,_ index: Int?) -> Bool {
+                guard let index, affected.contains(index) else { return false }
+                return !editable(layer)
+            }
+            if lines.contains(where:{ protected($0.layer,$0.block) }) ||
+                labels.contains(where:{ protected($0.layer,$0.block) }) ||
+                faces.contains(where:{ protected($0.layer,$0.block) }) { throw failure }
+            return
+        }
+        if let shape = edit.primitive {
+            if !editable(shape.layer) { throw failure }
+            return
+        }
+        if let poly = edit.poly {
+            if poly.add.contains(where:{ !editable($0.layer) }) { throw failure }
+            for id in poly.remove {
+                if let p = polylines[id], !editable(p.layer) { throw failure }
+            }
+            return
+        }
+        if let hatch = edit.hatch, let source = importedHatches.first(where:{ $0.original?.id == hatch.boundary }),
+           !editable(source.layer) { throw failure }
+        let ids = edit.pair.map { [$0.first,$0.second] } ?? [edit.id]
+        if lines.contains(where:{ ids.contains($0.id) && !editable($0.layer,block:$0.block) }) { throw failure }
+    }
+}
+
+extension Library {
+    func persistLayers(_ hidden: Set<String>, for project: Project) throws {
+        let data = try JSONEncoder().encode(hidden.sorted())
+        try data.write(to:project.url.appendingPathExtension("layers.json"),options:.atomic)
+    }
+
+    func hiddenLayers(for project: Project, fallback: Set<String>) throws -> Set<String> {
+        let path = project.url.appendingPathExtension("layers.json")
+        guard FileManager.default.fileExists(atPath:path.path) else { return fallback }
+        return try JSONDecoder().decode(Set<String>.self,from:Data(contentsOf:path))
+    }
+}

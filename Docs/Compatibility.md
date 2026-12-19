@@ -32,6 +32,10 @@ Windows 合成样图 Studio.dwg 中，将 #3B 向右平移 120，将 #3E 绕起�
 
 此项验证尚未覆盖全部 DWG 版本、桌面 CAD 重生成、缩略图与范围缓存、隐含约束或第三方自定义对象。测试中的尺寸 DWG 从合成 DXF 临时生成，转换器提示未解析编号 0x1F，仅用于预览与拒绝写回测试。
 
+## 图层状态与配色
+
+Layers.dxf 与由它临时转换的 R2000 DWG 均保留关闭、冻结、锁定和不可见标记。两者均读取 9 段可切换图层的线，跳过单独设为不可见的第 10 段。测试还核对了嵌套图层和随块色。旧版转换时 LibreDWG 提示未解析编号 0x1F，Services 图层从索引 3 变为 253，真彩色 #3377AA 变为索引色 #527CA5。该临时 DWG 只用于读取测试，不用于证明无损转换。
+
 ## 复跑
 
 将 [LibreDWG 0.15 Windows x64](https://github.com/LibreDWG/libredwg/releases/tag/0.15) 解压到 `.local`。该版本压缩包 SHA-256 为 `d1470a554df855d6adc6423e6e6dc564ff1ac64506d552c34816ce6b454e23da`。需 PowerShell 7、Python 3.12 和 .NET 8 SDK。

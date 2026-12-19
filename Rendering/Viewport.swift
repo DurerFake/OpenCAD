@@ -32,10 +32,12 @@ struct Viewport: UIViewRepresentable {
             r.source = drawing
             r.hidden = hidden
             var points: [SIMD4<Float>] = []
-            for line in drawing.lines where !hidden.contains(line.layer) {
+            for line in drawing.lines where drawing.visible(line.layer,block:line.block,hidden:hidden) {
+                let rgb = line.rgb ?? drawing.layerInfo[line.layer]?.rgb ?? 0xdde9f5
+                let tag = Float(bitPattern:0x41000000 | (rgb == 0 ? 0xffffff : rgb))
                 for p in [line.a,line.b] {
                     let q = (p - drawing.center) / drawing.extent
-                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),line.layer == "0" ? 0 : 1))
+                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),tag))
                 }
             }
             for h in drawing.hatches where !hidden.contains(h.layer) {
@@ -52,14 +54,21 @@ struct Viewport: UIViewRepresentable {
                     points.append(.init(Float(q.x),Float(q.y),Float(q.z),h.colorTag(p.w)))
                 }
             }
-            for face in [drawing.faces,drawing.ribbons].joined() where !hidden.contains(face.layer) {
+            for face in [drawing.faces,drawing.ribbons].joined() where drawing.visible(face.layer,block:face.block,hidden:hidden) {
                 let n = simd_cross(face.b-face.a,face.c-face.a)
                 let len = simd_length(n)
                 guard len > 0, len.isFinite else { continue }
                 let light = abs(simd_dot(n/len,simd_normalize(SIMD3<Double>(0.35,-0.45,1))))
+                let rgb = face.rgb ?? drawing.layerInfo[face.layer]?.rgb ?? 0x53acc9
+                let tint = rgb == 0 ? UInt32(0xffffff) : rgb
+                var tag: UInt32 = 0xc1000000
+                for shift in [0,8,16] {
+                    let channel = Double((tint >> shift) & 255)
+                    tag |= UInt32(channel*(0.22+0.38*min(light,1))) << shift
+                }
                 for p in [face.a,face.b,face.c] {
                     let q = (p-drawing.center)/drawing.extent
-                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),Float(-1-light)))
+                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),Float(bitPattern:tag)))
                 }
             }
             r.faceCount = points.count-r.count

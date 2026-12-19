@@ -5,6 +5,7 @@ struct BlockInstance {
     let parent: Int?
     let reference, definition: UInt64
     let basis: simd_double3x3
+    var layer = "0"
 }
 
 struct BlockEdit: Codable, Equatable {
@@ -100,13 +101,13 @@ extension Drawing {
             let m = (transforms[node] ?? identity) * (member ?? identity)
             let a = try point(line.a,m), b = try point(line.b,m)
             guard a != b || line.a == line.b else { throw invalid }
-            lines[i] = Segment(id:line.id,layer:line.layer,kind:line.kind,a:a,b:b,block:node)
+            lines[i] = Segment(id:line.id,layer:line.layer,kind:line.kind,a:a,b:b,block:node,rgb:line.rgb)
         }
         guard remaining.values.allSatisfy({ $0.isEmpty }) else { throw invalid }
         for i in faces.indices {
             let f = faces[i]
             guard let node = f.block, let m = transforms[node] else { continue }
-            faces[i] = try Face(layer:f.layer,a:point(f.a,m),b:point(f.b,m),c:point(f.c,m),block:node)
+            faces[i] = try Face(layer:f.layer,a:point(f.a,m),b:point(f.b,m),c:point(f.c,m),block:node,rgb:f.rgb)
         }
         for i in labels.indices {
             let label = labels[i]
@@ -116,7 +117,7 @@ extension Drawing {
             let h = label.height * hypot(y.x,y.y)
             guard h.isFinite, x.x.isFinite, x.y.isFinite else { throw invalid }
             labels[i] = CADLabel(position:try point(label.position,m),layer:label.layer,text:label.text,
-                                 height:h,angle:atan2(x.y,x.x),block:node,attachment:label.attachment)
+                                 height:h,angle:atan2(x.y,x.x),block:node,attachment:label.attachment,rgb:label.rgb)
         }
     }
 }

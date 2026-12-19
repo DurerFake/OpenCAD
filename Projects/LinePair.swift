@@ -38,7 +38,7 @@ struct LinePair: Codable {
         guard oc_intersection(point(p),point(q),point(r),point(s),&hit,&t,&u) == 1 else { throw invalid }
         let v = SIMD3(hit.x,hit.y,hit.z)
         func replace(_ line: Segment, _ start: Bool, _ value: SIMD3<Double>) -> Segment {
-            Segment(id:line.id,layer:line.layer,kind:line.kind,a:start ? value : line.a,b:start ? line.b : value)
+            Segment(id:line.id,layer:line.layer,kind:line.kind,a:start ? value : line.a,b:start ? line.b : value,rgb:line.rgb)
         }
         if !tool.corner {
             guard u >= 0, u <= 1, t > 0, tool == .trim ? t < 1 : t > 1 else { throw invalid }

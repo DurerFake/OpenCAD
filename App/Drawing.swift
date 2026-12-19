@@ -9,6 +9,7 @@ struct CADLabel: Equatable {
     let angle: Double
     var block: Int?
     var attachment: Int = 7
+    var rgb: UInt32?
 }
 
 struct Segment: Identifiable {
@@ -17,15 +18,21 @@ struct Segment: Identifiable {
     let kind: String
     let a, b: SIMD3<Double>
     var block: Int?
+    var rgb: UInt32?
 }
 
 struct Face: Equatable {
     let layer: String
     let a,b,c: SIMD3<Double>
     var block: Int?
+    var rgb: UInt32?
 }
 
 final class Drawing {
+    var layerInfo = [String:LayerInfo]()
+    var invisibleCount = 0
+    private var activeRGB: UInt32?
+    private var activeLayer = "0"
     var base: [Segment] = []
     var polylines: [UInt64:Polyline] = [:]
     var basePolylines: [UInt64:Polyline] = [:]
@@ -67,7 +74,7 @@ final class Drawing {
                 return
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
-                                        a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock))
+                                        a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock,rgb:result.activeRGB))
         }, { raw, _, layer, bytes, wide, origin, height, angle, attachment in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
@@ -84,7 +91,7 @@ final class Drawing {
             }
             let plain = value.replacingOccurrences(of:"\\P",with:"\n")
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
-                                     text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment)))
+                                     text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
@@ -93,13 +100,13 @@ final class Drawing {
                 return
             }
             scene.faces.append(Face(layer:String(validatingUTF8:layer) ?? "未知图层",
-                                    a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z),block:scene.activeBlock))
+                                    a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z),block:scene.activeBlock,rgb:scene.activeRGB))
         }, { raw,enter,ref,definition,origin,x,y in
             guard let raw else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             if enter != 0 {
                 let instance = BlockInstance(parent:d.activeBlock,reference:ref,definition:definition,
-                    basis:.init(columns:(.init(x.x,x.y,0),.init(y.x,y.y,0),.init(origin.x,origin.y,1))))
+                    basis:.init(columns:(.init(x.x,x.y,0),.init(y.x,y.y,0),.init(origin.x,origin.y,1))),layer:d.activeLayer)
                 d.activeBlock = d.blocks.count
                 d.blocks.append(instance)
             } else if let current = d.activeBlock {
@@ -124,8 +131,16 @@ final class Drawing {
             guard let raw, let layer, let value else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
-            do { try d.loadHatch(value.pointee,id:id,layer:name) }
+            do { try d.loadHatch(value.pointee,id:id,layer:name,rgb:d.activeRGB) }
             catch { d.omissions[name+" · HATCH",default:0] += 1 }
+        }, { raw,layer,layerRGB,rgb,flags in
+            guard let raw,let layer else { return }
+            let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            let name = String(validatingUTF8:layer) ?? "未知图层"
+            d.activeLayer = name
+            d.activeRGB = rgb
+            d.layerInfo[name] = LayerInfo(rgb:layerRGB,off:flags&1 != 0,frozen:flags&2 != 0,locked:flags&4 != 0)
+            if flags&8 != 0 { d.invisibleCount += 1 }
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
@@ -145,6 +160,7 @@ final class Drawing {
         names.formUnion(labels.map { $0.layer })
         names.formUnion(faces.map { $0.layer })
         names.formUnion(hatches.map { $0.layer })
+        names.formUnion(blocks.map { $0.layer })
         layers = names.sorted()
     }
     func fit() {

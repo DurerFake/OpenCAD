@@ -25,6 +25,9 @@ typedef struct {
     OCBlockVisitor instance;
     OCVertexVisitor vertex;
     OCHatchVisitor hatch;
+    OCStyleVisitor style;
+    uint32_t rgb,layer_rgb;
+    unsigned flags;
     Instance stack[24];
     unsigned depth, objects;
     int dimension;
@@ -382,15 +385,15 @@ static void geometry(Sink *s, Dwg_Object *o) {
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
-    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL);
+    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL);
 }
-int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill) {
+int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
-            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill};
+            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill,style,0xffffff,0xffffff};
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;
@@ -400,6 +403,14 @@ int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, 
     dwg_free(d);
     free(d);
     return err;
+}
+static uint32_t resolve_color(const Dwg_Color *c,uint32_t layer,uint32_t parent){
+    unsigned method=c->rgb>>24;
+    if(method==0xc2 || ((c->flag&0x80) && method==0)) return c->rgb&0xffffff;
+    int index=abs((int)c->index);
+    if(method==0xc1 || index==0) return parent;
+    if(method==0xc0 || index>=256) return layer;
+    return dwg_rgb_palette_index((unsigned short)index);
 }
 static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
         Sink s=*sink;
@@ -433,8 +444,22 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
 #endif
             }
             s.layer=name?name:"?";
-            if(inherited && name && !strcmp(name,"0")) s.layer=inherited;
-            geometry(&s,o);
+            s.layer_rgb=0xffffff;
+            s.flags=0;
+            if(inherited && name && !strcmp(name,"0")){
+                s.layer=inherited;
+                s.flags=sink->flags;
+                s.layer_rgb=sink->layer_rgb;
+            } else if(layer && layer->fixedtype==DWG_TYPE_LAYER && layer->tio.object && layer->tio.object->tio.LAYER){
+                Dwg_Object_LAYER *l=layer->tio.object->tio.LAYER;
+                s.layer_rgb=resolve_color(&l->color,0xffffff,0xffffff);
+                if(l->off || l->color.index<0) s.flags|=1;
+                if(l->frozen || (l->flag&1)) s.flags|=2;
+                if(l->locked || (l->flag&4)) s.flags|=4;
+            }
+            s.rgb=resolve_color(&e->color,s.layer_rgb,sink->rgb);
+            if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(e->invisible?8:0));
+            if(!e->invisible) geometry(&s,o);
             if(owned) free(name);
         }
         sink->remaining=s.remaining;

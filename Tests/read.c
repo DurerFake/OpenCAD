@@ -6,6 +6,18 @@
 #include <assert.h>
 static int segments,unsupported,labels,studio;
 static int nested,dimensionEdges,dimensionLabels;
+static unsigned styles;
+static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigned flags){
+    if(!strstr((const char*)ctx,"Layers.")) return;
+    const unsigned expected[]={0,1,2,4,0,0,0,8,1,1,0};
+    assert(styles<11 && flags==expected[styles]);
+    if(styles==0) assert(layer==0xff0000 && rgb==layer);
+    if(styles==5) assert(rgb==0x00ffff);
+    if(styles==6 && strstr((const char*)ctx,".dxf")) assert(rgb==0x3377aa);
+    if(styles==9) assert(!strcmp(name,"Services") && rgb==0xffff00);
+    if(styles==10) assert(!strcmp(name,"Details") && rgb==0xff00ff);
+    ++styles;
+}
 static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
@@ -90,10 +102,12 @@ int main(int argc,char **argv){
         vertices=closedVertices=0;
         fills=0;
         dimensionEdges=dimensionLabels=0;
-        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill);
+        styles=0;
+        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
         if(strstr(argv[i],"Dimensions.")) assert(dimensionEdges==28 && dimensionLabels==7 && faces==5 && !unsupported);
+        if(strstr(argv[i],"Layers.")) assert(styles==11 && segments==9 && !unsupported);
         if(strstr(argv[i],"Studio.")) assert(vertices==4 && closedVertices==4);
         if(strstr(argv[i],"Plan.dxf")) assert(vertices==3 && closedVertices==3);
         printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);

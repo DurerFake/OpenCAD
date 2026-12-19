@@ -51,6 +51,7 @@ struct Home: View {
                         sample("Mesh","dxf","三维网格","cube")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")
+                        sample("Layers","dxf","图层、锁定与对象颜色","square.3.layers.3d")
                     }
                 }
             }
@@ -137,6 +138,12 @@ struct Viewer: View {
     @State private var failure: String?
     @State private var camera = Camera()
     @State private var hidden = Set<String>()
+    @State private var layersReady = false
+    init(item: Project,drawing: Drawing) {
+        self.item = item
+        _drawing = State(initialValue:drawing)
+        _hidden = State(initialValue:drawing.originalHidden)
+    }
     @State private var orbit = false
     @State private var panel = false
     @State private var query = ""
@@ -289,6 +296,10 @@ struct Viewer: View {
                         guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:picking) else {
                             failure = picking.rawValue; return
                         }
+                        guard drawing.editable(picked.layer,block:picked.block) else {
+                            failure = "所选对象或所属图块位于锁定图层，可查看和测量。"
+                            return
+                        }
                         if picking == .dimension {
                             dimensionSource = picked
                         } else if picking == .hatch {
@@ -352,7 +363,20 @@ struct Viewer: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onChange(of:hidden) { value in
+            ruler = Measurement(mode:ruler.mode)
+            pick(nil)
+            guard layersReady else { return }
+            Task {
+                do { try await Library.shared.persistLayers(value,for:item) }
+                catch { failure = "图层设置未能保存。" }
+            }
+        }
         .task {
+            do {
+                hidden = try await Library.shared.hiddenLayers(for:item,fallback:drawing.originalHidden)
+            } catch { failure = "无法读取图层设置，已使用原图状态。" }
+            layersReady = true
             do {
                 marks = try await Library.shared.notes(for:item)
                 notesReady = true
@@ -458,6 +482,9 @@ struct Viewer: View {
                             ForEach(drawing.labels.indices.filter { drawing.labels[$0].text.localizedCaseInsensitiveContains(query) }, id:\.self) { index in
                                 Button(drawing.labels[index].text) {
                                     hidden.remove(drawing.labels[index].layer)
+                                    if let block = drawing.labels[index].block {
+                                        for i in drawing.ancestry(block) { hidden.remove(drawing.blocks[i].layer) }
+                                    }
                                     camera = Camera()
                                     orbit = false
                                     panel = false
@@ -472,10 +499,29 @@ struct Viewer: View {
                         }
                     }
                     Section("可见图层") {
+                        Button("恢复原图可见性") { hidden = drawing.originalHidden }
+                        Button("显示所有图层") { hidden = [] }
+                        if drawing.invisibleCount > 0 {
+                            Text("原图另有 \(drawing.invisibleCount) 个不可见对象，图层开关不会显示它们。").font(.caption)
+                        }
                         ForEach(drawing.layers,id:\.self) { layer in
-                            Toggle(layer,isOn:Binding(get:{ !hidden.contains(layer) },set:{ on in
+                            Toggle(isOn:Binding(get:{ !hidden.contains(layer) },set:{ on in
                                 if on { hidden.remove(layer) } else { hidden.insert(layer) }
-                            }))
+                            })) {
+                                HStack {
+                                    Circle().fill(LayerInfo.color(drawing.layerInfo[layer]?.rgb ?? 0xffffff))
+                                        .frame(width:12,height:12)
+                                    VStack(alignment:.leading) {
+                                        Text(layer)
+                                        if let info = drawing.layerInfo[layer], !info.status.isEmpty {
+                                            Text("原图 · " + info.status).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                            }
+                            .contextMenu {
+                                Button("仅显示此图层") { hidden = Set(drawing.layers).subtracting([layer]) }
+                            }
                         }
                     }
                 }.navigationTitle("图纸报告")

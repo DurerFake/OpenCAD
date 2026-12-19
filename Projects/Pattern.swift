@@ -91,7 +91,7 @@ struct LinePattern: Codable {
             guard origin.x.isFinite, origin.y.isFinite, end.x.isFinite, end.y.isFinite,
                   origin != end else { throw invalid }
             result.append(Segment(id:ids[i-1],layer:line.layer,kind:"LINE",
-                                  a:.init(origin.x,origin.y,line.a.z),b:.init(end.x,end.y,line.b.z)))
+                                  a:.init(origin.x,origin.y,line.a.z),b:.init(end.x,end.y,line.b.z),rgb:line.rgb))
         }
         return result
     }

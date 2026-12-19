@@ -3,6 +3,45 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testLayerColorsAndVisibility() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Layers",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertEqual(d.originalHidden,["Services","Frozen"])
+        XCTAssertEqual(d.layerInfo["Walls"]?.rgb,0xff0000)
+        XCTAssertEqual(d.layerInfo["Services"]?.rgb,0x00ff00)
+        XCTAssertEqual(d.layerInfo["Locked"]?.locked,true)
+        XCTAssertEqual(d.invisibleCount,1)
+        XCTAssertEqual(d.lines.count,9)
+        XCTAssertEqual(d.lines.filter { $0.layer == "Walls" }.compactMap { $0.rgb },[0xff0000,0x00ffff,0x3377aa])
+        let byBlock = try XCTUnwrap(d.lines.first { $0.block != nil && $0.layer == "Services" })
+        XCTAssertEqual(byBlock.rgb,0xffff00)
+        let child = try XCTUnwrap(d.lines.first { $0.block != nil && $0.layer == "Details" })
+        XCTAssertFalse(d.visible(child.layer,block:child.block,hidden:d.originalHidden))
+        XCTAssertTrue(d.visible(child.layer,block:child.block,hidden:[]))
+        let size = CGSize(width:390,height:620)
+        let camera = Camera()
+        let tap = camera.screen(child.a,in:d,size:size)
+        XCTAssertNil(camera.pickLine(tap,in:d,size:size,hidden:d.originalHidden,mode:.block))
+        XCTAssertEqual(camera.pickLine(tap,in:d,size:size,hidden:[],mode:.block)?.id,child.id)
+        XCTAssertNil(camera.nearest(tap,in:d,size:size,hidden:d.originalHidden))
+        XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:[]),child.a)
+        let locked = try XCTUnwrap(d.lines.first { $0.layer == "Locked" })
+        XCTAssertFalse(d.editable(locked.layer))
+        XCTAssertEqual(camera.nearest(camera.screen(locked.a,in:d,size:size),in:d,size:size,hidden:[]),locked.a)
+        let state = History(done:[try Edit(id:locked.id,command:"MOVE @1,0")])
+        do {
+            _ = try await Library.shared.save(state,item:item,source:d)
+            XCTFail("Locked layer was modified")
+        } catch is CADFailure {}
+        try await Library.shared.persistLayers(["Walls"],for:item)
+        let stored = try await Library.shared.hiddenLayers(for:item,fallback:d.originalHidden)
+        XCTAssertEqual(stored,["Walls"])
+        let loaded = try await Library.shared.open(item)
+        XCTAssertTrue(loaded.history.done.isEmpty)
+        let copy = try await Library.shared.export(item,scene:loaded,target:"dxf")
+        XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
+    }
+
     func testR2000PatchBoundaries() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let original = try Data(contentsOf:url)
