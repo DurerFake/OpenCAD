@@ -2,6 +2,31 @@ import XCTest
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testTrimExtendAndCorners() throws {
+        let horizontal = Segment(id:1,layer:"0",kind:"LINE",a:.init(-5,0,0),b:.init(2,0,0))
+        let vertical = Segment(id:2,layer:"0",kind:"LINE",a:.init(0,5,0),b:.init(0,-1,0))
+        func apply(_ op: PairTool, _ size: Double = 1, _ x: Segment, _ y: Segment) throws -> [Segment] {
+            var lines = [x,y]
+            let pair = LinePair(first:1,second:2,firstStart:false,secondStart:false,tool:op,amount:size)
+            try pair.apply(to:&lines,newID:3)
+            return lines
+        }
+        let trimmed = try apply(.trim,1,horizontal,vertical)
+        XCTAssertEqual(trimmed[0].b,.zero)
+        let bevel = try apply(.bevel,1,horizontal,vertical)
+        XCTAssertEqual(bevel.count,3)
+        XCTAssertEqual(bevel.last?.a,SIMD3<Double>(-1,0,0))
+        XCTAssertEqual(bevel.last?.b,SIMD3<Double>(0,1,0))
+        let extended = try apply(.extendLine,1,bevel[0],vertical)
+        XCTAssertEqual(extended[0].b,.zero)
+        let arc = try apply(.round,1,horizontal,vertical)
+        XCTAssertEqual(arc.count,50)
+        XCTAssertEqual(arc[2].a.x,-1,accuracy:1e-8)
+        XCTAssertEqual(arc.last!.b.y,1,accuracy:1e-8)
+        XCTAssertThrowsError(try apply(.round,6,horizontal,vertical))
+        let parallel = Segment(id:2,layer:"0",kind:"LINE",a:.init(0,2,0),b:.init(5,2,0))
+        XCTAssertThrowsError(try apply(.trim,1,horizontal,parallel))
+    }
     func testPlanWithChineseLabel() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Plan",withExtension:"dxf"))
         let (_,plan) = try await Library.shared.importFile(url)

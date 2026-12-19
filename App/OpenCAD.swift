@@ -113,6 +113,9 @@ struct Viewer: View {
     let item: Project
     @State var drawing: Drawing
     @State private var selected: Segment?
+    @State private var pairing = false
+    @State private var firstLine: Segment?
+    @State private var secondLine: Segment?
     @State private var moving = false
     @State private var adding = false
     @State private var exporting = false
@@ -191,10 +194,17 @@ struct Viewer: View {
                 Spacer()
                 Button("完成批注") { pen = nil }
             } else {
-            Button("绘制") { adding = true }
-            Button(moving ? "取消选线" : "编辑直线") {
-                moving.toggle()
-                ruler = Measurement()
+            if moving {
+                Button("取消选线") { moving = false; pairing = false; firstLine = nil }
+                Text(pairing && firstLine != nil ? "选第二条线" : "选择直线").font(.caption)
+            } else {
+                Button("绘制") { adding = true }
+                Menu("编辑") {
+                    Button("单条直线") { pairing = false; moving = true; ruler = Measurement() }
+                    Button("修剪、延伸、倒角、圆角") {
+                        pairing = true; firstLine = nil; moving = true; ruler = Measurement()
+                    }
+                }
             }
             Spacer()
             Button("撤销") {
@@ -252,8 +262,13 @@ struct Viewer: View {
                     .onEnded { camera = adjusted(.zero,$0) })
                 .onTapGesture { point in
                     if moving {
-                        selected = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden)
-                        if selected == nil { failure = "请点选一条可见的二维直线" }
+                        guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden) else {
+                            failure = "请点选一条可见的二维直线"; return
+                        }
+                        if !pairing { selected = picked }
+                        else if firstLine == nil { firstLine = picked }
+                        else if firstLine?.id == picked.id { failure = "请选择另一条直线" }
+                        else { secondLine = picked }
                         return
                     }
                     guard ruler.mode != .off else { return }
@@ -307,6 +322,16 @@ struct Viewer: View {
             } catch { failure = "批注读取失败，已保护原记录。" }
         }
         .disabled(saving)
+        .sheet(item:$secondLine,onDismiss:{ firstLine = nil; moving = false; pairing = false }) { line in
+            if let firstLine {
+                PairPanel(first:firstLine,second:line) { edit in
+                    var state = drawing.history
+                    state.done.append(edit)
+                    state.redo.removeAll()
+                    save(state)
+                }
+            }
+        }
         .fileExporter(isPresented:$exporting,document:exportCopy,contentType:.data,defaultFilename:exportName) { result in
             exportCopy = nil
             if case let .failure(error) = result { failure = error.localizedDescription }

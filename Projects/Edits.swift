@@ -20,8 +20,15 @@ struct Edit: Codable {
     let x: Double
     let y: Double
     var primitive: Primitive?
+    var pair: LinePair?
     var tool: LineTool?
     var duplicate: UInt64?
+    init(pair: LinePair) {
+        self.pair = pair
+        id = UInt64.random(in:(1 << 63)...UInt64.max)
+        x = 0
+        y = 0
+    }
 
     init(create shape: Primitive) {
         id = UInt64.random(in: (1 << 63)...UInt64.max)
@@ -67,6 +74,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
+        if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
                 throw CADFailure(reason:"图元编号重复")

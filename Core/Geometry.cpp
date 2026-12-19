@@ -1,6 +1,22 @@
 #include "OpenCAD.h"
 #include <math.h>
 
+int oc_intersection(OCPoint p, OCPoint q, OCPoint r, OCPoint s,
+                    OCPoint *hit, double *t, double *u) {
+    if(!hit || !t || !u || p.z!=q.z || p.z!=r.z || p.z!=s.z) return 0;
+    const double ax=q.x-p.x, ay=q.y-p.y, bx=s.x-r.x, by=s.y-r.y;
+    const double det=ax*by-ay*bx;
+    if(!isfinite(det) || fabs(det)<=1e-12*hypot(ax,ay)*hypot(bx,by)) return 0;
+    const double dx=r.x-p.x, dy=r.y-p.y;
+    const double a=(dx*by-dy*bx)/det, b=(dx*ay-dy*ax)/det;
+    OCPoint point={p.x+ax*a,p.y+ay*a,p.z};
+    if(!isfinite(a) || !isfinite(b) || !isfinite(point.x+point.y+point.z)) return 0;
+    *hit=point;
+    *t=a;
+    *u=b;
+    return 1;
+}
+
 int oc_move_line(OCPoint *a, OCPoint *b, double dx, double dy) {
     if (!a || !b || a==b || a->z!=b->z || !isfinite(dx) || !isfinite(dy)) return 0;
     OCPoint p={a->x+dx,a->y+dy,a->z},q={b->x+dx,b->y+dy,b->z};

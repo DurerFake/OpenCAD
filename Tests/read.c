@@ -30,6 +30,11 @@ int main(int argc,char **argv){
     assert(!oc_move_line(rect,rect+1,NAN,0) && rect[0].x==0);
     assert(oc_move_line(rect,rect+1,120,0) && rect[0].x==120 && rect[1].x==123);
     assert(oc_move_line(rect,rect+1,-120,0) && rect[0].x==0 && rect[1].x==3);
+    double t,u;
+    OCPoint hit;
+    assert(oc_intersection(rect[0],rect[2],rect[1],rect[3],&hit,&t,&u));
+    assert(t==0.5 && u==0.5 && hit.x==1.5 && hit.y==2);
+    assert(!oc_intersection(rect[0],rect[1],rect[2],rect[3],&hit,&t,&u));
     int failed=0;
     for(int i=1;i<argc;i++){
         segments=unsupported=labels=studio=nested=0;

@@ -16,6 +16,9 @@ double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);
 double oc_area(const OCPoint *points, int count);
 int oc_move_line(OCPoint *a, OCPoint *b, double dx, double dy);
+// p->q and r->s. Return their XY intersection and signed line parameters.
+int oc_intersection(OCPoint p, OCPoint q, OCPoint r, OCPoint s,
+                    OCPoint *hit, double *t, double *u);
 #ifdef __cplusplus
 }
 #endif
