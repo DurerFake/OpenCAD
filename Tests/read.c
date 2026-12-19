@@ -6,6 +6,15 @@
 #include <assert.h>
 static int segments,unsupported,labels,studio;
 static int nested;
+static unsigned fills;
+static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
+    ++fills;
+    if(strstr((const char*)ctx,"Hatch.dxf")){
+        if(!strcmp(layer,"Ring")) assert(h->vertices==8 && h->points[4].loop==1 && !h->rows);
+        else if(!strcmp(layer,"Pattern")) assert(h->rows==1 && fabs(h->pattern->angle-acos(-1)/4)<1e-8);
+        else assert(!strcmp(layer,"Gradient") && h->gradient && fabs(h->angle-25*acos(-1)/180)<1e-8);
+    }
+}
 static unsigned vertices,closedVertices;
 static void vertex(void *ctx,uint64_t id,const char *layer,unsigned index,int closed,OCPoint point,double bulge,double start,double end){
     ++vertices;
@@ -69,8 +78,10 @@ int main(int argc,char **argv){
         faces=chinese=0;
         depth=leaves=0;
         vertices=closedVertices=0;
-        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex);
+        fills=0;
+        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
+        if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
         if(strstr(argv[i],"Studio.")) assert(vertices==4 && closedVertices==4);
         if(strstr(argv[i],"Plan.dxf")) assert(vertices==3 && closedVertices==3);
         printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);

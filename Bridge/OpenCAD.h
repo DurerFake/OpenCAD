@@ -17,7 +17,20 @@ typedef void (*OCBlockVisitor)(void*, int entering, uint64_t reference, uint64_t
                                OCPoint origin, OCPoint xAxis, OCPoint yAxis);
 typedef void (*OCVertexVisitor)(void *, uint64_t, const char *layer, unsigned index,
                                 int closed, OCPoint point, double bulge, double startWidth, double endWidth);
-int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor);
+typedef struct { double x,y,bulge; unsigned loop; } OCHatchVertex;
+typedef struct {
+    double angle,x,y,dx,dy;
+    unsigned count;
+    const double *dashes;
+} OCHatchRow;
+typedef struct {
+    double z,angle;
+    unsigned gradient,vertices,rows;
+    const OCHatchVertex *points;
+    const OCHatchRow *pattern;
+} OCHatch;
+typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);
+int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);

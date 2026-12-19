@@ -24,6 +24,7 @@ typedef struct {
     OCFaceVisitor face;
     OCBlockVisitor instance;
     OCVertexVisitor vertex;
+    OCHatchVisitor hatch;
     Instance stack[24];
     unsigned depth, objects;
 } Sink;
@@ -92,9 +93,62 @@ static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
     arc(s,c,hypot(a.x-c.x,a.y-c.y),atan2(a.y-c.y,a.x-c.x),4*atan(k));
     s->kind=saved;
 }
+static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
+    if(!p || !s->hatch || s->depth || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
+       !p->num_paths || p->num_paths>512 || p->num_deflines>128 ||
+       (p->num_deflines && !p->deflines) || (!p->is_solid_fill && !p->is_gradient_fill && !p->num_deflines)) return 0;
+    unsigned total=0;
+    for(unsigned i=0;i<p->num_paths;i++){
+        Dwg_HATCH_Path *path=p->paths+i;
+        unsigned n=path->num_segs_or_paths;
+        if(n<2 || n>20000-total || (path->flag&32)) return 0;
+        if(path->flag&2){
+            if(!path->closed || !path->polyline_paths) return 0;
+        } else {
+            if(!path->segs) return 0;
+            for(unsigned j=0;j<n;j++){
+                Dwg_HATCH_PathSeg *a=path->segs+j,*b=path->segs+(j+1)%n;
+                if(a->curve_type!=1 || b->curve_type!=1 ||
+                   hypot(a->second_endpoint.x-b->first_endpoint.x,a->second_endpoint.y-b->first_endpoint.y)>1e-8) return 0;
+            }
+        }
+        total+=n;
+    }
+    if(total>s->remaining) { s->remaining=0; return 0; }
+    OCHatchRow rows[128];
+    for(unsigned i=0;i<p->num_deflines;i++){
+        Dwg_HATCH_DefLine *line=p->deflines+i;
+        if(line->num_dashes>64 || (line->num_dashes && !line->dashes)) return 0;
+        rows[i]=(OCHatchRow){line->angle,line->pt0.x,line->pt0.y,line->offset.x,line->offset.y,
+                             line->num_dashes,line->dashes};
+    }
+    OCHatchVertex *points=calloc(total,sizeof *points);
+    if(!points) return 0;
+    unsigned k=0;
+    for(unsigned i=0;i<p->num_paths;i++){
+        Dwg_HATCH_Path *path=p->paths+i;
+        for(unsigned j=0;j<path->num_segs_or_paths;j++){
+            if(path->flag&2){
+                Dwg_HATCH_PolylinePath *v=path->polyline_paths+j;
+                points[k++]=(OCHatchVertex){v->point.x,v->point.y,v->bulge,i};
+            } else {
+                Dwg_HATCH_PathSeg *v=path->segs+j;
+                points[k++]=(OCHatchVertex){v->first_endpoint.x,v->first_endpoint.y,0,i};
+            }
+        }
+    }
+    OCHatch value={p->elevation,p->gradient_angle,p->is_gradient_fill,total,p->num_deflines,points,rows};
+    s->remaining-=total;
+    s->hatch(s->context,s->id,s->layer,&value);
+    free(points);
+    return 1;
+}
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
+    case DWG_TYPE_HATCH:
+        if(hatch(s,e->tio.HATCH)) return;
+        break;
     case DWG_TYPE_INSERT: {
         Dwg_Entity_INSERT *p=e->tio.INSERT;
         if(!p || !PLANAR(p) || !p->block_header || s->depth>=24) break;
@@ -288,15 +342,15 @@ static void geometry(Sink *s, Dwg_Object *o) {
     s->visit(s->context,s->id,s->kind,s->layer,NULL,NULL);
 }
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face) {
-    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL);
+    return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL);
 }
-int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex) {
+int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
-            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex};
+            d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill};
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         if(!model) err=-2;

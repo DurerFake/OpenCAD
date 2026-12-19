@@ -29,6 +29,10 @@ final class Drawing {
     var polylines: [UInt64:Polyline] = [:]
     var basePolylines: [UInt64:Polyline] = [:]
     var ribbons: [Face] = []
+    var importedHatches = [Hatch]()
+    var hatches = [Hatch]()
+    var hatchVertices = 0
+    var hatchSpecs = [UInt64:HatchSpec]()
     private var ambiguousPolylines = Set<UInt64>()
     var baseLabels: [CADLabel] = []
     var baseFaces: [Face] = []
@@ -113,11 +117,18 @@ final class Drawing {
                 return
             }
             d.polylines[id]?.vertices.append(PolyVertex(point:.init(p.x,p.y),bulge:k,start:start,end:end))
+        }, { raw,id,layer,value in
+            guard let raw, let layer, let value else { return }
+            let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            let name = String(validatingUTF8:layer) ?? "未知图层"
+            do { try d.loadHatch(value.pointee,id:id,layer:name) }
+            catch { d.omissions[name+" · HATCH",default:0] += 1 }
         })
         guard d.warning >= 0 else {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
         }
-        d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer } + d.faces.map { $0.layer }).sorted()
+        d.importedHatches = d.hatches
+        d.refreshLayers()
         d.base = d.lines
         d.basePolylines = d.polylines
         d.refreshWidths()
@@ -126,10 +137,23 @@ final class Drawing {
         d.fit()
         return d
     }
+    func refreshLayers() {
+        var names = Set(lines.map { $0.layer })
+        names.formUnion(labels.map { $0.layer })
+        names.formUnion(faces.map { $0.layer })
+        names.formUnion(hatches.map { $0.layer })
+        layers = names.sorted()
+    }
     func fit() {
         let d = self
-        if let start = d.lines.first?.a ?? d.labels.first?.position ?? d.faces.first?.a {
+        let initial = d.lines.first?.a ?? d.labels.first?.position ?? d.faces.first?.a
+        if let start = initial ?? hatches.first?.bounds.first {
             var low = start, high = start
+            for hatch in hatches {
+                for p in hatch.bounds {
+                    for i in 0..<3 { low[i] = min(low[i],p[i]); high[i] = max(high[i],p[i]) }
+                }
+            }
             for line in d.lines {
                 for i in 0..<3 {
                     low[i] = min(low[i],line.a[i],line.b[i])

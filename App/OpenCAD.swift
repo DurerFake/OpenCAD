@@ -49,6 +49,7 @@ struct Home: View {
                         sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")
                         sample("Nested","dxf","嵌套图块","square.stack.3d.up")
                         sample("Mesh","dxf","三维网格","cube")
+                        sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                     }
                 }
             }
@@ -116,6 +117,7 @@ struct Viewer: View {
     @State private var patternSource: Segment?
     @State private var blockSource: Segment?
     @State private var polySource: Polyline?
+    @State private var hatchSource: Polyline?
     @State private var picking: PickMode?
     private func pick(_ mode: PickMode?) {
         picking = mode
@@ -209,6 +211,7 @@ struct Viewer: View {
                 Menu("编辑") {
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
+                    Button("创建或修改填充") { pick(.hatch) }.disabled(!drawing.polylines.values.contains { $0.closed })
                     Button("图块与块内直线") { pick(.block) }.disabled(drawing.blocks.isEmpty)
                     Button("创建或修改阵列") { pick(.array) }
                     Button("修剪、延伸、倒角、圆角") { pick(.pair) }
@@ -273,7 +276,9 @@ struct Viewer: View {
                         guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:picking) else {
                             failure = picking.rawValue; return
                         }
-                        if picking == .poly {
+                        if picking == .hatch {
+                            hatchSource = drawing.polylines[picked.id]
+                        } else if picking == .poly {
                             polySource = drawing.polylines[picked.id]
                         } else if picking == .block {
                             blockSource = picked
@@ -294,7 +299,7 @@ struct Viewer: View {
                     } else { ruler.hint = "附近没有可捕捉的端点" }
                 }
                 .overlay {
-                    if drawing.lines.isEmpty && drawing.labels.isEmpty && drawing.faces.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
+                    if drawing.lines.isEmpty && drawing.labels.isEmpty && drawing.faces.isEmpty && drawing.hatches.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
                 }
                 .overlay {
                     if camera.yaw == 0 && camera.pitch == 0 && !orbit {
@@ -359,6 +364,14 @@ struct Viewer: View {
                 state.done.append(edit)
                 state.redo.removeAll()
                 hidden.remove(layer)
+                save(state)
+            }
+        }
+        .sheet(item:$hatchSource,onDismiss:{ pick(nil) }) { shape in
+            HatchPanel(path:shape,drawing:drawing) { change in
+                var state = drawing.history
+                state.done.append(Edit(hatch:change))
+                state.redo.removeAll()
                 save(state)
             }
         }

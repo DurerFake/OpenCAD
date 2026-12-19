@@ -1,0 +1,132 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct HatchPanel: View {
+    let path: Polyline
+    let paths: [UInt64:Polyline]
+    let commit: (HatchChange) -> Void
+    let existing: Bool
+    @State private var spec: HatchSpec
+    @State private var preview: Drawing?
+    @State private var error: String?
+    @State private var importing = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(path: Polyline, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
+        self.path = path
+        paths = drawing.polylines
+        self.commit = commit
+        existing = drawing.hatchSpecs[path.id] != nil
+        _spec = State(initialValue:drawing.hatchSpecs[path.id] ?? HatchSpec())
+    }
+
+    private func refresh() {
+        preview = nil
+        error = nil
+        do {
+            let scene = Drawing()
+            try scene.addHatch(spec.build(path,in:paths))
+            scene.lines = try path.geometry().edges
+            for id in spec.holes {
+                if let hole = paths[id] { scene.lines += try hole.geometry().edges }
+            }
+            scene.fit()
+            preview = scene
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func field(_ name: String,_ number: Binding<Double>) -> some View {
+        HStack {
+            Text(name)
+            TextField(name,value:number,format:.number).keyboardType(.numbersAndPunctuation)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private var candidates: [Polyline] {
+        paths.values.filter { $0.closed && $0.id != path.id && $0.z == path.z }.sorted { $0.id < $1.id }
+    }
+
+    private func loadPattern(_ result: Result<URL,Error>) {
+        do {
+            let url = try result.get()
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let handle = try FileHandle(forReadingFrom:url)
+            defer { try? handle.close() }
+            guard let bytes = try handle.read(upToCount:262145), bytes.count <= 262144,
+                  let text = String(data:bytes,encoding:.utf8) else {
+                throw CADFailure(reason:"请选择不超过 256 KB 的 UTF-8 或 ASCII 图案文件。")
+            }
+            _ = try HatchRow.parse(text,scale:1,rotation:0)
+            spec.pattern = text
+            refresh()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("关联边界 · \(path.layer) · #\(path.id)") {
+                    Picker("样式",selection:$spec.style) {
+                        ForEach(HatchStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                    if spec.style != .solid { field("角度 (°)",$spec.angle) }
+                    if spec.style == .lines || spec.style == .grid { field("间距",$spec.spacing) }
+                    if spec.style == .pat {
+                        field("比例",$spec.scale)
+                        Button("从本机导入 PAT") { importing = true }
+                        TextEditor(text:$spec.pattern).font(.caption.monospaced()).frame(height:85)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        Text("使用文件中的第一个图案。可直接编辑定义行。").font(.caption)
+                    }
+                }
+                if !candidates.isEmpty {
+                    Section("孔洞与孤岛 · 选择外框内的闭合路径") {
+                        ForEach(candidates) { other in
+                            Button {
+                                if spec.holes.contains(other.id) { spec.holes.removeAll { $0 == other.id } }
+                                else { spec.holes.append(other.id) }
+                            } label: {
+                                HStack {
+                                    Text("\(other.layer) · #\(other.id)")
+                                    Spacer()
+                                    if let p = other.vertices.first?.point {
+                                        Text(String(format:"(%.4g, %.4g)",p.x,p.y)).font(.caption)
+                                    }
+                                    Image(systemName:spec.holes.contains(other.id) ? "checkmark.circle.fill" : "circle")
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("预览") {
+                    Button("更新预览") { refresh() }
+                    if let scene = preview, let h = scene.hatches.first {
+                        Viewport(drawing:scene,hidden:[],camera:Camera()).frame(height:175)
+                        Text(String(format:"近似净面积 %.7g 平方单位",h.area))
+                    }
+                    if let error { Text(error).foregroundStyle(.orange) }
+                    if existing {
+                        Button("移除填充",role:.destructive) {
+                            commit(HatchChange(boundary:path.id,spec:nil))
+                            dismiss()
+                        }
+                    }
+                }
+                Text("关联填充仅保存在本地项目中，暂不支持导出。").font(.footnote)
+            }
+            .navigationTitle("边界填充").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("保存") { commit(HatchChange(boundary:path.id,spec:spec)); dismiss() }
+                        .disabled(preview == nil)
+                }
+            }
+            .onAppear { refresh() }
+            .onChange(of:spec) { _ in preview = nil; error = nil }
+            .fileImporter(isPresented:$importing,allowedContentTypes:[.data],onCompletion:loadPattern)
+        }
+    }
+}

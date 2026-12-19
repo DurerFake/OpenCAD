@@ -100,6 +100,12 @@ extension Library {
         var parents: [UInt64:UInt64] = [:]
         var shapes: [UInt64:Polyline] = [:]
         for edit in scene.history.done {
+            if edit.hatch != nil {
+                guard scene.hatchSpecs.isEmpty else {
+                    throw CADFailure(reason:"无法保留填充关联，已阻止导出并保留本地项目。")
+                }
+                continue
+            }
             if let poly = edit.poly {
                 guard poly.remove.count == 1, poly.add.count == 1, let id = poly.remove.first,
                       poly.add.first?.id == id, scene.basePolylines[id] != nil,

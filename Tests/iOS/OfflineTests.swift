@@ -3,6 +3,71 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testImportedAndLinkedHatch() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertTrue(d.omissions.isEmpty)
+        XCTAssertEqual(d.hatches.count,3)
+        let ring = try XCTUnwrap(d.hatches.first { $0.layer == "Ring" })
+        XCTAssertEqual(ring.area,1700,accuracy:1e-8)
+        XCTAssertFalse(ring.triangles.isEmpty)
+        let gradient = try XCTUnwrap(d.hatches.first { $0.layer == "Gradient" })
+        XCTAssertEqual(Set(gradient.triangles.map { $0.w }).count,4)
+        XCTAssertFalse(try XCTUnwrap(d.hatches.first { $0.layer == "Pattern" }).strokes.isEmpty)
+        let paths = d.polylines.values.sorted { $0.id < $1.id }
+        XCTAssertEqual(paths.count,3)
+        let outer = paths[0], hole = paths[1], circle = paths[2]
+        var spec = HatchSpec(style:.solid,holes:[hole.id])
+        let fill = try spec.build(outer,in:d.polylines)
+        XCTAssertEqual(fill.area,7900,accuracy:1e-7)
+        spec.holes.append(circle.id)
+        let cut = try spec.build(outer,in:d.polylines)
+        XCTAssertEqual(cut.area,7900-400*Double.pi,accuracy:0.5)
+        var state = History()
+        state.done.append(Edit(hatch:HatchChange(boundary:outer.id,spec:spec)))
+        var smaller = hole
+        smaller.vertices[2].point.x -= 10
+        smaller.vertices[3].point.x -= 10
+        state.done.append(Edit(poly:PolyChange(remove:[hole.id],add:[smaller])))
+        _ = try await Library.shared.save(state,item:item,source:d)
+        let loaded = try await Library.shared.open(item)
+        XCTAssertEqual(loaded.hatches.count,4)
+        XCTAssertEqual(try XCTUnwrap(loaded.hatches.last).area,cut.area+300,accuracy:1e-6)
+        state.redo.append(state.done.removeLast())
+        XCTAssertEqual(try XCTUnwrap(loaded.replay(state).hatches.last).area,cut.area,accuracy:1e-6)
+        var broken = outer
+        broken.closed = false
+        var invalid = state
+        invalid.done.append(Edit(poly:PolyChange(remove:[outer.id],add:[broken])))
+        XCTAssertThrowsError(try loaded.replay(invalid))
+        do {
+            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
+            XCTFail("Do not discard local hatch")
+        } catch is CADFailure {}
+        state.done.append(Edit(hatch:HatchChange(boundary:outer.id,spec:nil)))
+        XCTAssertEqual(try loaded.replay(state).hatches.count,3)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
+    func testHatchClippingAndDashes() throws {
+        let outer = try Polyline.parse("PLINE 0,0 10,0 10,10 0,10 C",layer:"A")
+        let hole = try Polyline.parse("PLINE 2,2 8,2 8,8 2,8 C",layer:"A")
+        var spec = HatchSpec(style:.lines,angle:0,spacing:5,holes:[hole.id])
+        let h = try spec.build(outer,in:[hole.id:hole])
+        XCTAssertEqual(h.area,64,accuracy:1e-10)
+        XCTAssertEqual(h.strokes.filter { $0.y == 5 }.map { $0.x },[0,2,8,10])
+        spec.style = .pat
+        spec.pattern = "*DASH\n0,0,0,0,5,1,-1\n*IGNORE\n45,0,0,0,2"
+        let dashed = try spec.build(outer,in:[hole.id:hole])
+        XCTAssertEqual(dashed.strokes.filter { $0.y == 5 }.map { $0.x },[0,1,8,9])
+        spec.pattern = "0,0,0,0,0"
+        XCTAssertThrowsError(try spec.build(outer,in:[hole.id:hole]))
+        spec.style = .solid
+        XCTAssertThrowsError(try spec.build(hole,in:[outer.id:outer]))
+        let crossed = try Polyline.parse("PLINE 0,0 5,5 5,0 0,5 C",layer:"A")
+        XCTAssertThrowsError(try HatchSpec().build(crossed,in:[:]))
+    }
+
     func testArcWidthsSplitJoinAndReverse() throws {
         var p = try Polyline.parse("PLINE 0,0,1 @10,0 10,10",layer:"A")
         p.vertices[0].start = 2

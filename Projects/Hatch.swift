@@ -1,0 +1,244 @@
+import Foundation
+
+typealias HatchPoint = SIMD2<Double>
+
+struct HatchRow: Codable, Equatable {
+    var angle: Double
+    var origin = HatchPoint.zero
+    var offset: HatchPoint
+    var dashes = [Double]()
+
+    // PAT deltas are expressed in the pattern line's coordinate system.
+    static func parse(_ text: String, scale: Double, rotation: Double) throws -> [HatchRow] {
+        guard scale.isFinite, scale > 0, rotation.isFinite else { throw Hatch.invalid }
+        var rows = [HatchRow]()
+        func rotated(_ p: HatchPoint, _ angle: Double) -> HatchPoint {
+            let c = cos(angle), s = sin(angle)
+            return HatchPoint(p.x*c-p.y*s,p.x*s+p.y*c)*scale
+        }
+        for raw in text.components(separatedBy:.newlines) {
+            let line = raw.components(separatedBy:";")[0].trimmingCharacters(in:.whitespaces)
+            if line.isEmpty { continue }
+            if line.hasPrefix("*") {
+                if !rows.isEmpty { break }
+                continue
+            }
+            let v = line.components(separatedBy:",").map { Double($0.trimmingCharacters(in:.whitespaces)) ?? .nan }
+            guard (5...69).contains(v.count), v.allSatisfy({ $0.isFinite }), rows.count < 128 else { throw Hatch.invalid }
+            let angle = v[0] * .pi / 180 + rotation
+            rows.append(HatchRow(angle:angle,origin:rotated(.init(v[1],v[2]),rotation),
+                                 offset:rotated(.init(v[3],v[4]),angle),dashes:v.dropFirst(5).map { $0*scale }))
+        }
+        guard !rows.isEmpty else { throw Hatch.invalid }
+        return rows
+    }
+}
+
+enum HatchStyle: String, Codable, CaseIterable {
+    case solid = "实心", gradient = "渐变", lines = "斜线", grid = "网格", pat = "PAT"
+}
+
+struct HatchSpec: Codable, Equatable {
+    var style = HatchStyle.lines
+    var angle = 45.0
+    var spacing = 5.0
+    var pattern = "*BRICK\n0,0,0,0,5\n90,0,0,5,10,5,-5"
+    var scale = 1.0
+    var holes = [UInt64]()
+
+    func build(_ outer: Polyline, in paths: [UInt64:Polyline]) throws -> Hatch {
+        guard outer.closed, angle.isFinite, spacing.isFinite, spacing > 0,
+              Set(holes).count == holes.count, !holes.contains(outer.id) else { throw Hatch.invalid }
+        var loops = [outer]
+        for id in holes {
+            guard let hole = paths[id], hole.closed, hole.z == outer.z else {
+                throw CADFailure(reason:"填充需要闭合、同高的边界。请先删除相关填充或取消孔洞。")
+            }
+            loops.append(hole)
+        }
+        let a = angle * Double.pi / 180
+        var rows = [HatchRow]()
+        switch style {
+        case .lines,.grid:
+            for t in (style == .grid ? [a,a+Double.pi/2] : [a]) {
+                rows.append(HatchRow(angle:t,offset:.init(-sin(t)*spacing,cos(t)*spacing)))
+            }
+        case .pat: rows = try HatchRow.parse(pattern,scale:scale,rotation:a)
+        default: break
+        }
+        return try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true)
+    }
+}
+
+struct Hatch {
+    static var invalid: CADFailure { CADFailure(reason:"请检查填充边界、孔洞、间距和图案参数。") }
+    static var dense: CADFailure { CADFailure(reason:"填充过密或边界过复杂，请增大间距或简化边界。") }
+    let layer: String
+    let bounds: [SIMD3<Double>]
+    var triangles = [SIMD4<Double>]()
+    var strokes = [SIMD3<Double>]()
+    var area = 0.0
+
+    private struct Edge {
+        let a,b: HatchPoint
+        func x(_ y: Double) -> Double { a.x+(b.x-a.x)*((y-a.y)/(b.y-a.y)) }
+        func crosses(_ y: Double) -> Bool { (a.y <= y && b.y > y) || (b.y <= y && a.y > y) }
+    }
+
+    init(layer: String,paths: [Polyline],gradient: Bool,angle: Double,rows: [HatchRow],validateHoles: Bool = false) throws {
+        self.layer = layer
+        guard let outer = paths.first, angle.isFinite else { throw Self.invalid }
+        let z = outer.z
+        var edges = [Edge]()
+        var rings = [[Edge]]()
+        for path in paths {
+            guard path.closed, path.z == z else { throw Self.invalid }
+            let segments = try path.geometry().edges
+            let ring = segments.map { Edge(a:.init($0.a.x,$0.a.y),b:.init($0.b.x,$0.b.y)) }
+            guard ring.count >= 3 else { throw Self.invalid }
+            edges += ring
+            rings.append(ring)
+            guard edges.count <= 20000 else { throw Self.dense }
+        }
+        if validateHoles {
+            guard edges.count <= 3000 else { throw Self.dense }
+            func inside(_ p: HatchPoint,_ ring: [Edge]) -> Bool {
+                ring.reduce(false) { value,e in value != (e.crosses(p.y) && e.x(p.y)>p.x) }
+            }
+            func side(_ e: Edge,_ p: HatchPoint) -> Double {
+                (e.b.x-e.a.x)*(p.y-e.a.y)-(e.b.y-e.a.y)*(p.x-e.a.x)
+            }
+            for (i,ring) in rings.enumerated() {
+                if i > 0 && !inside(ring[0].a,rings[0]) { throw Self.invalid }
+                for j in ring.indices {
+                    let a = ring[j]
+                    for k in 0...i {
+                        for l in rings[k].indices {
+                            if k == i && (l >= j || l+1 == j || (l == 0 && j == ring.count-1)) { continue }
+                            let b = rings[k][l]
+                            if max(a.a.x,a.b.x) < min(b.a.x,b.b.x) || max(b.a.x,b.b.x) < min(a.a.x,a.b.x) ||
+                               max(a.a.y,a.b.y) < min(b.a.y,b.b.y) || max(b.a.y,b.b.y) < min(a.a.y,a.b.y) { continue }
+                            if side(a,b.a)*side(a,b.b) <= 0 && side(b,a.a)*side(b,a.b) <= 0 { throw Self.invalid }
+                        }
+                    }
+                }
+            }
+        }
+        let levels = Set(edges.map { $0.a.y }).sorted()
+        guard levels.count >= 2, levels.count*edges.count <= 8000000 else { throw Self.dense }
+        let xs = edges.map { $0.a.x }
+        bounds = [.init(xs.min()!,levels[0],z),.init(xs.max()!,levels[levels.count-1],z)]
+        let c = cos(angle), s = sin(angle)
+        let dots = edges.map { $0.a.x*c+$0.a.y*s }
+        let low = dots.min() ?? 0, span = max((dots.max() ?? 0)-low,1e-12)
+        func vertex(_ x: Double,_ y: Double) -> SIMD4<Double> {
+            let shade = gradient ? min(1,max(0,(x*c+y*s-low)/span)) : 0.45
+            return .init(x,y,z,shade)
+        }
+        // Within a band between consecutive vertex heights each crossing edge
+        // is linear. Even-odd pairs form trapezoids, including nested islands.
+        for (bottom,top) in zip(levels,levels.dropFirst()) {
+            let mid = bottom*0.5+top*0.5
+            let hits = edges.filter { $0.crosses(mid) }.sorted { $0.x(mid)<$1.x(mid) }
+            guard hits.count%2 == 0 else { throw Self.invalid }
+            for i in stride(from:0,to:hits.count,by:2) {
+                let left = hits[i], right = hits[i+1]
+                area += (right.x(mid)-left.x(mid))*(top-bottom)
+                if !rows.isEmpty { continue }
+                let a = vertex(left.x(bottom),bottom), b = vertex(right.x(bottom),bottom)
+                let d = vertex(left.x(top),top), e = vertex(right.x(top),top)
+                triangles += [a,b,e,a,e,d]
+                guard triangles.count <= 300000 else { throw Self.dense }
+            }
+        }
+        guard area.isFinite, area > 0 else { throw Self.invalid }
+        var budget = 8000000
+        for row in rows {
+            let u = HatchPoint(cos(row.angle),sin(row.angle)), v = HatchPoint(-u.y,u.x)
+            func rotate(_ p: HatchPoint) -> HatchPoint { .init(p.x*u.x+p.y*u.y,p.x*v.x+p.y*v.y) }
+            let step = rotate(row.offset)
+            guard abs(step.y)>1e-12, step.x.isFinite, step.y.isFinite else { throw Self.invalid }
+            let local = edges.map { Edge(a:rotate($0.a-row.origin),b:rotate($0.b-row.origin)) }
+            let indices = local.map { $0.a.y/step.y }
+            guard let start = indices.min(), let end = indices.max(), start.isFinite, end.isFinite,
+                  abs(start)<1e14, abs(end)<1e14, end-start<100000 else { throw Self.dense }
+            let period = row.dashes.reduce(0) { $0+abs($1) }
+            guard row.dashes.isEmpty || (period > 0 && period.isFinite) else { throw Self.invalid }
+            for j in Int(floor(start))...Int(ceil(end)) {
+                budget -= edges.count
+                guard budget >= 0 else { throw Self.dense }
+                let y = Double(j)*step.y
+                let hits = local.filter { $0.crosses(y) }.map { $0.x(y) }.sorted()
+                guard hits.count%2 == 0 else { throw Self.invalid }
+                func point(_ x: Double) -> SIMD3<Double> {
+                    let p = row.origin + u*x + v*y
+                    return .init(p.x,p.y,z)
+                }
+                for i in stride(from:0,to:hits.count,by:2) {
+                    let a = hits[i], b = hits[i+1]
+                    if row.dashes.isEmpty {
+                        strokes += [point(a),point(b)]
+                    } else {
+                        let phase = Double(j)*step.x
+                        var x = phase + floor((a-phase)/period)*period
+                        guard x.isFinite else { throw Self.invalid }
+                        while x < b {
+                            let last = x
+                            for dash in row.dashes {
+                                budget -= 1
+                                guard budget >= 0 else { throw Self.dense }
+                                let stop = min(b,x+(dash == 0 ? period*0.015 : abs(dash)))
+                                if dash >= 0 && stop > max(x,a) { strokes += [point(max(x,a)),point(stop)] }
+                                x += abs(dash)
+                            }
+                            guard x > last && strokes.count <= 200000 else { throw Self.dense }
+                        }
+                    }
+                    guard strokes.count <= 200000 else { throw Self.dense }
+                }
+            }
+        }
+    }
+}
+
+struct HatchChange: Codable {
+    let boundary: UInt64
+    let spec: HatchSpec?
+}
+
+extension Drawing {
+    func addHatch(_ h: Hatch) throws {
+        let n = h.triangles.count + h.strokes.count
+        guard n > 0, n <= 1000000-hatchVertices else { throw Hatch.dense }
+        hatchVertices += n
+        hatches.append(h)
+    }
+
+    func loadHatch(_ source: OCHatch,id: UInt64,layer: String) throws {
+        guard let points = source.points, id != 0 else { throw Hatch.invalid }
+        var paths = [Polyline]()
+        for v in UnsafeBufferPointer(start:points,count:Int(source.vertices)) {
+            let i = Int(v.loop)
+            if i == paths.count { paths.append(Polyline(id:id,layer:layer,z:source.z,closed:true)) }
+            guard paths.indices.contains(i) else { throw Hatch.invalid }
+            paths[i].vertices.append(PolyVertex(point:.init(v.x,v.y),bulge:v.bulge))
+        }
+        var rows = [HatchRow]()
+        for row in UnsafeBufferPointer(start:source.pattern,count:Int(source.rows)) {
+            let dashes = Array(UnsafeBufferPointer(start:row.dashes,count:Int(row.count)))
+            rows.append(HatchRow(angle:row.angle,origin:.init(row.x,row.y),offset:.init(row.dx,row.dy),dashes:dashes))
+        }
+        try addHatch(Hatch(layer:layer,paths:paths,gradient:source.gradient != 0,angle:source.angle,rows:rows))
+    }
+
+    func rebuildHatches() throws {
+        hatches = importedHatches
+        hatchVertices = hatches.reduce(0) { $0 + $1.triangles.count + $1.strokes.count }
+        for key in hatchSpecs.keys.sorted() {
+            guard let path = polylines[key], path.closed, let spec = hatchSpecs[key] else {
+                throw CADFailure(reason:"此操作将破坏填充边界，请先移除填充。")
+            }
+            try addHatch(spec.build(path,in:polylines))
+        }
+    }
+}

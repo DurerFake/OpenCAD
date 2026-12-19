@@ -73,6 +73,7 @@ struct MovePanel: View {
 }
 
 enum PickMode: String {
+    case hatch = "点选闭合多段线"
     case line = "选择直线", pair = "选第一条线", block = "点选图块边线", array = "选阵列源或成员", poly = "点选多段线"
 }
 extension Camera {
@@ -81,6 +82,7 @@ extension Camera {
         var distance: CGFloat = 18
         for line in d.lines where !hidden.contains(line.layer) && line.a.z == line.b.z {
             switch mode {
+            case .hatch: guard line.block == nil, d.polylines[line.id]?.closed == true else { continue }
             case .block: guard line.block != nil else { continue }
             case .poly: guard line.block == nil, d.polylines[line.id] != nil else { continue }
             default: guard line.kind == "LINE" else { continue }

@@ -26,6 +26,13 @@ struct Edit: Codable {
     var pattern: LinePattern?
     var blockEdit: BlockEdit?
     var poly: PolyChange?
+    var hatch: HatchChange?
+    init(hatch: HatchChange) {
+        id = hatch.boundary
+        self.hatch = hatch
+        x = 0
+        y = 0
+    }
     init(poly: PolyChange) {
         id = poly.add.first?.id ?? poly.remove.first ?? 0
         self.poly = poly
@@ -97,7 +104,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard pattern == nil, blockEdit == nil, poly == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard pattern == nil, blockEdit == nil, poly == nil, hatch == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -152,6 +159,7 @@ extension Drawing {
         d.base = base
         d.lines = base
         d.basePolylines = basePolylines
+        d.importedHatches = importedHatches
         d.polylines = basePolylines
         d.history = next
         d.layers = layers
@@ -164,7 +172,9 @@ extension Drawing {
         d.warning = warning
         try d.applyBlocks(next.done.compactMap { $0.blockEdit })
         for edit in next.done where edit.blockEdit == nil {
-            if let poly = edit.poly {
+            if let hatch = edit.hatch {
+                d.hatchSpecs[hatch.boundary] = hatch.spec
+            } else if let poly = edit.poly {
                 try d.replacePolylines(poly)
             } else if let shape = edit.primitive, shape.kind == .rectangle {
                 let vertices = shape.segments(id:edit.id).map { PolyVertex(point:.init($0.a.x,$0.a.y)) }
@@ -181,7 +191,8 @@ extension Drawing {
         for id in d.patterns.keys.sorted() {
             if let pattern = d.patterns[id] { try d.materialize(pattern,source:id) }
         }
-        d.layers = Set(d.lines.map { $0.layer } + d.labels.map { $0.layer } + d.faces.map { $0.layer }).sorted()
+        try d.rebuildHatches()
+        d.refreshLayers()
         d.refreshWidths()
         d.fit()
         return d
