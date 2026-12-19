@@ -93,15 +93,33 @@ extension Library {
         guard ext == "dxf", scene.warning == 0 else {
             throw CADFailure(reason:"当前只能验证文本 DXF 的直线坐标修改。已保留本机工作副本。")
         }
-        var changed: [UInt64:Segment] = [:]
-        for edit in scene.history.done {
-            guard edit.pattern == nil, edit.primitive == nil, edit.pair == nil, [.move,.rotate,.scale].contains(edit.tool ?? .move),
-                  let line = scene.lines.first(where:{ $0.id == edit.id && $0.kind == "LINE" }) else {
-                throw CADFailure(reason:"当前版本无法安全写入新增、删除或复制的图元，修改仍保存在本机。")
-            }
-            changed[edit.id] = line
+        guard scene.patterns.isEmpty else {
+            throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
-        let patched = try DXFPatch.update(original,lines:changed)
+        var changed: [UInt64:Segment] = [:]
+        var parents: [UInt64:UInt64] = [:]
+        for edit in scene.history.done {
+            if let pattern = edit.pattern {
+                if !pattern.linked {
+                    for id in pattern.ids { parents[id] = parents[edit.id] ?? edit.id }
+                }
+                continue
+            }
+            if let id = edit.duplicate, let tool = edit.tool, [.copy,.offset,.mirror].contains(tool) {
+                parents[id] = parents[edit.id] ?? edit.id
+                continue
+            }
+            guard edit.primitive == nil, edit.pair == nil, [.move,.rotate,.scale].contains(edit.tool ?? .move),
+                  let line = scene.lines.first(where:{ $0.id == edit.id && $0.kind == "LINE" }) else {
+                throw CADFailure(reason:"当前版本无法安全写入此类编辑，修改仍保存在本机。")
+            }
+            if parents[edit.id] == nil { changed[edit.id] = line }
+        }
+        let additions = scene.lines.filter { parents[$0.id] != nil }
+        guard additions.count == parents.count else { throw CADFailure(reason:"无法确认副本数量。") }
+        let updated = changed.isEmpty ? original : try DXFPatch.update(original,lines:changed)
+        let appended = try DXFAppend.write(updated,additions:additions,parents:parents)
+        let patched = appended.data
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
         try patched.write(to:url,options:.atomic)
         defer { try? FileManager.default.removeItem(at:url) }
@@ -109,7 +127,7 @@ extension Library {
         guard check.warning == 0, check.omissions == scene.omissions,
               check.lines.count == scene.lines.count,
               zip(check.lines,scene.lines).allSatisfy({ a,b in
-                  a.id == b.id && a.layer == b.layer && a.kind == b.kind && a.a == b.a && a.b == b.b
+                  a.id == (appended.handles[b.id] ?? b.id) && a.layer == b.layer && a.kind == b.kind && a.a == b.a && a.b == b.b
               }) else { throw CADFailure(reason:"导出复核不一致，未生成副本。") }
         return CADCopy(patched)
     }

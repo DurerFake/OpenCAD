@@ -2,6 +2,29 @@ import XCTest
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testPlainCopiesAndUnsafeTemplates() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let line = try XCTUnwrap(d.lines.first { $0.kind == "LINE" && $0.layer == "Walls" })
+        var history = History()
+        for command in ["COPY @10,20","OFFSET 5","MIRROR X"] {
+            history.done.append(try Edit(id:line.id,command:command))
+        }
+        let edited = try d.replay(history)
+        let output = try await Library.shared.export(item,scene:edited,target:"dxf")
+        let original = try Data(contentsOf:url)
+        XCTAssertGreaterThan(output.bytes.count,original.count)
+        let text = String(decoding:original,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        let copy = try XCTUnwrap(edited.lines.last)
+        for (before,after) in [("$HANDSEED\n  5\n49","$HANDSEED\n  5\n48"),
+                               ("  8\nWalls\n100\nAcDbLine","  8\nWalls\n1001\nAPP\n100\nAcDbLine"),
+                               ("  5\n3B\n330\n17","  5\n3B\n330\n18")] {
+            let unsafe = text.replacingOccurrences(of:before,with:after)
+            XCTAssertNotEqual(unsafe,text)
+            XCTAssertThrowsError(try DXFAppend.write(Data(unsafe.utf8),additions:[copy],parents:[copy.id:line.id]))
+        }
+    }
+
     func testPatternGeometry() throws {
         let line = Segment(id:1,layer:"A",kind:"LINE",a:.init(2,0,5),b:.init(3,0,5))
         var p = LinePattern(mode:.polar)
@@ -62,6 +85,10 @@ final class OfflineTests: XCTestCase {
         let independent = try d.replay(state)
         XCTAssertTrue(independent.owners.isEmpty)
         XCTAssertEqual(try XCTUnwrap(independent.lines.last).a.x,last.a.x+5,accuracy:1e-8)
+        let copy = try await Library.shared.export(item,scene:independent,target:"dxf")
+        let text = String(decoding:copy.bytes,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        XCTAssertTrue(text.contains("$HANDSEED\n  5\n61\n"))
+        XCTAssertTrue(text.contains("LINE\n  5\n60\n330\n17\n"))
         XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
     }
 

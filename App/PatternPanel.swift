@@ -85,7 +85,7 @@ struct PatternPanel: View {
                 case .failure(let error):
                     Text(error.localizedDescription).foregroundStyle(.orange)
                 }
-                Text("阵列仅保存到本地工作副本，暂不支持导出。").font(.footnote)
+                Text("关联阵列保存在本机。普通阵列仅在部分文本 DXF 中可导出。").font(.footnote)
             }
             .navigationTitle("直线阵列").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { dismiss() } }
