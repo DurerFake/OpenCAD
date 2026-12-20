@@ -13,8 +13,10 @@ typedef struct { double x,y,bulge,start,end; } OCVertexData;
 typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 existing INSERT
-    // INSERT uses parent for the referenced definition, a.xy for local
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT
+    // New INSERT uses parent for the source reference, a.xy for insertion,
+    // b.xy and start/end for X and Y basis vectors.
+    // Existing INSERT uses parent for the referenced definition, a.xy for local
     // translation and b.xy for the rotated/scaled local X unit vector.
     OCPoint a,b;
     double radius,start,end;

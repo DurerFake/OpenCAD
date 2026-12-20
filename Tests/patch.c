@@ -1,4 +1,5 @@
 #include "OpenCAD.h"
+#include <dwg.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,36 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc==4 && !strcmp(argv[1],"--block-array")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCAddition edits[]={
+            {.kind=4,.parent=0x39,.layer="Doors",.a={50,5},.b={0,1},.start=-1},
+            {.kind=4,.parent=0x3b,.layer="Doors",.a={70,5},.b={-1,0},.end=-1}
+        };
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,edits,2,&seed,&output,&length);
+        printf("INSERT array status %d, %zu bytes, first %x\n",status,length,seed);
+        fflush(stdout);
+        assert(!status && output);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        Dwg_Data data={0};
+        assert(!dwg_read_file(argv[3],&data));
+        Dwg_Object *o=dwg_resolve_handle(&data,0x34);
+        assert(o && o->fixedtype==DWG_TYPE_BLOCK_HEADER);
+        Dwg_Object_BLOCK_HEADER *b=o->tio.object->tio.BLOCK_HEADER;
+        assert((seed==0x41 || seed==0x43) && b && b->num_inserts==seed-0x41+4);
+        for(unsigned i=0;i<b->num_inserts;i++){
+            unsigned expected=i<2?0x39+2*i:0x41+i-2;
+            assert(b->inserts[i]->absolute_ref==expected);
+        }
+        dwg_free(&data);
+        free(output);
+        free(input);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--inserts")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

@@ -77,12 +77,22 @@ $inserts = Join-Path .build ("inserts-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/read.exe $inserts
 Confirm-OpenCADStep
+$arrayOne = Join-Path .build ("array-" + [Guid]::NewGuid().ToString() + ".dwg")
+$arrayTwo = Join-Path .build ("array-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --block-array Fixtures/Nested.dwg $arrayOne
+Confirm-OpenCADStep
+& .build/patch.exe --block-array $arrayOne $arrayTwo
+Confirm-OpenCADStep
+& .build/read.exe $arrayTwo
+Confirm-OpenCADStep
 $batchArgs = @()
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+    & dotnet $extra[1] --verify-block-array Fixtures/Nested.dwg $arrayTwo
+    Confirm-OpenCADStep
     & dotnet $extra[1] --verify-inserts Fixtures/Nested.dwg $inserts
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-paths Fixtures/Studio.dwg $paths

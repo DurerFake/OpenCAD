@@ -5,6 +5,29 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if (args.Length == 3 && args[0] == "--verify-block-array")
+{
+    var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    var after = DwgReader.Read(args[2]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    if (after.Count != 6 || before.Count != 2) throw new InvalidDataException("Incorrect array count");
+    foreach (var (id, e) in after)
+    {
+        var child = e.Block.Entities.OfType<Insert>().Single();
+        if (e.Layer.Name != "Doors" || e.Block.Handle != 0x34 || child.Handle != 0x37 ||
+            child.Block.Handle != 0x30 || e.XScale != 1 || e.YScale != 1 || e.ZScale != 1)
+            throw new InvalidDataException("Incorrect array definition");
+        if (before.TryGetValue(id, out var old))
+        {
+            if (!e.InsertPoint.Equals(old.InsertPoint) || e.Rotation != old.Rotation)
+                throw new InvalidDataException("Original INSERT changed");
+        }
+        else if (id < 0x41 || id > 0x44 || e.InsertPoint.X != (id%2 == 1 ? 50 : 70) ||
+                 e.InsertPoint.Y != 5 || Math.Abs(e.Rotation - (id%2 == 1 ? Math.PI/2 : Math.PI)) > 1e-10)
+            throw new InvalidDataException("Incorrect array transform");
+    }
+    Console.WriteLine("ACadSharp verified six INSERTs after two array exports");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-inserts")
 {
     var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);

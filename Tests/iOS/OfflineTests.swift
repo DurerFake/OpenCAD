@@ -1082,6 +1082,44 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try d.targets(bad))
     }
 
+    func testR2000BlockArrayRoundTrip() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dwg"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let linked = try LinePattern(mode:.polar,count:3,sweep:180).prepared(previous:nil)
+        var history = History(done:[Edit(source:0x39,pattern:linked)])
+        let live = try d.replay(history)
+        do {
+            _ = try await Library.shared.export(item,scene:live,target:"dwg")
+            XCTFail("Linked INSERTs cannot be exported as detached references")
+        } catch is CADFailure {}
+        var ordinary = linked
+        ordinary.linked = false
+        history.done.append(Edit(source:0x39,pattern:ordinary))
+        let move = BlockEdit(definition:0x34,path:[ordinary.ids[0]],member:nil,dx:1,dy:0,degrees:0,scale:2)
+        history.done.append(Edit(block:move))
+        let scene = try live.replay(history)
+        let copy = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try copy.bytes.write(to:temp)
+        let (again,check) = try await Library.shared.importFile(temp)
+        XCTAssertEqual(check.blocks.count,8)
+        XCTAssertEqual(check.referencePath(5),[0x41,0x37])
+        XCTAssertEqual(check.referencePath(7),[0x42,0x37])
+        XCTAssertEqual(check.lines[0].a,d.lines[0].a)
+        XCTAssertEqual(check.lines[1].a,d.lines[1].a)
+        XCTAssertEqual(check.blocks[4].basis.determinant,4,accuracy:1e-9)
+        let grid = try LinePattern(linked:false,count:2,rows:1,dx:100).prepared(previous:nil)
+        let more = try check.replay(History(done:[Edit(source:0x41,pattern:grid)]))
+        let output = try await Library.shared.export(again,scene:more,target:"dwg")
+        try output.bytes.write(to:temp)
+        let final = try Drawing.load(temp)
+        XCTAssertEqual(final.blocks.count,10)
+        XCTAssertEqual(final.referencePath(9),[0x43,0x37])
+        XCTAssertLessThan(simd_distance(final.lines[4].a,check.lines[2].a + SIMD3<Double>(100,0,0)),1e-9)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testR2000SharedAndSingleInserts() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dwg"))
         let (item,d) = try await Library.shared.importFile(url)

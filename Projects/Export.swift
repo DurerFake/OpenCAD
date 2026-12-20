@@ -158,9 +158,6 @@ extension Library {
         guard (ext == "dxf" || ext == "dwg"), scene.warning == 0 else {
             throw CADFailure(reason:"文件有解析警告或格式不支持修改导出，已保留本机工作副本。")
         }
-        if ext != "dxf", let original = scene.originalBlocks, scene.blocks.count != original.count {
-            throw CADFailure(reason:"尚不能安全写入图块阵列，修改保存在本机。")
-        }
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
@@ -233,6 +230,8 @@ extension Library {
                             throw CADFailure(reason:"DWG 暂不支持单独拆分嵌套定义或修改块内直线，已保留本机修改。")
                         }
                         // Multiple occurrences of a nested INSERT share one record.
+                        // Ordinary copies are written from their final world basis below.
+                        if node.parent == nil, parents[node.reference] != nil { continue }
                         guard visited.insert(node.reference).inserted else { continue }
                         inserts[node.reference] = node
                         dwgTransforms[node.reference] = delta * (dwgTransforms[node.reference] ?? matrix_identity_double3x3)
@@ -352,11 +351,20 @@ extension Library {
             }
             entries.sort { $0.target < $1.target }
             for line in additions {
-                guard line.block == nil, line.rgb == nil, !line.layer.utf8.contains(0),
+                guard line.rgb == nil, !line.layer.utf8.contains(0),
                       let name = strdup(line.layer) else { throw unsupported }
                 names.append(name)
                 var entry = OCAddition()
-                if let path = newPaths[line.id] {
+                if let index = line.block {
+                    guard let node = inserts[line.id], node.parent == nil, line.kind == "INSERT",
+                          scene.blocks[index].reference == line.id, parents[line.id] != nil else { throw unsupported }
+                    let matrix = node.memberBasis ?? node.basis
+                    entry.kind = 4
+                    entry.a = OCPoint(x:matrix.columns.2.x,y:matrix.columns.2.y,z:0)
+                    entry.b = OCPoint(x:matrix.columns.0.x,y:matrix.columns.0.y,z:0)
+                    entry.start = matrix.columns.1.x
+                    entry.end = matrix.columns.1.y
+                } else if let path = newPaths[line.id] {
                     entry = try pathEntry(path)
                 } else if let curve = CurveEdit(in:scene,id:line.id)?.native {
                     entry.kind = curve.arc == 0 ? 1 : 2

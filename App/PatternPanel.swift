@@ -105,7 +105,7 @@ struct PatternPanel: View {
                 case .failure(let error):
                     Text(error.localizedDescription).foregroundStyle(.orange)
                 }
-                Text("关联阵列仅保存在本机。普通阵列支持部分文本 DXF，非图块图元还支持部分 R2000 DWG。").font(.footnote)
+                Text("关联阵列仅保存在本机。普通阵列（含图块）支持部分文本 DXF 和 R2000 DWG。").font(.footnote)
             }
             .fullScreenCover(isPresented:$selecting) {
                 PatternSelection(drawing:drawing,hidden:hidden,primary:source,camera:camera,group:group) {
