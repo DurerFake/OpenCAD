@@ -804,6 +804,68 @@ final class OfflineTests: XCTestCase {
         } catch is CADFailure {}
     }
 
+    func testLinkedCircularDimensions() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            var circle = try XCTUnwrap(CurveEdit(in:d,id:0x40))
+            var arc = try XCTUnwrap(CurveEdit(in:d,id:0x3f))
+            let source = try XCTUnwrap(d.lines.first { $0.id == circle.id })
+            let camera = Camera()
+            let size = CGSize(width:390,height:690)
+            let tap = camera.screen((source.a+source.b)*0.5,in:d,size:size)
+            XCTAssertEqual(camera.pickLine(tap,in:d,size:size,hidden:[],mode:.dimension)?.id,circle.id)
+            XCTAssertNil(camera.pickLine(tap,in:d,size:size,hidden:Set(d.lines.map { $0.layer }),mode:.dimension))
+            var radial = DimensionStyle(axis:.radius,offset:3,height:1,precision:1,suffix:" mm",position:0.25)
+            var angular = DimensionStyle(axis:.angle,offset:4,height:1,precision:1)
+            func mark(_ id: UInt64,_ style: DimensionStyle?) -> Edit {
+                Edit(dimension:DimensionChange(line:id,style:style))
+            }
+            var history = History(done:[mark(circle.id,radial),mark(arc.id,angular)])
+            let before = try d.replay(history)
+            circle.center = .init(76,72,0)
+            circle.radius = 8
+            arc.center = .init(32,62,0)
+            arc.radius = 20
+            arc.angles = .init(1.75 * Double.pi,Double.pi/4)
+            history.done += [Edit(curve:circle),Edit(curve:arc)]
+            _ = try await Library.shared.save(history,item:item,source:before)
+            let loaded = try await Library.shared.open(item)
+            XCTAssertEqual(loaded.labels.suffix(2).map { $0.text },["90.0°","R8.0 mm"])
+            XCTAssertEqual(loaded.dimensions[circle.id],radial)
+            let edge = try XCTUnwrap(loaded.lines.first { $0.id == circle.id && $0.kind == "LOCAL_DIMENSION" })
+            XCTAssertEqual(edge.a,circle.center)
+            XCTAssertEqual(edge.b.y,80,accuracy:1e-9)
+            let arcEdge = try XCTUnwrap(loaded.lines.first { $0.id == arc.id && $0.kind == "LOCAL_DIMENSION" })
+            XCTAssertEqual(simd_distance(arcEdge.a,arc.center),24,accuracy:1e-9)
+            var undo = history
+            undo.redo.append(undo.done.removeLast())
+            undo.redo.append(undo.done.removeLast())
+            XCTAssertEqual(try loaded.replay(undo).labels,before.labels)
+            radial.axis = .diameter
+            angular.axis = .arcLength
+            angular.offset = -3
+            angular.precision = 3
+            history.done += [mark(circle.id,radial),mark(arc.id,angular)]
+            let restyled = try loaded.replay(history)
+            XCTAssertEqual(restyled.labels.suffix(2).map { $0.text },["⌒31.416","⌀16.0 mm"])
+            do {
+                _ = try await Library.shared.export(item,scene:restyled,target:ext)
+                XCTFail("Must preserve local curve dimensions")
+            } catch is CADFailure {}
+            var invalid = history
+            angular.offset = -20
+            invalid.done.append(mark(arc.id,angular))
+            XCTAssertThrowsError(try d.replay(invalid))
+            invalid = history
+            invalid.done.append(mark(circle.id,angular))
+            XCTAssertThrowsError(try d.replay(invalid))
+            history.done += [mark(circle.id,nil),mark(arc.id,nil)]
+            XCTAssertEqual(try loaded.replay(history).labels,d.labels)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
     func testDimensionAxesAndPlacement() throws {
         let line = Segment(id:1,layer:"A",kind:"LINE",a:.init(0,0,3),b:.init(3,4,3))
         var style = DimensionStyle(offset:2,height:0.5,precision:0)

@@ -242,7 +242,7 @@ struct Viewer: View {
                     Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
-                    Button("直线尺寸标注") { pick(.dimension) }
+                    Button("尺寸标注") { pick(.dimension) }
                     Button("创建或修改填充") { pick(.hatch) }.disabled(!drawing.polylines.values.contains { $0.closed })
                     if !drawing.importedHatches.isEmpty {
                         Menu("调整原图填充") {
@@ -489,7 +489,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$dimensionSource,onDismiss:{ pick(nil) }) { line in
-            DimensionPanel(line:line,existing:drawing.dimensions[line.id]) { change in
+            DimensionPanel(line:line,curve:CurveEdit(in:drawing,id:line.id),existing:drawing.dimensions[line.id]) { change in
                 var state = drawing.history
                 state.done.append(Edit(dimension:change))
                 state.redo.removeAll()
@@ -555,7 +555,7 @@ struct Viewer: View {
                 List {
                     Section("模型空间 · 图纸预览") {
                         Text("文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
-                        Text("原图尺寸按保存的标注图形显示，不随本地改动重算。新增直线标注会随源直线更新。")
+                        Text("原图尺寸按保存的标注图形显示，不随本地改动重算。新增尺寸会随源直线、圆或圆弧更新。")
                         Text("支持同格式原样副本、部分文本 DXF 编辑以及 AC1015 DWG 的部分直线、圆和圆弧写回。DWG 缩略图和范围缓存保留原值，重开后请使用全图。填充修改与批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }

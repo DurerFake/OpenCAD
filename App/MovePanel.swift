@@ -75,7 +75,7 @@ struct MovePanel: View {
 enum PickMode: String {
     case curve = "点选独立的圆或圆弧"
     case properties = "点选直线、圆、圆弧或多段线"
-    case dimension = "点选要标注的直线"
+    case dimension = "点选要标注的直线、圆或圆弧"
     case hatch = "点选闭合多段线"
     case line = "选择直线", pair = "选第一条线", block = "点选图块边线", array = "选阵列源或成员", poly = "点选多段线"
 }
@@ -89,7 +89,8 @@ extension Camera {
             guard d.visible(line.layer,block:line.block,hidden:hidden), line.a.z == line.b.z else { continue }
             switch mode {
             case .array: guard d.supportsArray(d.arrayObject(line)) else { continue }
-            case .curve:
+            case .dimension where line.kind == "LINE": guard line.block == nil else { continue }
+            case .curve,.dimension:
                 guard line.block == nil, line.kind == "CIRCLE" || line.kind == "ARC",
                       d.circles[line.id] != nil || d.arcs[line.id] != nil else { continue }
             case .properties: guard d.supportsProperties(line), d.owners[line.id] == nil else { continue }
