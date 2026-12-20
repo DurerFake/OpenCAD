@@ -5,6 +5,28 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if (args.Length == 3 && args[0] == "--verify-private")
+{
+    var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    var after = DwgReader.Read(args[2]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    if (after.Count != 2 || before.Count != 2) throw new InvalidDataException("Wrong clone count");
+    foreach (var (id, instance) in after)
+    {
+        var inner = instance.Block.Entities.OfType<Insert>().Single();
+        var line = inner.Block.Entities.OfType<Line>().Single();
+        bool changed = id == 0x39;
+        if (!instance.InsertPoint.Equals(before[id].InsertPoint) || instance.Rotation != before[id].Rotation ||
+            instance.Block.Handle != (changed ? 0x41UL : 0x34UL) ||
+            inner.Handle != (changed ? 0x44UL : 0x37UL) ||
+            inner.Block.Handle != (changed ? 0x45UL : 0x30UL) ||
+            line.Handle != (changed ? 0x48UL : 0x33UL) ||
+            line.StartPoint.X != (changed ? 3 : 2) || line.EndPoint.X != (changed ? 6 : 5) ||
+            line.StartPoint.Y != 1 || line.EndPoint.Y != 1)
+            throw new InvalidDataException("Private definition was not isolated");
+    }
+    Console.WriteLine("ACadSharp verified private nested definitions and unchanged sibling");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-member")
 {
     var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);

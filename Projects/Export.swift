@@ -223,11 +223,10 @@ extension Library {
             if let change = edit.blockEdit {
                 let targets = try scene.targets(change)
                 if ext == "dwg" {
+                    try definitions.add(change,targets:targets,scene:scene)
                     let delta = try change.matrix()
                     if let member = change.member {
-                        guard change.path == nil else {
-                            throw CADFailure(reason:"单独修改块内直线需要拆分定义，DWG 暂不支持，已保留本机修改。")
-                        }
+                        if change.path != nil { continue }
                         // Apply once to the shared member, regardless of instance count.
                         memberOwners[member] = change.definition
                         dwgTransforms[member] = delta * (dwgTransforms[member] ?? matrix_identity_double3x3)
@@ -236,9 +235,7 @@ extension Library {
                     var visited = Set<UInt64>()
                     for i in targets {
                         let node = scene.blocks[i]
-                        guard node.parent == nil || change.path == nil else {
-                            throw CADFailure(reason:"DWG 暂不支持单独拆分嵌套定义，已保留本机修改。")
-                        }
+                        if node.parent != nil && change.path != nil { continue }
                         // Multiple occurrences of a nested INSERT share one record.
                         // Ordinary copies are written from their final world basis below.
                         if node.parent == nil, parents[node.reference] != nil { continue }
@@ -392,11 +389,13 @@ extension Library {
                 entries.append(entry)
             }
             var first: UInt32 = 0
-            patched = try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:curves,
+            let shared = changed.isEmpty && curves.isEmpty && entries.isEmpty ? original :
+                try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:curves,
                                               additions:entries,first:&first)
             for (index,line) in additions.enumerated() {
                 handles[line.id] = UInt64(first) + UInt64(index)
             }
+            patched = try definitions.isolateDWG(shared,scene:scene,handles:handles)
         } else {
             let updated = changed.isEmpty && curves.isEmpty ? original : try DXFPatch.update(original,lines:changed,curves:curves)
             var geometry = shapes

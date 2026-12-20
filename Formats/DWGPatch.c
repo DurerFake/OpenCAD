@@ -2,7 +2,11 @@
 #include <dwg.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <strings.h>
+#endif
 #include <math.h>
+#include <stdio.h>
 
 // AC1015 stores uncompressed object records with an independent CRC16.
 // Fixed-width edits keep all boundaries. Growth requires a verified object map.
@@ -608,13 +612,13 @@ static int compare_ref(const void *a,const void *b){
     return (x->handle>y->handle)-(x->handle<y->handle);
 }
 static int update_refs(uint8_t *record,const uint8_t *old,Dwg_Object *o,
-                       const BlockRef *refs,size_t count,unsigned seed){
+                       const BlockRef *refs,size_t count,unsigned seed,unsigned removed){
     if(o->fixedtype!=DWG_TYPE_BLOCK_HEADER || !o->tio.object || o->bitsize!=o->hdlpos ||
        o->bitsize>o->size*8 || o->bitsize<64 || count>10000) return 0;
     const Dwg_Object_BLOCK_HEADER *b=o->tio.object->tio.BLOCK_HEADER;
     if(!b || b->blkisxref || b->preview_size || (b->description && *b->description) ||
        !b->endblk_entity || !b->layout || b->layout->absolute_ref ||
-       b->num_inserts>=count || (b->num_inserts && !b->inserts)) return 0;
+       b->num_inserts>count+(removed?1:0) || (b->num_inserts && !b->inserts)) return 0;
     size_t n=b->num_inserts, end=o->size*8;
     if(o->bitsize<64+8*n || bits(old,o->bitsize-12,12)!=10) return 0;
     size_t marker=o->bitsize-12-8*n;
@@ -632,11 +636,13 @@ static int update_refs(uint8_t *record,const uint8_t *old,Dwg_Object *o,
     }
     if(!match) return 0;
     at=match;
+    size_t kept=0;
     for(size_t i=0;i<n;i++){
-        if(!b->inserts[i] || b->inserts[i]->absolute_ref!=refs[i].handle ||
-           !match_handle(old,&at,end,4,refs[i].handle)) return 0;
+        if(!b->inserts[i] || !match_handle(old,&at,end,4,b->inserts[i]->absolute_ref)) return 0;
+        if(removed && b->inserts[i]->absolute_ref==removed) continue;
+        if(kept>=count || b->inserts[i]->absolute_ref!=refs[kept++].handle) return 0;
     }
-    if((n && refs[n].handle<seed) || !match_handle(old,&at,end,5,0) || end-at>=8) return 0;
+    if((n && (kept+(removed?1:0)!=n || (kept<count && refs[kept].handle<seed))) || !match_handle(old,&at,end,5,0) || end-at>=8) return 0;
     uint8_t *p=record+2;
     size_t pos=marker;
     for(size_t i=0;i<count;i++) emit(p,&pos,8,1);
@@ -742,14 +748,16 @@ int oc_repack_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,uint8_t **output,size_t *length){
     return oc_append_dwg(path,bytes,size,updates,count,curves,curve_count,NULL,0,NULL,output,length);
 }
-int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
+#include "DWGClone.inc"
+
+static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,
-                  const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length){
+                  const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length,ClonePlan *clone,size_t capacity){
     if(!output || !length) return 1;
     *output=NULL;
     *length=0;
     if(!path || !bytes || size<128 || size>0x3fffffff || memcmp(bytes,"AC1015",6) ||
-       (!count && !curve_count && !num) || num>10000 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
+       (!count && !curve_count && !num && !clone) || num>10000 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
        (count && (!updates || !updates[0].handle)) || (curve_count && (!curves || !curves[0].handle))) return 1;
     for(size_t i=1;i<count;i++) if(updates[i-1].handle>=updates[i].handle) return 1;
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
@@ -796,8 +804,10 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     Dwg_Object *model=dwg_model_space_object(d);
     if(!model || !d->num_objects || d->num_objects>1000000) goto done;
     size_t total=d->num_objects;
-    records=calloc(total+num,sizeof *records);
-    index=malloc(20*(total+num)+8);
+    if(clone && !plan_clone(clone,d,model,capacity)) goto done;
+    size_t extra=clone?clone->count:num;
+    records=calloc(total+extra,sizeof *records);
+    index=malloc(20*(total+extra)+8);
     if(num) layers=calloc(total,sizeof *layers);
     if(!records || !index || (num && !layers)) goto done;
     for(size_t i=0;i<total;i++){
@@ -834,11 +844,21 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(!refs || !r) goto done;
         refs[ref_count++]=(BlockRef){(unsigned)r->block_header->absolute_ref,0};
     }
+    if(clone){
+        refs=malloc((total+extra)*sizeof *refs);
+        if(!refs) goto done;
+        refs[ref_count++]=(BlockRef){clone->definition,0};
+        for(size_t i=3;i<extra;i++) if(clone->objects[i]->fixedtype==DWG_TYPE_INSERT){
+            unsigned child=(unsigned)clone->objects[i]->tio.entity->tio.INSERT->block_header->absolute_ref;
+            refs[ref_count++]=(BlockRef){child,0};
+        }
+    }
     if(ref_count){
         qsort(refs,ref_count,sizeof *refs,compare_ref);
         size_t wanted=ref_count;
         for(size_t i=0;i<total;i++){
             const Dwg_Object *o=records[i].object;
+            if(clone && o->handle.value==clone->reference) continue;
             if(o->fixedtype==DWG_TYPE_MINSERT) goto done;
             if(o->fixedtype!=DWG_TYPE_INSERT) continue;
             const Dwg_Entity_INSERT *r=o->tio.entity->tio.INSERT;
@@ -856,7 +876,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
             refs[j++]=(BlockRef){(unsigned)r->block_header->absolute_ref,(unsigned)i};
         }
     }
-    candidate=malloc(size+48*(count+curve_count)+128*(num+path_count)+42*vertex_total+6*ref_count+12);
+    candidate=malloc(size+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*(num+path_count)+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
@@ -865,6 +885,21 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
        model->tio.object->tio.BLOCK_HEADER->last_entity->absolute_ref!=last->handle.value ||
        !prepare_append(candidate+addr[0],sz[0],bytes+addr[5],d,num,&seed,&header_growth) ||
        records[total-1].handle>=seed)) goto done;
+    if(clone){
+        if(!prepare_append(candidate+addr[0],sz[0],bytes+addr[5],d,extra,&seed,&header_growth) ||
+           records[total-1].handle>=seed) goto done;
+        snprintf(clone->name,sizeof clone->name,"OpenCAD_%X",seed);
+        for(size_t i=0;i<total;i++) if(records[i].object->fixedtype==DWG_TYPE_BLOCK_HEADER){
+            const char *name=records[i].object->tio.object->tio.BLOCK_HEADER->name;
+            if(!name || !strcasecmp(name,clone->name)) goto done;
+        }
+        refs[0]=(BlockRef){clone->definition,0};
+        size_t j=1;
+        for(unsigned i=3;i<extra;i++) if(clone->objects[i]->fixedtype==DWG_TYPE_INSERT){
+            unsigned child=(unsigned)clone->objects[i]->tio.entity->tio.INSERT->block_header->absolute_ref;
+            refs[j++]=(BlockRef){child,seed+i};
+        }
+    }
     if(ref_count){
         size_t j=0;
         for(size_t i=0;i<num;i++) if(added[i].kind==4) refs[j++].handle+=seed;
@@ -896,8 +931,14 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(ref_index<ref_count && refs[ref_index].definition==o->handle.value){
             size_t begin=ref_index;
             while(ref_index<ref_count && refs[ref_index].definition==o->handle.value) ref_index++;
+            unsigned removed=0;
+            if(clone && o->handle.value==clone->definition){ begin++; removed=clone->reference; }
             if(shape || curve || line || o==model ||
-               !update_refs(candidate+pos,bytes+cursor+2,&local,refs+begin,ref_index-begin,seed)) goto done;
+               !update_refs(candidate+pos,bytes+cursor+2,&local,refs+begin,ref_index-begin,seed,removed)) goto done;
+        } else if(clone && o->handle.value==clone->control){
+            if(!extend_table(candidate+pos,&local,seed)) goto done;
+        } else if(clone && o->handle.value==clone->reference){
+            if(!redirect_insert(candidate+pos,&local,clone->definition,seed)) goto done;
         } else if(shape){
             if(curve || line) goto done;
             if(shape->kind==5){
@@ -920,7 +961,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         cursor+=record_size;
         pos+=local.size+4+growth;
     }
-    if(ref_index!=ref_count || found!=count+curve_count || cursor!=map-2 || paths_found!=path_count || (!path_count && pos<=cursor)) goto done;
+    if(ref_index!=ref_count || found!=count+curve_count || cursor!=map-2 || paths_found!=path_count || (!clone && !path_count && pos<=cursor)) goto done;
     for(unsigned i=0;i<num;i++){
         unsigned id=seed+i;
         records[total+i].handle=id;
@@ -934,7 +975,14 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(!added_size) goto done;
         pos+=added_size;
     }
-    total+=num;
+    if(clone) for(unsigned i=0;i<extra;i++){
+        records[total+i].handle=seed+i;
+        records[total+i].offset=pos;
+        size_t written=clone_record(candidate+pos,bytes,clone,i,seed);
+        if(!written) goto done;
+        pos+=written;
+    }
+    total+=extra;
     write_crc(candidate+new_start,pos-new_start,0);
     pos+=2;
     size_t new_size=write_map(index,records,total);
@@ -945,9 +993,9 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     candidate=resized;
     memcpy(candidate+pos,index,new_size);
     memcpy(candidate+pos+new_size,bytes+addr[4],tail);
-    if(num){
+    if(extra){
         *first=seed;
-        write32(candidate+pos+new_size+4+79,seed+num+1);
+        write32(candidate+pos+new_size+4+79,seed+extra+1);
     }
     write32(candidate+44,pos);
     write32(candidate+48,new_size);
@@ -967,4 +1015,20 @@ done:
     dwg_free(d);
     free(d);
     return result;
+}
+
+int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
+                  size_t count,const OCCurveUpdate *curves,size_t curve_count,
+                  const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length){
+    return repack(path,bytes,size,updates,count,curves,curve_count,added,num,first,output,length,NULL,0);
+}
+int oc_clone_dwg(const char *path,const uint8_t *bytes,size_t size,unsigned reference,
+                 unsigned definition,OCBlockPart *parts,size_t capacity,size_t *used,
+                 unsigned *first,uint8_t **output,size_t *length){
+    if(!reference || !definition || !parts || !used || !first || !capacity || capacity>10000) return 1;
+    ClonePlan c={.reference=reference,.definition=definition,.parts=parts};
+    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,first,output,length,&c,capacity);
+    *used=status?0:c.count-3;
+    free(c.objects);
+    return status;
 }

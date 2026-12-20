@@ -19,6 +19,46 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc==4 && !strcmp(argv[1],"--private-line")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCAddition edit={.kind=5,.parent=0x45,.a={1,0},.b={1,0},.target=0x48};
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length);
+        assert(!status && output);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        free(output);
+        free(input);
+        return 0;
+    }
+    if(argc==6 && !strcmp(argv[1],"--clone")){
+        size_t n,length=0,used=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCBlockPart parts[100];
+        unsigned ref=strtoul(argv[4],NULL,16),def=strtoul(argv[5],NULL,16);
+        int status=oc_clone_dwg(argv[2],input,n,ref,def,parts,100,&used,&seed,&output,&length);
+        printf("Clone status %d, %zu bytes, definition %x, members %zu\n",status,length,seed,used);
+        fflush(stdout);
+        assert(!status && output && used>0);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        Dwg_Data data={0};
+        assert(!dwg_read_file(argv[3],&data));
+        Dwg_Object *o=dwg_resolve_handle(&data,ref);
+        assert(o && o->tio.entity->tio.INSERT->block_header->absolute_ref==seed);
+        for(size_t i=0;i<used;i++){
+            Dwg_Object *m=dwg_resolve_handle(&data,parts[i].new_id);
+            assert(m && m->tio.entity->ownerhandle->absolute_ref==seed);
+        }
+        dwg_free(&data);
+        free(output);
+        free(input);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--member")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

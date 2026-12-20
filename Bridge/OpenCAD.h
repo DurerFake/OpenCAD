@@ -24,6 +24,10 @@ typedef struct {
     unsigned vertex_count,closed;
     uint64_t target; // Nonzero for existing paths, inserts and block lines, sorted before all new objects.
 } OCAddition;
+typedef struct { uint64_t old_id,new_id; } OCBlockPart;
+int oc_clone_dwg(const char *path,const uint8_t *bytes,size_t size,unsigned reference,
+                 unsigned definition,OCBlockPart *parts,size_t capacity,size_t *used,
+                 unsigned *first,uint8_t **output,size_t *length);
 // Both append and repack return storage owned by the caller. Release with free().
 int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,

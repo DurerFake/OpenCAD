@@ -90,12 +90,25 @@ $member = Join-Path .build ("member-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/read.exe $member
 Confirm-OpenCADStep
+$outerClone = Join-Path .build ("outer-" + [Guid]::NewGuid().ToString() + ".dwg")
+$innerClone = Join-Path .build ("inner-" + [Guid]::NewGuid().ToString() + ".dwg")
+$privateLine = Join-Path .build ("isolated-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --clone Fixtures/Nested.dwg $outerClone 39 34
+Confirm-OpenCADStep
+& .build/patch.exe --clone $outerClone $innerClone 44 30
+Confirm-OpenCADStep
+& .build/patch.exe --private-line $innerClone $privateLine
+Confirm-OpenCADStep
+& .build/read.exe $privateLine
+Confirm-OpenCADStep
 $batchArgs = @()
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+    & dotnet $extra[1] --verify-private Fixtures/Nested.dwg $privateLine
+    Confirm-OpenCADStep
     & dotnet $extra[1] --verify-member Fixtures/Nested.dwg $member
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-block-array Fixtures/Nested.dwg $arrayTwo
