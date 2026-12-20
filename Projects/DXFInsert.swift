@@ -49,12 +49,14 @@ struct DXFInsert {
         }
     }
 
-    static func verify(_ scene: Drawing,_ check: Drawing,handles: [UInt64:UInt64]) throws {
+    static func verify(_ scene: Drawing,_ check: Drawing,handles: [UInt64:UInt64],changes: DXFDefinitions) throws {
         guard scene.blocks.count == check.blocks.count else { throw invalid }
-        for (a,b) in zip(scene.blocks,check.blocks) {
+        for (i,pair) in zip(scene.blocks,check.blocks).enumerated() {
+            let (a,b) = pair
+            let reference = a.parent.flatMap { changes.members[$0]?[a.reference] }
             let m = a.memberBasis ?? a.basis
-            guard a.parent == b.parent, a.definition == b.definition,
-                  (handles[a.reference] ?? a.reference) == b.reference, a.layer == b.layer,
+            guard a.parent == b.parent, (changes.definitions[i] ?? a.definition) == b.definition,
+                  (reference ?? handles[a.reference] ?? a.reference) == b.reference, a.layer == b.layer,
                   (0..<3).allSatisfy({ close(m[$0],b.basis[$0]) }) else { throw invalid }
         }
     }

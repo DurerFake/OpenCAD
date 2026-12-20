@@ -163,6 +163,7 @@ extension Library {
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
+        var definitions = DXFDefinitions()
         var inserts = [UInt64:BlockInstance]()
         var changed: [UInt64:Segment] = [:]
         var curves = [UInt64:CurveEdit]()
@@ -220,16 +221,19 @@ extension Library {
                 continue
             }
             if let change = edit.blockEdit {
-                guard ext == "dxf", change.member == nil else { throw DXFInsert.invalid }
-                for i in try scene.targets(change) {
+                guard ext == "dxf" else { throw DXFInsert.invalid }
+                let targets = try scene.targets(change)
+                try definitions.add(change,targets:targets,scene:scene)
+                for i in targets where change.member == nil {
                     let node = scene.blocks[i]
-                    guard node.parent == nil else { throw DXFInsert.invalid }
+                    guard node.parent == nil else { continue }
                     inserts[node.reference] = node
                 }
                 continue
             }
             if let pattern = edit.pattern {
                 if !pattern.linked {
+                    try definitions.inherit(pattern,primary:edit.id,scene:scene)
                     let sources = pattern.sources(edit.id)
                     for (i,id) in pattern.ids.enumerated() { copy(id,from:sources[i % sources.count]) }
                 }
@@ -271,17 +275,18 @@ extension Library {
             if let i = object.block { inserts[id] = scene.blocks[i] }
             additions.append(object)
         }
-        if !inserts.isEmpty {
+        let blockChanges = !inserts.isEmpty || definitions.active
+        if blockChanges {
             guard ext == "dxf", scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFInsert.invalid }
         }
         let newPaths = scene.polylines.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newArcs = scene.arcs.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newCircles = scene.circles.filter { created.contains($0.key) || parents[$0.key] != nil }
-        if (!changed.isEmpty || !shapes.isEmpty || !curves.isEmpty || !inserts.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
+        if (!changed.isEmpty || !shapes.isEmpty || !curves.isEmpty || blockChanges) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if inserts.isEmpty && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
@@ -363,7 +368,8 @@ extension Library {
                     properties.append(PropertyChange(object:line.id,layer:line.layer,rgb:line.rgb))
                 }
             }
-            patched = try DXFProperties.patch(appended.data,scene:scene,changes:properties,handles:handles)
+            let styled = try DXFProperties.patch(appended.data,scene:scene,changes:properties,handles:handles)
+            patched = try definitions.patch(styled,scene:scene,handles:handles)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         try patched.write(to:url,options:.atomic)
@@ -395,8 +401,8 @@ extension Library {
         guard check.warning == 0, check.omissions == scene.omissions,
               check.invisibleCount == scene.invisibleCount else { throw mismatch("解析报告") }
         guard check.layouts == scene.layouts else { throw mismatch("布局列表") }
-        if !inserts.isEmpty {
-            try DXFInsert.verify(scene,check,handles:handles)
+        if blockChanges {
+            try DXFInsert.verify(scene,check,handles:handles,changes:definitions)
             guard check.labels.count == scene.labels.count,
                   zip(check.labels,scene.labels).allSatisfy({ DXFInsert.sameLabel($0.0,$0.1) }) else { throw mismatch("文字") }
             guard check.faces.count == scene.faces.count,
@@ -430,9 +436,10 @@ extension Library {
         guard after.count == before.count else { throw mismatch("线段数量") }
         for (a,b) in zip(after,before) {
             let key = String(b.id,radix:16,uppercase:true)
-            guard a.id == (handles[b.id] ?? b.id), a.kind == b.kind, a.block == b.block else { throw mismatch("对象 " + key) }
+            let member = b.block.flatMap { definitions.members[$0]?[b.id] }
+            guard a.id == (member ?? handles[b.id] ?? b.id), a.kind == b.kind, a.block == b.block else { throw mismatch("对象 " + key) }
             guard a.layer == b.layer, a.rgb == b.rgb else { throw mismatch("对象属性 " + key) }
-            if !inserts.isEmpty, a.block != nil {
+            if blockChanges, a.block != nil {
                 guard DXFInsert.close(a.a,b.a), DXFInsert.close(a.b,b.b) else { throw mismatch("图块坐标 " + key) }
                 continue
             }

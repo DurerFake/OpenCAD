@@ -1063,13 +1063,52 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(try loaded.replay(state).lines[0].a,single.lines[0].a)
         state.done.append(state.redo.removeLast())
         XCTAssertEqual(try loaded.replay(state).lines[1].a,loaded.lines[1].a)
-        do {
-            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
-            XCTFail("Do not flatten block edits into line patches")
-        } catch is CADFailure {}
+        let output = try await Library.shared.export(item,scene:loaded,target:"dxf")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let check = try Drawing.load(temp)
+        XCTAssertEqual(check.blocks.count,4)
+        XCTAssertNotEqual(check.blocks[0].definition,d.blocks[0].definition)
+        XCTAssertNotEqual(check.blocks[1].definition,d.blocks[1].definition)
+        XCTAssertEqual(check.blocks[2].definition,d.blocks[2].definition)
+        XCTAssertEqual(check.referencePath(3),d.referencePath(3))
+        XCTAssertNotEqual(check.lines[0].id,check.lines[1].id)
+        XCTAssertEqual(check.lines[1].id,d.lines[1].id)
+        XCTAssertEqual(check.lines[0].a.x,8,accuracy:1e-8)
+        XCTAssertEqual(check.lines[1].a.x,30,accuracy:1e-8)
         XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
         let bad = BlockEdit(definition:only.definition,path:[0x37],member:nil,dx:1,dy:0,degrees:0,scale:1)
         XCTAssertThrowsError(try d.targets(bad))
+    }
+
+    func testSharedAndPrivateDefinitionExport() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let leaf = d.blocks[1].definition
+        let all = BlockEdit(definition:leaf,path:nil,member:d.lines[0].id,dx:2,dy:1,degrees:37,scale:0.8)
+        let privateMove = BlockEdit(definition:leaf,path:d.referencePath(1),member:nil,dx:3,dy:0,degrees:0,scale:1)
+        let both = BlockEdit(definition:leaf,path:nil,member:nil,dx:0,dy:1,degrees:0,scale:1)
+        var state = History()
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        for change in [all,privateMove,both] {
+            state.done.append(Edit(block:change))
+            let scene = try d.replay(state)
+            let output = try await Library.shared.export(item,scene:scene,target:"dxf")
+            try output.bytes.write(to:temp)
+            let check = try Drawing.load(temp)
+            XCTAssertEqual(check.blocks.count,4)
+            XCTAssertEqual(check.blocks[1].definition,leaf)
+            XCTAssertEqual(check.blocks[3].definition,leaf)
+            XCTAssertEqual(check.blocks[0].definition == check.blocks[2].definition,change == all)
+            XCTAssertEqual(check.lines.map { $0.id },d.lines.map { $0.id })
+            for (a,b) in zip(scene.lines,check.lines) {
+                XCTAssertLessThan(simd_distance(a.a,b.a),1e-9)
+                XCTAssertLessThan(simd_distance(a.b,b.b),1e-9)
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
     }
 
     func testNestedBlockArrayLifecycle() async throws {
