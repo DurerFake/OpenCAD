@@ -6,6 +6,7 @@
 typedef struct {
     uint64_t plan,details;
     int layouts,lines,titles,windows,missing,multiple;
+    int fills;
     double height,y;
 } Check;
 static void sheet(void *ctx,uint64_t id,const void *name,int wide,unsigned order){
@@ -56,17 +57,24 @@ static void viewport(void *ctx,const OCSheetWindow *w,const char *const *names,u
     assert(w->center.x==60 && w->center.y==40 && !w->twist);
     c->windows++;
 }
+static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h) {
+    Check *c=ctx;
+    if(!strcmp(layer,"Wash")) assert(h->vertices==8 && h->points[4].loop==1);
+    else assert(!strcmp(layer,"Stripes") && h->rows==1);
+    c->fills++;
+}
 static int load(const char *path,Check *c,uint64_t layout){
-    return oc_read_space(path,strstr(path,".dxf")!=NULL,c,edge,title,NULL,NULL,NULL,NULL,NULL,
+    return oc_read_space(path,strstr(path,".dxf")!=NULL,c,edge,title,NULL,NULL,NULL,fill,NULL,
                          NULL,NULL,NULL,layout,sheet,viewport);
 }
 int main(int argc,char **argv){
-    assert(argc==3 || argc==6 || argc==8);
+    assert(argc==3 || argc==6 || argc==8 || argc==10);
     for(int i=1;i<argc;i++){
         if(i>=6){
             Check model={.multiple=2},paper={.multiple=2};
             assert(!load(argv[i],&model,0) && model.plan && model.layouts==1);
-            assert(model.lines==7 && model.titles==4 && !model.missing);
+            if(i>=8) assert(model.lines==1 && model.fills==2 && !model.missing);
+            else assert(model.lines==7 && model.titles==4 && !model.missing);
             assert(!load(argv[i],&paper,model.plan));
             assert(paper.windows==3 && paper.titles==3 && !paper.missing);
             printf("Verified three viewport clip references in %s\n",argv[i]);

@@ -57,6 +57,7 @@ struct Home: View {
                         sample("Profiles","dxf","圆弧、椭圆与样条填充","circle.hexagongrid")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")
+                        sample("PaperFills","dxf","视口填充与渐变裁剪","rectangle.inset.filled")
                         sample("Clips","dxf","圆形、凹多边形与椭圆视口","circle.dashed")
                         sample("Views","dxf","旋转视口与分层侧视图","square.stack.3d.up")
                         sample("Sheets","dxf","多布局与视口","rectangle.stack")

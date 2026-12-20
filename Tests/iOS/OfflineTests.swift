@@ -134,6 +134,82 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testProjectedHatchClippingAndGradient() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"PaperFills",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let layout = try XCTUnwrap(d.layouts.first)
+            let page = try await Library.shared.sheet(layout,item:item,model:d,hidden:[])
+            XCTAssertTrue(page.omissions.isEmpty,"\(page.omissions)")
+            let washes = page.hatches.filter { $0.layer == "Wash" }
+            let stripes = page.hatches.filter { $0.layer == "Stripes" }
+            XCTAssertEqual(page.windows.count,3)
+            XCTAssertEqual(washes.count,3)
+            XCTAssertEqual(stripes.count,3)
+            guard washes.count == 3, stripes.count == 3, page.windows.count == 3 else { continue }
+            let expected = [400*Double.pi-4,1116,200*Double.pi-4]
+            for (i,window) in page.windows.enumerated() {
+                let vp = try XCTUnwrap(PaperProjection(window.value))
+                let mask = try XCTUnwrap(PaperMask(vp,handle:window.value.boundary,page:page))
+                let wash = washes[i]
+                XCTAssertEqual(wash.area,expected[i],accuracy:0.15)
+                XCTAssertNil(wash.original)
+                XCTAssertNil(wash.block)
+                for p in wash.triangles {
+                    XCTAssertEqual(p.z,0)
+                    if ext == "dxf" {
+                        XCTAssertEqual(p.w,(p.x-vp.center.x+25)/50,accuracy:1e-9)
+                    }
+                }
+                for j in stride(from:0,to:wash.triangles.count,by:3) {
+                    let vertices = wash.triangles
+                    let p = (vertices[j]+vertices[j+1]+vertices[j+2])/3
+                    XCTAssertTrue(mask.contains(.init(p.x,p.y)))
+                    let x = p.x-vp.center.x, y = p.y-vp.center.y
+                    XCTAssertFalse(x > -12 && x < -10 && y > -2 && y < 0)
+                }
+                let lines = stripes[i].strokes
+                XCTAssertFalse(lines.isEmpty)
+                for j in stride(from:0,to:lines.count,by:2) {
+                    let mid = (lines[j]+lines[j+1])/2
+                    XCTAssertTrue(mask.contains(.init(mid.x,mid.y)))
+                }
+            }
+            let hidden = try await Library.shared.sheet(layout,item:item,model:d,hidden:["Wash"])
+            XCTAssertEqual(hidden.hatches.map { $0.layer },["Stripes","Stripes","Stripes"])
+            XCTAssertEqual(d.hatches.count,2)
+            XCTAssertEqual(try XCTUnwrap(d.hatches.first).area,2496,accuracy:1e-9)
+            let vp = try XCTUnwrap(PaperProjection(page.windows[0].value))
+            let mask = try XCTUnwrap(PaperMask(vp,handle:0,page:page))
+            let clip = try PaperFill(vp,mask:mask)
+            var budget = 100000
+            let rectangle = try XCTUnwrap(clip.project(d.hatches[0],budget:&budget,limit:1000))
+            XCTAssertEqual(rectangle.area,1596,accuracy:1e-8)
+            XCTAssertThrowsError(try clip.project(d.hatches[0],budget:&budget,limit:2))
+            budget = 0
+            XCTAssertThrowsError(try clip.project(d.hatches[0],budget:&budget,limit:1000))
+        }
+    }
+
+    func testRotatedFrozenHatchProjection() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Views",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let path = try Polyline.parse("PLINE 2,2 6,2 6,5 2,5 C",layer:"Pipe")
+        let spec = HatchSpec(style:.gradient,angle:0)
+        try d.addHatch(spec.build(path,in:[:]))
+        let plan = try XCTUnwrap(d.layouts.first { $0.name == "Plan" })
+        let top = try await Library.shared.sheet(plan,item:item,model:d,hidden:[])
+        XCTAssertEqual(top.hatches.count,1)
+        let fill = try XCTUnwrap(top.hatches.first)
+        XCTAssertEqual(fill.area,48,accuracy:1e-9)
+        XCTAssertEqual(fill.bounds[0].x,22,accuracy:1e-9)
+        XCTAssertEqual(fill.bounds[1].y,44,accuracy:1e-9)
+        for p in fill.triangles { XCTAssertEqual(p.w,(p.y-36)/8,accuracy:1e-9) }
+        let side = try XCTUnwrap(d.layouts.first { $0.name == "Details" })
+        let elevation = try await Library.shared.sheet(side,item:item,model:d,hidden:[])
+        XCTAssertTrue(elevation.hatches.isEmpty)
+    }
+
     func testPaperClipIntervalsAndTextMasks() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Clips",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

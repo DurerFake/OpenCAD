@@ -82,13 +82,14 @@ extension Library {
         let page = try Drawing.load(item.url,layout:layout.id)
         guard page.layouts.contains(layout) else { throw CADFailure(reason:"布局信息已变化，请重新打开图纸。") }
         if !page.windows.isEmpty {
-            if !model.hatches.isEmpty { page.omissions["视口填充",default:0] += model.hatches.count }
             if !model.faces.isEmpty { page.omissions["视口面片仅显示边线",default:0] += model.faces.count }
             if !model.ribbons.isEmpty { page.omissions["视口变宽线仅显示中心线",default:0] += 1 }
             if model.warning != 0 || !model.omissions.isEmpty { page.omissions["模型预览不完整",default:0] += 1 }
         }
         var remaining = 8000000
         var clipBudget = 32000000
+        var fillBudget = 32000000
+        var fillVisits = 8000000
         for window in page.windows {
             try Task.checkCancellation()
             let excluded = hidden.union(window.frozen)
@@ -115,6 +116,26 @@ extension Library {
                     guard page.lines.count < 1000000 else { throw CADFailure(reason:"布局线段超过预览容量。") }
                     page.lines.append(Segment(id:line.id,layer:line.layer,kind:"VIEWPORT_EDGE",a:first,b:last,
                                               rgb:line.rgb ?? model.layerInfo[line.layer]?.rgb))
+                }
+            }
+            if !model.hatches.isEmpty {
+                fillVisits -= model.hatchVertices
+                if fillVisits < 0 || fillBudget < 0 {
+                    page.omissions["视口填充超过预览容量",default:0] += 1
+                } else if let clipper = try? PaperFill(vp,mask:mask) {
+                    for fill in model.hatches where model.visible(fill.layer,block:fill.block,hidden:excluded) {
+                        do {
+                            let limit = 1000000-page.hatchVertices
+                            if let projected = try clipper.project(fill,budget:&fillBudget,limit:limit) {
+                                try page.addHatch(projected)
+                            }
+                        } catch is CADFailure {
+                            page.omissions["视口填充裁剪失败或超限",default:0] += 1
+                            if fillBudget < 0 { break }
+                        }
+                    }
+                } else {
+                    page.omissions["视口填充边界无法分解",default:0] += 1
                 }
             }
             for label in model.labels where model.visible(label.layer,block:label.block,hidden:excluded) {

@@ -29,7 +29,7 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Clips.dwg Fixtures/Clips.dxf
 Confirm-OpenCADStep
-& .build/layout.exe Fixtures/Sheets.dxf .build/Sheets.dwg Fixtures/Views.dxf .build/Views.dwg .build/LegacyViews.dxf Fixtures/Clips.dxf .build/Clips.dwg
+& .build/layout.exe Fixtures/Sheets.dxf .build/Sheets.dwg Fixtures/Views.dxf .build/Views.dwg .build/LegacyViews.dxf Fixtures/Clips.dxf .build/Clips.dwg Fixtures/PaperFills.dxf Fixtures/PaperFills.dwg
 Confirm-OpenCADStep
 & $Zig cc -IBridge -c Core/Geometry.cpp -o .build/geometry.o
 Confirm-OpenCADStep
