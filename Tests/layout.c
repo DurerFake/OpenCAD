@@ -11,7 +11,8 @@ typedef struct {
 static void sheet(void *ctx,uint64_t id,const void *name,int wide,unsigned order){
     Check *c=ctx;
     assert(!wide && name && order);
-    if(!strcmp(name,"Plan")) c->plan=id;
+    if(!strcmp(name,"Clips")) c->plan=id;
+    else if(!strcmp(name,"Plan")) c->plan=id;
     else if(!strcmp(name,"Details")) c->details=id;
     else assert(0);
     c->layouts++;
@@ -25,12 +26,20 @@ static void title(void *ctx,uint64_t id,const char *layer,const void *bytes,int 
                   OCPoint p,double h,double angle,unsigned anchor){
     Check *c=ctx;
     assert(!wide);
+    if(c->multiple==2){ c->titles++; return; }
     if(c->height==0) assert(!strcmp(bytes,"A") || !strcmp(bytes,"B"));
     else assert(!strcmp(bytes,c->height==40?"Plan":"Details"));
     c->titles++;
 }
 static void viewport(void *ctx,const OCSheetWindow *w,const char *const *names,unsigned count){
     Check *c=ctx;
+    if(c->multiple==2){
+        assert(!count && w->boundary==0x3d+2*c->windows);
+        assert(w->center.x==35+60*c->windows && w->width==40 && w->height==40);
+        c->windows++;
+        return;
+    }
+    assert(!w->boundary);
     if(c->multiple){
         assert(count==1 && names);
         assert(w->width==50 && w->height==40 && w->view_height==20);
@@ -52,8 +61,17 @@ static int load(const char *path,Check *c,uint64_t layout){
                          NULL,NULL,NULL,layout,sheet,viewport);
 }
 int main(int argc,char **argv){
-    assert(argc==3 || argc==6);
+    assert(argc==3 || argc==6 || argc==8);
     for(int i=1;i<argc;i++){
+        if(i>=6){
+            Check model={.multiple=2},paper={.multiple=2};
+            assert(!load(argv[i],&model,0) && model.plan && model.layouts==1);
+            assert(model.lines==7 && model.titles==4 && !model.missing);
+            assert(!load(argv[i],&paper,model.plan));
+            assert(paper.windows==3 && paper.titles==3 && !paper.missing);
+            printf("Verified three viewport clip references in %s\n",argv[i]);
+            continue;
+        }
         int multi=i>=3;
         Check model={.multiple=multi};
         assert(!load(argv[i],&model,0));

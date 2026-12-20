@@ -52,6 +52,7 @@ struct Home: View {
                         sample("Mesh","dxf","三维网格","cube")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")
+                        sample("Clips","dxf","圆形、凹多边形与椭圆视口","circle.dashed")
                         sample("Views","dxf","旋转视口与分层侧视图","square.stack.3d.up")
                         sample("Sheets","dxf","多布局与视口","rectangle.stack")
                         sample("Layers","dxf","图层、锁定与对象颜色","square.3.layers.3d")

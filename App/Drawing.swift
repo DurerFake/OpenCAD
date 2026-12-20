@@ -9,7 +9,7 @@ struct CADLabel: Equatable {
     let angle: Double
     var block: Int?
     var attachment: Int = 7
-    var paperClip: [SIMD2<Double>]?
+    var paperClip: PaperMask?
     var rgb: UInt32?
 }
 

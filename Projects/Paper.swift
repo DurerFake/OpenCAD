@@ -88,11 +88,16 @@ extension Library {
             if model.warning != 0 || !model.omissions.isEmpty { page.omissions["模型预览不完整",default:0] += 1 }
         }
         var remaining = 8000000
+        var clipBudget = 32000000
         for window in page.windows {
             try Task.checkCancellation()
             let excluded = hidden.union(window.frozen)
             guard let vp = PaperProjection(window.value) else {
                 page.omissions["无效视口",default:0] += 1
+                continue
+            }
+            guard let mask = PaperMask(vp,handle:window.value.boundary,page:page) else {
+                page.omissions["无法解析视口裁剪边界",default:0] += 1
                 continue
             }
             remaining -= model.lines.count + model.labels.count
@@ -104,15 +109,20 @@ extension Library {
                 if i % 8192 == 0 { try Task.checkCancellation() }
                 guard model.visible(line.layer,block:line.block,hidden:excluded),
                       let (a,b) = vp.clip(line.a,line.b) else { continue }
-                guard page.lines.count < 1000000 else { throw CADFailure(reason:"布局线段超过预览容量。") }
-                page.lines.append(Segment(id:line.id,layer:line.layer,kind:"VIEWPORT_EDGE",a:a,b:b,
-                                          rgb:line.rgb ?? model.layerInfo[line.layer]?.rgb))
+                clipBudget -= mask.cost
+                guard clipBudget >= 0 else { throw CADFailure(reason:"视口裁剪超出预览容量。") }
+                try mask.pieces(a,b) { first,last in
+                    guard page.lines.count < 1000000 else { throw CADFailure(reason:"布局线段超过预览容量。") }
+                    page.lines.append(Segment(id:line.id,layer:line.layer,kind:"VIEWPORT_EDGE",a:first,b:last,
+                                              rgb:line.rgb ?? model.layerInfo[line.layer]?.rgb))
+                }
             }
             for label in model.labels where model.visible(label.layer,block:label.block,hidden:excluded) {
                 let pos = vp.project(label.position)
                 let height = label.height*vp.scale
-                guard height.isFinite, abs(pos.x-vp.center.x)<=vp.half.x,
-                      abs(pos.y-vp.center.y)<=vp.half.y else { continue }
+                clipBudget -= mask.cost
+                guard clipBudget >= 0 else { throw CADFailure(reason:"文字裁剪超出预览容量。") }
+                guard height.isFinite, mask.contains(pos) else { continue }
                 guard vp.top else {
                     page.omissions["非俯视视口文字",default:0] += 1
                     continue
@@ -121,7 +131,7 @@ extension Library {
                 var copy = CADLabel(position:.init(pos.x,pos.y,0),layer:label.layer,text:label.text,
                                     height:height,angle:label.angle+vp.angle,attachment:label.attachment,
                                     rgb:label.rgb ?? model.layerInfo[label.layer]?.rgb)
-                copy.paperClip = [vp.center-vp.half,vp.center+vp.half]
+                copy.paperClip = mask
                 page.labels.append(copy)
             }
         }

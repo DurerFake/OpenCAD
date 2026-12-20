@@ -4,6 +4,49 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testPaperClipIntervalsAndTextMasks() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Clips",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let layout = try XCTUnwrap(d.layouts.first)
+        let page = try await Library.shared.sheet(layout,item:item,model:d,hidden:[])
+        XCTAssertTrue(page.omissions.isEmpty)
+        XCTAssertEqual(page.windows.count,3)
+        let trace = page.lines.filter { $0.kind == "VIEWPORT_EDGE" }
+        let row = trace.filter { $0.a.y == 35 }.sorted { $0.a.x < $1.a.x }
+        let radius = 1/sqrt(0.04*0.04+0.06*0.06)
+        let spans: [(Double,Double)] = [(15,55),(75,87),(103,115),(155-radius,155+radius)]
+        XCTAssertEqual(row.count,spans.count)
+        for (line,span) in zip(row,spans) {
+            XCTAssertEqual(line.a.x,span.0,accuracy:1e-8)
+            XCTAssertEqual(line.b.x,span.1,accuracy:1e-8)
+        }
+        let bottom = try XCTUnwrap(trace.first { $0.a.y == 25 && $0.a.x == 75 })
+        XCTAssertEqual(bottom.b.x,115,accuracy:1e-8)
+        let projected = page.labels.filter { $0.paperClip != nil }
+        XCTAssertEqual(projected.filter { $0.text == "Middle" }.count,2)
+        XCTAssertEqual(projected.filter { $0.text == "Left" }.count,2)
+        XCTAssertEqual(projected.filter { $0.text == "Right" }.count,3)
+        XCTAssertFalse(projected.contains { $0.text == "Outside" })
+        for window in page.windows {
+            let vp = try XCTUnwrap(PaperProjection(window.value))
+            let mask = try XCTUnwrap(PaperMask(vp,handle:window.value.boundary,page:page))
+            let border = try XCTUnwrap(mask.border { CGPoint(x:2*$0.x+4,y:300-2*$0.y) })
+            for y in stride(from:16.125,through:54.125,by:2) {
+                for x in stride(from:vp.center.x-19.25,through:vp.center.x+19,by:2) {
+                    let p = CGPoint(x:2*x+4,y:300-2*y)
+                    XCTAssertEqual(border.contains(p,eoFill:true),mask.contains(.init(x,y)))
+                }
+            }
+            XCTAssertNil(PaperMask(vp,handle:UInt64.max,page:page))
+        }
+        let split = try XCTUnwrap(projected.first { $0.position.x == 80 }?.paperClip)
+        var reversed = [SIMD2<Double>]()
+        split.pieces(.init(115,35,0),.init(75,35,0)) { a,b in reversed.append(.init(a.x,b.x)) }
+        XCTAssertEqual(reversed,[.init(115,103),.init(87,75)])
+        let hidden = try await Library.shared.sheet(layout,item:item,model:d,hidden:["Trace"])
+        XCTAssertFalse(hidden.lines.contains { $0.kind == "VIEWPORT_EDGE" })
+    }
+
     func testPerViewportFreezesAndViewDirection() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Views",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

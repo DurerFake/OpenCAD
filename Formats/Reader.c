@@ -277,12 +277,12 @@ static void geometry(Sink *s, Dwg_Object *o) {
         s->viewport_number++;
         if(s->dxf ? v->id==1 : s->viewport_number==1) return;
         if((s->dxf && !v->on_off) || (v->status_flag&0x20000)) return;
-        if((v->status_flag&0x10007) ||
-           (v->clip_boundary && v->clip_boundary->absolute_ref) ||
+        uint64_t boundary=v->clip_boundary?v->clip_boundary->absolute_ref:0;
+        if((v->status_flag&7) || ((v->status_flag&0x10000) && !boundary) ||
            (!v->VIEWDIR.x && !v->VIEWDIR.y && !v->VIEWDIR.z) ||
            !(v->width>0 && v->height>0 && v->VIEWSIZE>0)) break;
         OCSheetWindow w={POINT(v->center),POINT(v->view_target),POINT(v->VIEWDIR),v->width,v->height,
-                         v->VIEWCTR.x,v->VIEWCTR.y,v->VIEWSIZE,v->VIEWTWIST};
+                         v->VIEWCTR.x,v->VIEWCTR.y,v->VIEWSIZE,v->VIEWTWIST,boundary};
         if(send_window(s,o,v,&w)) return;
         break;
     }

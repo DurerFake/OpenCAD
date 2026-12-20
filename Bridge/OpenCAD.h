@@ -70,6 +70,7 @@ typedef void (*OCLayoutVisitor)(void *,uint64_t,const void *,int,unsigned);
 typedef struct {
     OCPoint center,target,direction;
     double width,height,view_x,view_y,view_height,twist;
+    uint64_t boundary;
 } OCSheetWindow;
 // Frozen layer names and the window are borrowed for the callback only.
 typedef void (*OCWindowVisitor)(void *,const OCSheetWindow *,const char *const *,unsigned);
