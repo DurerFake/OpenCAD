@@ -126,6 +126,7 @@ static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
     s->kind=saved;
 }
 #include "Surface.inc"
+#include "Spline.inc"
 #include "HatchEdges.inc"
 static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
     if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
@@ -273,6 +274,9 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if(send_window(s,o,v,&w)) return;
         break;
     }
+    case DWG_TYPE_SPLINE:
+        if(e->tio.SPLINE && spline(s,e->tio.SPLINE)) return;
+        break;
     case DWG_TYPE_POINT:
         if(s->dimension && !strcmp(s->layer,"Defpoints")) return;
         break;

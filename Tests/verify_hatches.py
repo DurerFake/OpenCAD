@@ -85,4 +85,9 @@ paint = list(tiles.blocks["Tile"].query("HATCH"))
 assert len(paint) == 2 and len(paint[0].paths) == 2
 assert paint[0].gradient.color1 == (42, 111, 204)
 assert paint[1].dxf.pattern_name == "ANSI31"
-print("ezdxf verified ten copies including nested inserts, curve records, linked boundaries and five hatch styles")
+doc, splines = read("splines", 1)
+assert splines[0].gradient.color2 == (51, 221, 170)
+for weights in (doc.modelspace().query("SPLINE")[0].weights, splines[0].paths[0].edges[0].weights):
+    assert len(weights) == 3
+    assert all(isclose(x, y) for x, y in zip(weights, (1, 0.5**0.5, 1)))
+print("ezdxf verified eleven copies including nested inserts, curve records, linked boundaries and five hatch styles")

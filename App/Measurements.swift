@@ -175,6 +175,11 @@ extension Camera {
             }
             for index in PickIndex.query(d.lineIndex,window,count:d.lines.count) {
                 let line = d.lines[index]
+                if line.kind == "SPLINE", snap == .endpoint, d.visible(line.layer,block:line.block,hidden:hidden) {
+                    if index == 0 || d.lines[index-1].id != line.id { add(line.a) }
+                    if index+1 == d.lines.count || d.lines[index+1].id != line.id { add(line.b) }
+                    continue
+                }
                 guard kinds.contains(line.kind), d.polylines[line.id] == nil,
                       d.visible(line.layer,block:line.block,hidden:hidden) else { continue }
                 if snap == .endpoint { add(line.a); add(line.b) }

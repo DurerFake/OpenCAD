@@ -25,6 +25,11 @@ static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigne
 static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
+    if(strstr((const char*)ctx,"Splines.")){
+        assert(h->vertices==98);
+        for(unsigned i=0;i<=96;i++)
+            assert(fabs(hypot(h->points[i].x,h->points[i].y)-8)<1e-8);
+    }
     if(strstr((const char*)ctx,"Tiles.")){
         double det=h->axisX.x*h->axisY.y-h->axisX.y*h->axisY.x;
         double x=h->origin.x+2*h->axisX.x+3*h->axisY.x;
@@ -131,6 +136,10 @@ static void label(void *ctx,uint64_t id,const char *layer,const void *text,int w
 }
 static void emit(void *ctx,uint64_t id,const char *kind,const char *layer,const OCPoint *a,const OCPoint *b) {
     if(a && b) {
+        if(!strcmp(layer,"ArcNurbs")){
+            assert(fabs(hypot(a->x,a->y)-10)<1e-8);
+            assert(fabs(hypot(b->x,b->y)-10)<1e-8);
+        }
         if(!strcmp(kind,"DIMENSION")) ++dimensionEdges;
         if(!strcmp(kind,"BLOCK_LINE") && !strcmp(layer,"Doors") &&
            fabs(a->x-(10+20*segments))<1e-8 && fabs(a->y-8)<1e-8 &&
@@ -201,6 +210,7 @@ int main(int argc,char **argv){
             assert(faces==11 && segments==17 && !unsupported && code==0);
             assert(fabs(bracket-120)<1e-8 && fabs(wall-100)<1e-8 && fabs(fold-42)<1e-8);
         }
+        if(strstr(argv[i],"Splines.")) assert(fills==1 && segments==1056 && !unsupported && code==0);
         if(strstr(argv[i],"Classic.")) assert(faces==15 && segments==23 && !unsupported && code==0);
         if(strstr(argv[i],"Surfaces.")) assert(faces==4 && vertices==2 && !unsupported && code==0);
         if(strstr(argv[i],"Tiles.")) assert(fills==6 && segments==3 && !unsupported && code==0);

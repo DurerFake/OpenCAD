@@ -56,46 +56,23 @@ static int hatch_conic(HatchContour *c,const Dwg_HATCH_PathSeg *a) {
     return 1;
 }
 
-// Evaluate a knot span in homogeneous coordinates with de Boor's algorithm.
 static int hatch_spline(HatchContour *c,const Dwg_HATCH_PathSeg *a) {
-    unsigned p=a->degree,n=a->num_control_points;
-    const double *u=a->knots;
-    if(!p || p>10 || n<=p || n>20000 || a->num_knots!=n+p+1 ||
-       !u || !a->control_points || a->is_periodic) return 0;
-    for(unsigned i=0;i<a->num_knots;i++)
-        if(!isfinite(u[i]) || (i && u[i]<u[i-1])) return 0;
-    if(!(u[n]>u[p])) return 0;
-    for(unsigned i=p;i<n;i++) {
-        if(u[i]==u[i+1]) continue;
-        unsigned steps=p==1?1:96;
-        if(steps>20000-c->count) return 0;
-        for(unsigned k=0;k<=steps;k++) {
-            double t=k==steps?u[i+1]:u[i]+(u[i+1]-u[i])*k/steps;
-            double d[11][3];
-            for(unsigned j=0;j<=p;j++) {
-                const Dwg_HATCH_ControlPoint *v=a->control_points+i-p+j;
-                double w=a->is_rational?v->weight:1;
-                if(!isfinite(w) || w<=0) return 0;
-                d[j][0]=v->point.x*w;
-                d[j][1]=v->point.y*w;
-                d[j][2]=w;
-            }
-            for(unsigned level=1;level<=p;level++) {
-                for(unsigned j=p;j>=level;j--) {
-                    double lo=u[i-p+j],hi=u[i+1+j-level];
-                    if(!(hi>lo)) return 0;
-                    double alpha=(t-lo)/(hi-lo);
-                    for(unsigned m=0;m<3;m++)
-                        d[j][m]=(1-alpha)*d[j-1][m]+alpha*d[j][m];
-                }
-            }
-            double x=d[p][0]/d[p][2],y=d[p][1]/d[p][2];
-            if(!k) { if(!hatch_start(c,x,y)) return 0; }
-            else if(k==steps) { c->x=x; c->y=y; }
-            else if(!hatch_vertex(c,x,y,0)) return 0;
-        }
+    unsigned n=a->num_control_points;
+    if(!n || n>20000 || !a->control_points || a->is_periodic) return 0;
+    Homogeneous *v=malloc(n*sizeof *v);
+    if(!v) return 0;
+    for(unsigned i=0;i<n;i++) {
+        const Dwg_HATCH_ControlPoint *p=a->control_points+i;
+        v[i]=(Homogeneous){p->point.x,p->point.y,0,a->is_rational?p->weight:1};
     }
-    return 1;
+    OCPoint *points=NULL;
+    int count=nurbs(a->degree,n,a->knots,a->num_knots,v,&points,20000-c->count);
+    free(v);
+    int ok=count && hatch_start(c,points[0].x,points[0].y);
+    for(int i=1;ok && i<count;i++) ok=hatch_vertex(c,points[i].x,points[i].y,0);
+    if(ok) { c->x=points[count].x; c->y=points[count].y; }
+    free(points);
+    return ok;
 }
 
 static int hatch_contours(HatchContour *c,const Dwg_Entity_HATCH *p) {

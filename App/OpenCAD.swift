@@ -52,6 +52,7 @@ struct Home: View {
                         sample("Attributes","dwg","设备编号与图块属性","tag")
                         sample("Nested","dwg","R2000 图块变换","square.stack.3d.up")
                         sample("Nested","dxf","嵌套图块","square.stack.3d.up")
+                        sample("Splines","dxf","三维样条与加权圆弧","scribble")
                         sample("Facets","dxf","倾斜凹面与竖直多边形","pentagon")
                         sample("Classic","dwg","多面网格与曲折网面","square.grid.3x3")
                         sample("Mesh","dxf","三维网格","cube")

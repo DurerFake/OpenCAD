@@ -21,7 +21,7 @@ jobs:
           path: |
             .build/iphoneos/libredwg.a
             .build/iphonesimulator/libredwg.a
-          key: redwg-${{ runner.arch }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('Scripts/prepare.sh', 'Vendor/libredwg/include/dwg.h', 'Vendor/libredwg/CMakeLists.txt') }}
+          key: redwg-${{ runner.arch }}-${{ steps.sdk.outputs.build }}-${{ hashFiles('Scripts/prepare.sh', 'Scripts/patch-reader.py', 'Vendor/libredwg/include/dwg.h', 'Vendor/libredwg/CMakeLists.txt') }}
       - run: bash Scripts/prepare.sh
       - uses: actions/cache/save@v5
         if: steps.cache.outputs.cache-hit != 'true'

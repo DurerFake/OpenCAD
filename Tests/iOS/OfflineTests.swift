@@ -2240,6 +2240,42 @@ final class OfflineTests: XCTestCase {
         XCTAssertTrue(plan.omissions.isEmpty)
     }
 
+    func testWeightedSplineAndFitPoints() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Splines",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            XCTAssertTrue(d.omissions.isEmpty)
+            let arc = d.lines.filter { $0.layer == "ArcNurbs" }
+            XCTAssertEqual(arc.count,96)
+            for line in arc {
+                XCTAssertEqual(hypot(line.b.x,line.b.y),10,accuracy:1e-8)
+            }
+            let loop = d.lines.filter { $0.layer == "Loop" }
+            XCTAssertEqual(loop.count,384)
+            XCTAssertEqual(loop.first?.a,loop.last?.b)
+            XCTAssertTrue(d.lines.contains { $0.layer == "Ribbon" && $0.b.z > 6 })
+            XCTAssertTrue(d.lines.contains { $0.layer == "Fit" && $0.b == SIMD3<Double>(26,-4,3) })
+            let camera = Camera(wireframe:true)
+            let size = CGSize(width:390,height:690)
+            let end = try XCTUnwrap(arc.last?.b)
+            let tap = camera.screen(end,in:d,size:size)
+            XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:[]),end)
+            let fill = try XCTUnwrap(d.hatches.first)
+            XCTAssertEqual(fill.area,16 * Double.pi,accuracy:0.01)
+            if ext == "dxf" {
+                let src = try XCTUnwrap(fill.original)
+                var spec = src.spec
+                spec.style = .gradient
+                spec.lastRGB = 0x33ddaa
+                let edit = Edit(hatch:HatchChange(boundary:src.id,spec:spec))
+                let scene = try d.replay(History(done:[edit]))
+                let copy = try await Library.shared.export(item,scene:scene,target:ext)
+                try storeHatchProbe(copy.bytes,"splines")
+            }
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
     func testConcaveAndVerticalMeshFaces() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Facets",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

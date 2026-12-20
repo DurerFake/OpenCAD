@@ -16,10 +16,7 @@ for platform in iphoneos iphonesimulator; do
     mkdir -p "$src"
     rsync -a --exclude=.git Vendor/libredwg/ "$src/"
     printf '0.15\n' > "$src/.version"
-    sed '/if (strEQc (subclass, "AcDb3dPolylineVertex"))/i\
-                  if (strEQc (subclass, "AcDbPolygonMeshVertex")) strcpy (subclass, "AcDbPolyFaceMeshVertex");
-' Vendor/libredwg/src/in_dxf.c > "$src/src/in_dxf.c"
-    grep -q 'strEQc (subclass, "AcDbPolygonMeshVertex")' "$src/src/in_dxf.c"
+    python3 Scripts/patch-reader.py Vendor/libredwg/src/in_dxf.c "$src/src/in_dxf.c"
     prepared=1
   fi
   # Darwin's endian.h lacks the glibc helpers. Select LibreDWG's OSByteOrder path.
