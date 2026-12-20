@@ -204,7 +204,7 @@ extension Library {
                 continue
             }
             if edit.hatch != nil {
-                guard scene.hatchSpecs.isEmpty else {
+                guard ext == "dxf" || scene.hatchSpecs.isEmpty else {
                     throw CADFailure(reason:"无法保留填充关联，已阻止导出并保留本地项目。")
                 }
                 continue
@@ -313,7 +313,7 @@ extension Library {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if scene.hatchSpecs.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
@@ -435,7 +435,8 @@ extension Library {
             }
             let styled = try DXFProperties.patch(appended.data,scene:scene,changes:properties,handles:handles)
             let tagged = try AttributeChange.patch(styled,changes:attributes)
-            patched = try definitions.patch(tagged,scene:scene,handles:handles)
+            let isolated = try definitions.patch(tagged,scene:scene,handles:handles)
+            patched = try DXFHatch.patch(isolated,scene:scene,handles:handles)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         try patched.write(to:url,options:.atomic)
@@ -477,6 +478,7 @@ extension Library {
             guard check.labels == scene.labels else { throw mismatch("文字") }
             guard check.faces == scene.faces else { throw mismatch("面片") }
         }
+        try DXFHatch.verify(scene,check,handles:handles)
         guard check.layers == scene.layers else { throw mismatch("图层列表") }
         guard check.layerInfo == scene.layerInfo else { throw mismatch("图层颜色或状态") }
         guard check.polylines == expectedPaths else { throw mismatch("多段线") }

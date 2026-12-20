@@ -158,13 +158,17 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
     unsigned k=0;
     for(unsigned i=0;i<p->num_paths;i++){
         Dwg_HATCH_Path *path=p->paths+i;
+        uint64_t boundary=0;
+        if(p->is_associative && path->num_boundary_handles==1 &&
+           path->boundary_handles && path->boundary_handles[0])
+            boundary=path->boundary_handles[0]->absolute_ref;
         for(unsigned j=0;j<path->num_segs_or_paths;j++){
             if(path->flag&2){
                 Dwg_HATCH_PolylinePath *v=path->polyline_paths+j;
-                points[k++]=(OCHatchVertex){v->point.x,v->point.y,v->bulge,i};
+                points[k++]=(OCHatchVertex){v->point.x,v->point.y,v->bulge,i,boundary};
             } else {
                 Dwg_HATCH_PathSeg *v=path->segs+j;
-                points[k++]=(OCHatchVertex){v->first_endpoint.x,v->first_endpoint.y,0,i};
+                points[k++]=(OCHatchVertex){v->first_endpoint.x,v->first_endpoint.y,0,i,boundary};
             }
         }
     }

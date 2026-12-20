@@ -671,6 +671,32 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try style.geometry(line))
     }
 
+    func testDXFHatchStyles() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
+        let (project,d) = try await Library.shared.importFile(url)
+        let ring = try XCTUnwrap(d.hatches.first { $0.layer == "Ring" }?.original)
+        let gradient = try XCTUnwrap(d.hatches.first { $0.layer == "Gradient" }?.original)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        for style in HatchStyle.allCases {
+            var spec = HatchSpec(style:style,angle:27,spacing:3,scale:1.5,firstRGB:0x112233,lastRGB:0x445566)
+            let first = Edit(hatch:HatchChange(boundary:gradient.id,spec:spec))
+            spec.holes = ring.spec.holes
+            let second = Edit(hatch:HatchChange(boundary:ring.id,spec:spec))
+            let scene = try d.replay(History(done:[first,second]))
+            let copy = try await Library.shared.export(project,scene:scene,target:"dxf")
+            try copy.bytes.write(to:temp)
+            let check = try Drawing.load(temp)
+            let h = try XCTUnwrap(check.hatches.first { $0.layer == "Ring" })
+            XCTAssertEqual(h.original?.loops,ring.loops)
+            XCTAssertEqual(h.firstRGB,0x112233)
+            XCTAssertEqual(h.lastRGB,style == .gradient ? 0x445566 : 0x112233)
+            XCTAssertEqual(h.rows.count,scene.hatches.first?.rows.count)
+            XCTAssertEqual(h.area,1700,accuracy:1e-8)
+        }
+        XCTAssertEqual(try Data(contentsOf:project.url),try Data(contentsOf:url))
+    }
+
     func testRestyleImportedFillAndRestore() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
         let (project,d) = try await Library.shared.importFile(url)
@@ -741,10 +767,18 @@ final class OfflineTests: XCTestCase {
         var invalid = state
         invalid.done.append(Edit(poly:PolyChange(remove:[outer.id],add:[broken])))
         XCTAssertThrowsError(try loaded.replay(invalid))
-        do {
-            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
-            XCTFail("Do not discard local hatch")
-        } catch is CADFailure {}
+        let output = try await Library.shared.export(item,scene:loaded,target:"dxf")
+        let text = String(decoding:output.bytes,as:UTF8.self)
+        let prior = try String(contentsOf:url,encoding:.utf8)
+        XCTAssertEqual(text.components(separatedBy:"{ACAD_REACTORS").count,
+                       prior.components(separatedBy:"{ACAD_REACTORS").count+3)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let reopened = try Drawing.load(temp)
+        XCTAssertEqual(reopened.hatches.last?.original?.links,[outer.id,hole.id,circle.id])
+        XCTAssertEqual(try XCTUnwrap(reopened.hatches.last).area,cut.area+300,accuracy:1e-6)
+        XCTAssertEqual(reopened.hatches.last?.firstRGB,0xff8800)
         state.done.append(Edit(hatch:HatchChange(boundary:outer.id,spec:nil)))
         XCTAssertEqual(try loaded.replay(state).hatches.count,3)
         XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))

@@ -85,6 +85,7 @@ struct Hatch {
     static var invalid: CADFailure { CADFailure(reason:"请检查填充边界、孔洞、间距和图案参数。") }
     static var dense: CADFailure { CADFailure(reason:"填充过密或边界过复杂，请增大间距或简化边界。") }
     let layer: String
+    let rows: [HatchRow]
     var followsLayer = false
     var original: ImportedFill?
     let bounds: [SIMD3<Double>]
@@ -115,6 +116,7 @@ struct Hatch {
 
     init(layer: String,paths: [Polyline],gradient: Bool,angle: Double,rows: [HatchRow],validateHoles: Bool = false) throws {
         self.layer = layer
+        self.rows = rows
         guard let outer = paths.first, angle.isFinite else { throw Self.invalid }
         let z = outer.z
         var edges = [Edge]()
@@ -236,6 +238,7 @@ struct HatchChange: Codable {
 
 struct ImportedFill: Identifiable {
     let id: UInt64
+    let links: [UInt64]
     let outer: Polyline
     let loops: [UInt64:Polyline]
     let spec: HatchSpec
@@ -252,9 +255,11 @@ extension Drawing {
     func loadHatch(_ source: OCHatch,id: UInt64,layer: String,rgb: UInt32?) throws {
         guard let points = source.points, id != 0, importedFillIDs.insert(id).inserted else { throw Hatch.invalid }
         var paths = [Polyline]()
+        var links = [UInt64]()
         for v in UnsafeBufferPointer(start:points,count:Int(source.vertices)) {
             let i = Int(v.loop)
             if i == paths.count {
+                links.append(v.boundary)
                 let key = i == 0 ? id : (id &+ UInt64(i))
                 paths.append(Polyline(id:key,layer:layer,z:source.z,closed:true))
             }
@@ -283,7 +288,7 @@ extension Drawing {
         if !rows.isEmpty { spec.pattern = rows.map { $0.definition }.joined(separator:"\n") }
         spec.holes = paths.dropFirst().map { $0.id }
         let loops = Dictionary(uniqueKeysWithValues:paths.map { ($0.id,$0) })
-        h.original = ImportedFill(id:id,outer:outer,loops:loops,spec:spec)
+        h.original = ImportedFill(id:id,links:links,outer:outer,loops:loops,spec:spec)
         try addHatch(h)
     }
 

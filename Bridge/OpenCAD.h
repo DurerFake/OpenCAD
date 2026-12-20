@@ -51,7 +51,7 @@ typedef void (*OCBlockVisitor)(void*, int entering, uint64_t reference, uint64_t
                                OCPoint origin, OCPoint xAxis, OCPoint yAxis);
 typedef void (*OCVertexVisitor)(void *, uint64_t, const char *layer, unsigned index,
                                 int closed, OCPoint point, double bulge, double startWidth, double endWidth);
-typedef struct { double x,y,bulge; unsigned loop; } OCHatchVertex;
+typedef struct { double x,y,bulge; unsigned loop; uint64_t boundary; } OCHatchVertex;
 typedef struct {
     double angle,x,y,dx,dy;
     unsigned count;

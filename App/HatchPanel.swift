@@ -143,7 +143,7 @@ struct HatchPanel: View {
                         }
                     }
                 }
-                Text("关联填充仅保存在本地项目中，暂不支持导出。").font(.footnote)
+                Text("部分文本 DXF 支持导出关联填充。无法核对边界与样式时，修改仅保存在本地。").font(.footnote)
             }
             .navigationTitle("边界填充").navigationBarTitleDisplayMode(.inline)
             .toolbar {
