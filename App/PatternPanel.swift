@@ -46,7 +46,7 @@ struct PatternPanel: View {
             }
         }
         next = try next.prepared(previous:previous)
-        return (next,try next.copies(of:group))
+        return (next,try next.geometry(of:group,in:drawing,limit:1000000-drawing.lines.count).lines)
     }
 
     private func number(_ name: String, _ value: Binding<Double>) -> some View {
@@ -76,13 +76,13 @@ struct PatternPanel: View {
                 } else {
                     TextField("100,0 100,50",text:$path,axis:.vertical)
                         .keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
-                    Text("以橙色基准线起点为原点，输入各顶点的相对坐标，空格分隔。按路径长度等分。").font(.caption)
+                    Text("以基准图元的基点为原点，输入各顶点的相对坐标，空格分隔。按路径长度等分。").font(.caption)
                 }
                 Toggle("随方向旋转",isOn:$spec.rotate)
             }
             Toggle("关联阵列",isOn:$spec.linked)
-            Text(spec.linked ? "选中任一成员可修改参数。修改任一源线会更新对应副本。" :
-                "确认后每条直线可独立编辑，原有关联将解除。").font(.caption)
+            Text(spec.linked ? "选中任一成员可修改参数。修改任一源图元会更新对应副本。" :
+                "确认后每个图元可独立编辑，原有关联将解除。").font(.caption)
         }
     }
 
@@ -91,15 +91,15 @@ struct PatternPanel: View {
             Form {
                 Section("源对象") {
                     Button { selecting = true } label: {
-                        Label("点选或框选直线 · 已选 \(group.count) 条",systemImage:"rectangle.dashed")
+                        Label("点选或框选图元 · 已选 \(group.count) 个",systemImage:"rectangle.dashed")
                     }
-                    Text("以第一条线的起点为共同基点。整组移动和旋转，保留各自图层和颜色。").font(.caption)
+                    Text("支持直线、圆、圆弧和多段线。首选圆以圆心为基点，其余以起点为基点。").font(.caption)
                 }
                 parameters
                 switch Result(catching:build) {
                 case .success(let value):
-                    Section("预览 · 共 \(value.1.count+group.count) 条 · 橙色为源直线") {
-                        PatternPreview(group:group,copies:value.1).frame(height:190)
+                    Section("预览 · 共 \(value.0.ids.count+group.count) 个 · 橙色为源图元") {
+                        PatternPreview(group:drawing.arrayEdges(group),copies:value.1).frame(height:190)
                         Button(previous == nil ? "创建阵列" : "更新阵列") {
                             commit(Edit(source:source.id,pattern:value.0))
                             dismiss()
@@ -115,7 +115,7 @@ struct PatternPanel: View {
                     group = $0
                 }
             }
-            .navigationTitle("直线阵列").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("图元阵列").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { dismiss() } }
         }
     }
@@ -129,7 +129,7 @@ private struct PatternPreview: View {
             let drawing = Drawing()
             drawing.lines = copies + group
             let sources = Set(group.map { $0.id })
-            drawing.fit()
+            drawing.fit(buildIndices:false)
             let camera = Camera()
             for line in drawing.lines {
                 var path = Path()

@@ -1113,6 +1113,105 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testMixedArrayLinkedThenDetachedRoundTrip() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            var spec = LinePattern(count:2,rows:1,dx:200)
+            spec.additional = [0x3f,0x3a,0x3b]
+            spec = try spec.prepared(previous:nil)
+            var circle = try XCTUnwrap(CurveEdit(in:d,id:0x40))
+            circle.radius = 7
+            var history = History(done:[Edit(source:0x40,pattern:spec),Edit(curve:circle)])
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let linked = try await Library.shared.open(item)
+            let ids = spec.ids
+            XCTAssertEqual(linked.circles[ids[0]],CADCircle(center:.init(275,70,0),radius:7))
+            XCTAssertEqual(linked.arcs[ids[1]]?.center,.init(230,60,0))
+            XCTAssertTrue(try XCTUnwrap(linked.polylines[ids[2]]).closed)
+            XCTAssertEqual(linked.arrayRoots[0x3a],0x40)
+            XCTAssertEqual(linked.owners[ids[2]],0x40)
+            XCTAssertEqual(linked.lines.last?.a,.init(230,0,0))
+            do {
+                _ = try await Library.shared.export(item,scene:linked,target:ext)
+                XCTFail("Cannot silently discard array linkage")
+            } catch is CADFailure {}
+            spec.linked = false
+            history.done.append(Edit(source:0x40,pattern:spec))
+            var independent = try XCTUnwrap(CurveEdit(in:linked,id:ids[0]))
+            independent.radius = 9
+            history.done.append(Edit(curve:independent))
+            var path = try XCTUnwrap(linked.polylines[ids[2]])
+            path.vertices[0].bulge = 0.25
+            path.vertices[0].start = 2
+            path.vertices[0].end = 1
+            history.done.append(Edit(poly:PolyChange(remove:[path.id],add:[path])))
+            let detached = try d.replay(history)
+            XCTAssertTrue(detached.owners.isEmpty)
+            XCTAssertEqual(detached.circles[0x40]?.radius,7)
+            let copy = try await Library.shared.export(item,scene:detached,target:ext)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:file) }
+            try copy.bytes.write(to:file)
+            let read = try Drawing.load(file)
+            XCTAssertEqual(read.circles[0x40]?.radius,7)
+            XCTAssertTrue(read.circles.values.contains(CADCircle(center:.init(275,70,0),radius:9)))
+            let arc = try XCTUnwrap(read.arcs.values.first { $0.center == .init(230,60,0) })
+            XCTAssertEqual(arc.radius,18)
+            XCTAssertEqual(arc.sweep,Double.pi/2,accuracy:1e-9)
+            let poly = try XCTUnwrap(read.polylines.values.first { $0.id != 0x3a })
+            XCTAssertEqual(poly.vertices,path.vertices)
+            XCTAssertTrue(poly.closed)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
+    func testMixedArrayRotationsAndWholeObjectSelection() throws {
+        let c = Edit(create:try Primitive("CIRCLE 10,0 2",layer:"C"))
+        let a = Edit(create:try Primitive("ARC 14,0 3 315 45",layer:"A"))
+        let p = try Polyline.parse("PLINE 10,0,0.5 12,0 12,1",layer:"P")
+        var history = History(done:[c,a,Edit(poly:PolyChange(remove:[],add:[p]))])
+        let original = try Drawing().replay(history)
+        let size = CGSize(width:400,height:400)
+        let camera = Camera()
+        let source = try XCTUnwrap(original.lines.first)
+        let center = camera.screen(.init(10,0,0),in:original,size:size)
+        let selected = camera.sources(in:CGRect(x:center.x-90,y:center.y-90,width:180,height:180),
+                                      drawing:original,primary:source,hidden:[],size:size)
+        XCTAssertEqual(selected.filter { $0.id == c.id }.count,1)
+        XCTAssertFalse(selected.contains { $0.id == a.id })
+        let partial = camera.sources(in:CGRect(x:center.x,y:center.y-90,width:90,height:180),
+                                     drawing:original,primary:source,hidden:[],size:size)
+        XCTAssertFalse(partial.contains { $0.id == c.id })
+        var spec = LinePattern(mode:.polar,count:2,sweep:90)
+        spec.additional = [a.id,p.id]
+        spec = try spec.prepared(previous:nil)
+        history.done.append(Edit(source:c.id,pattern:spec))
+        let scene = try original.replay(history)
+        let circle = try XCTUnwrap(scene.circles[spec.ids[0]])
+        XCTAssertLessThan(simd_distance(circle.center,.init(0,10,0)),1e-9)
+        let arc = try XCTUnwrap(scene.arcs[spec.ids[1]])
+        XCTAssertLessThan(simd_distance(arc.center,.init(0,14,0)),1e-9)
+        XCTAssertEqual(arc.start,Double.pi/4,accuracy:1e-9)
+        XCTAssertEqual(arc.end,3*Double.pi/4,accuracy:1e-9)
+        let poly = try XCTUnwrap(scene.polylines[spec.ids[2]])
+        XCTAssertEqual(poly.vertices[0].bulge,0.5)
+        XCTAssertLessThan(simd_distance(poly.vertices[2].point,.init(-1,12)),1e-9)
+        spec.rotate = false
+        history.done.append(Edit(source:c.id,pattern:spec))
+        let fixed = try original.replay(history)
+        let fixedArc = try XCTUnwrap(fixed.arcs[spec.ids[1]])
+        XCTAssertLessThan(simd_distance(fixedArc.center,.init(4,10,0)),1e-9)
+        XCTAssertEqual(fixedArc.start,7*Double.pi/4,accuracy:1e-9)
+        spec.mode = .path
+        spec.vertices = [.init(10,0),.init(10,10)]
+        spec.rotate = true
+        history.done.append(Edit(source:c.id,pattern:spec))
+        let path = try original.replay(history)
+        let end = try XCTUnwrap(path.arcs[spec.ids[1]])
+        XCTAssertLessThan(simd_distance(end.center,.init(20,14,0)),1e-9)
+    }
+
     func testGroupedArrayGeometryAndIdentity() throws {
         let a = Segment(id:1,layer:"A",kind:"LINE",a:.init(2,0,5),b:.init(3,0,5))
         let b = Segment(id:2,layer:"B",kind:"LINE",a:a.b,b:.init(3,1,5),rgb:0x2288cc)

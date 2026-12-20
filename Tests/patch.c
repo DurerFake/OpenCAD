@@ -187,6 +187,22 @@ int main(int argc,char **argv){
     assert(seed==0x4d && updated_length>length);
     free(updated);
     free(grown);
+    OCVertexData rect[]={{10,20},{190,20},{190,120},{10,120}};
+    OCAddition mixed[]={
+        {.layer="Symbols",.parent=0x40,.kind=1,.a={85,90,0},.radius=6},
+        {.layer="Symbols",.parent=0x3f,.kind=2,.a={40,80,0},.radius=18,.end=acos(-1.)/2},
+        {.layer="Walls",.parent=0x3a,.kind=3,.vertices=rect,.vertex_count=4,.closed=1}
+    };
+    assert(!oc_append_dwg(argv[1],original,n,NULL,0,NULL,0,mixed,3,&seed,&grown,&length));
+    assert(seed==0x4a);
+    free(grown);
+    for(int i=0;i<3;i++){
+        uint64_t parent=mixed[i].parent;
+        mixed[i].parent=0x3b;
+        assert(oc_append_dwg(argv[1],original,n,NULL,0,NULL,0,mixed,3,&seed,&grown,&length));
+        assert(!grown && !length);
+        mixed[i].parent=parent;
+    }
     const size_t invalid_header[]={113,208,633,5887+79,5887+83};
     memcpy(copy,original,n);
     for(size_t j=0;j<sizeof invalid_header/sizeof invalid_header[0];j++){

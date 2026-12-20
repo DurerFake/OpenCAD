@@ -4,6 +4,13 @@ enum PatternMode: String, Codable, CaseIterable {
     case grid = "矩形", polar = "环形", path = "路径"
 }
 
+struct PatternGeometry {
+    var lines = [Segment]()
+    var paths = [UInt64:Polyline]()
+    var arcs = [UInt64:CADArc]()
+    var circles = [UInt64:CADCircle]()
+}
+
 struct LinePattern: Codable {
     var mode = PatternMode.grid
     var linked = true
@@ -36,7 +43,7 @@ struct LinePattern: Codable {
         let n = try total()
         guard members.count < 10000, (members.count+1)*(n-1) <= 10000,
               Set(members).count == members.count, !members.contains(0) else {
-            throw CADFailure(reason:"请检查重复源对象，阵列副本总数不能超过 10,000 条。")
+            throw CADFailure(reason:"请检查重复源对象，阵列副本总数不能超过 10,000 个。")
         }
         var next = self
         next.ids = []
@@ -60,6 +67,10 @@ struct LinePattern: Codable {
     func copies(of line: Segment) throws -> [Segment] { try copies(of:[line]) }
 
     func copies(of lines: [Segment]) throws -> [Segment] {
+        try geometry(of:lines,in:nil).lines
+    }
+
+    func geometry(of lines: [Segment],in drawing: Drawing?,limit: Int = 1000000) throws -> PatternGeometry {
         let n = try total()
         let invalid = CADFailure(reason:"请检查阵列间距、中心、角度或路径坐标。")
         let sourceIDs = Set(lines.map { $0.id })
@@ -67,12 +78,13 @@ struct LinePattern: Codable {
               lines.map({ $0.id }) == sources(line.id), sourceIDs.count == lines.count,
               !sourceIDs.contains(0), ids.count == (n-1)*lines.count, ids.count <= 10000,
               Set(ids).count == ids.count, sourceIDs.isDisjoint(with:ids), !ids.contains(0),
-              lines.allSatisfy({ $0.kind == "LINE" && $0.block == nil && $0.a != $0.b &&
+              lines.allSatisfy({ ($0.kind == "LINE" || drawing?.supportsArray($0) == true) && $0.block == nil && $0.a != $0.b &&
                   $0.a.z == line.a.z && $0.b.z == line.a.z && $0.a.z.isFinite }) else {
-            throw CADFailure(reason:"阵列需要同一标高的独立二维直线，且图元编号不能重复。")
+            throw CADFailure(reason:"阵列需要同一标高的独立二维图元，且图元编号不能重复。")
         }
         typealias XY = SIMD2<Double>
-        let start = XY(line.a.x,line.a.y)
+        let anchor = drawing?.arrayAnchor(line) ?? line.a
+        let start = XY(anchor.x,anchor.y)
         var points = [XY.zero]
         var distances = [0.0]
         var angles = [Double]()
@@ -94,7 +106,7 @@ struct LinePattern: Codable {
                 angles.append(atan2(delta.y,delta.x))
             }
         }
-        var result = [Segment]()
+        var result = PatternGeometry()
         var leg = 0
         for i in 1..<n {
             var offset = XY.zero
@@ -124,11 +136,34 @@ struct LinePattern: Codable {
                 return rotate ? pivot+turn(xy-pivot)+offset : xy+(origin-start)
             }
             for (column,member) in lines.enumerated() {
-                let a = transform(member.a), b = transform(member.b)
-                guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, a != b else { throw invalid }
                 let id = ids[(i-1)*lines.count+column]
-                result.append(Segment(id:id,layer:member.layer,kind:"LINE",
-                                      a:.init(a.x,a.y,member.a.z),b:.init(b.x,b.y,member.b.z),rgb:member.rgb))
+                if var path = drawing?.polylines[member.id] {
+                    path.id = id
+                    for j in path.vertices.indices {
+                        let v = path.vertices[j].point
+                        path.vertices[j].point = transform(.init(v.x,v.y,path.z))
+                    }
+                    let edges = try path.geometry().edges
+                    result.lines += edges
+                    result.paths[id] = path
+                } else if let drawing, var curve = CurveEdit(in:drawing,id:member.id) {
+                    let point = transform(curve.center)
+                    curve.center = .init(point.x,point.y,curve.center.z)
+                    if rotate, let old = curve.angles { curve.angles = old+XY(repeating:angle) }
+                    let geometry = try curve.geometry()
+                    if let arc = geometry.arc { result.arcs[id] = arc }
+                    else { result.circles[id] = CADCircle(center:curve.center,radius:curve.radius) }
+                    for (a,b) in zip(geometry.points,geometry.points.dropFirst()) {
+                        result.lines.append(Segment(id:id,layer:member.layer,kind:member.kind,
+                                                    a:a,b:b,rgb:member.rgb))
+                    }
+                } else {
+                    let a = transform(member.a), b = transform(member.b)
+                    guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, a != b else { throw invalid }
+                    result.lines.append(Segment(id:id,layer:member.layer,kind:"LINE",
+                                                a:.init(a.x,a.y,member.a.z),b:.init(b.x,b.y,member.b.z),rgb:member.rgb))
+                }
+                guard result.lines.count <= limit else { throw CADFailure(reason:"阵列超出图纸预览容量。") }
             }
         }
         return result
@@ -136,6 +171,25 @@ struct LinePattern: Codable {
 }
 
 extension Drawing {
+    func supportsArray(_ line: Segment) -> Bool {
+        guard line.id != 0, line.block == nil, line.a.z == line.b.z else { return false }
+        switch line.kind {
+        case "LINE": return true
+        case "CIRCLE": return circles[line.id] != nil
+        case "ARC": return arcs[line.id] != nil
+        default: return polylines[line.id] != nil
+        }
+    }
+
+    func arrayAnchor(_ line: Segment) -> SIMD3<Double> {
+        if let c = circles[line.id] { return c.center }
+        if let a = arcs[line.id] { return a.point(0) }
+        if let path = polylines[line.id], let p = path.vertices.first?.point {
+            return .init(p.x,p.y,path.z)
+        }
+        return line.a
+    }
+
     // Linked copies are materialized after replay, so changes to the source
     // update every member. Switching to ordinary copies freezes them at this edit.
     func materialize(_ pattern: LinePattern, source: UInt64) throws {
@@ -147,18 +201,27 @@ extension Drawing {
         for line in lines {
             if ids.contains(line.id) { throw CADFailure(reason:"阵列图元编号冲突。") }
             if wanted.contains(line.id) {
-                guard matches[line.id] == nil, owners[line.id] == nil,
+                guard supportsArray(line), owners[line.id] == nil,
                       !pattern.linked || arrayRoots[line.id] == nil else {
                     throw CADFailure(reason:"阵列源重复或已属于另一组关联阵列。")
                 }
-                matches[line.id] = line
+                if let prior = matches[line.id] {
+                    guard line.kind != "LINE", prior.kind != "LINE", prior.layer == line.layer,
+                          prior.rgb == line.rgb, prior.a.z == line.a.z else {
+                        throw CADFailure(reason:"无法唯一识别阵列源图元。")
+                    }
+                } else { matches[line.id] = line }
             }
         }
         let group = sources.compactMap { matches[$0] }
         guard group.count == sources.count else {
-            throw CADFailure(reason:"阵列源直线缺失。请先解除关联，再删除源对象。")
+            throw CADFailure(reason:"阵列源图元缺失。请先解除关联，再删除源对象。")
         }
-        lines.append(contentsOf:try pattern.copies(of:group))
+        let result = try pattern.geometry(of:group,in:self,limit:1000000-lines.count)
+        lines += result.lines
+        for (id,path) in result.paths { polylines[id] = path }
+        for (id,arc) in result.arcs { arcs[id] = arc }
+        for (id,circle) in result.circles { circles[id] = circle }
         if pattern.linked {
             for id in sources { arrayRoots[id] = source }
             for id in ids { owners[id] = source }

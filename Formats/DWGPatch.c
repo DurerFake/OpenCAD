@@ -510,13 +510,30 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
     if(a->parent){
         Dwg_Object *o=dwg_resolve_handle(d,a->parent);
         size_t flags=50+8*handle_bytes((unsigned)a->parent);
-        if(!o || o->fixedtype!=DWG_TYPE_LINE || a->kind || o->common_size!=flags+16 ||
+        if(!o || o->supertype!=DWG_SUPERTYPE_ENTITY || !o->tio.entity || o->common_size!=flags+16 ||
            o->size*8<flags+26 || bits(source+o->address,flags,7)!=0x4a ||
            bits(source+o->address,flags+8,18)!=0x3421d ||
            !o->tio.entity->layer || o->tio.entity->layer->absolute_ref!=layer ||
-           !o->tio.entity->tio.LINE->z_is_zero || o->tio.entity->tio.LINE->thickness ||
-           o->tio.entity->tio.LINE->extrusion.x || o->tio.entity->tio.LINE->extrusion.y ||
-           o->tio.entity->tio.LINE->extrusion.z!=1) return 0;
+           o->tio.entity->num_reactors || o->tio.entity->num_eed ||
+           (o->tio.entity->xdicobjhandle && o->tio.entity->xdicobjhandle->absolute_ref)) return 0;
+        const Dwg_Object_Entity *e=o->tio.entity;
+        if(a->kind==0 && o->fixedtype==DWG_TYPE_LINE){
+            const Dwg_Entity_LINE *l=e->tio.LINE;
+            if(!l || !l->z_is_zero || l->thickness || l->extrusion.x ||
+               l->extrusion.y || l->extrusion.z!=1) return 0;
+        } else if(a->kind==1 && o->fixedtype==DWG_TYPE_CIRCLE){
+            const Dwg_Entity_CIRCLE *c=e->tio.CIRCLE;
+            if(!c || c->center.z || c->thickness || c->extrusion.x ||
+               c->extrusion.y || c->extrusion.z!=1) return 0;
+        } else if(a->kind==2 && o->fixedtype==DWG_TYPE_ARC){
+            const Dwg_Entity_ARC *arc=e->tio.ARC;
+            if(!arc || arc->center.z || arc->thickness || arc->extrusion.x ||
+               arc->extrusion.y || arc->extrusion.z!=1) return 0;
+        } else if(a->kind==3 && o->fixedtype==DWG_TYPE_LWPOLYLINE){
+            const Dwg_Entity_LWPOLYLINE *path=e->tio.LWPOLYLINE;
+            if(!path || (path->flag&~(512|32|16|8|4)) || path->thickness ||
+               path->elevation!=a->a.z || (path->const_width && path->num_widths)) return 0;
+        } else return 0;
     }
     memset(record,255,96+42*a->vertex_count);
     uint8_t *p=record+2;

@@ -2,27 +2,45 @@ import SwiftUI
 
 extension Drawing {
     func arraySource(_ line: Segment,primary: Segment,hidden: Set<String>) -> Bool {
-        guard line.id != 0, line.kind == "LINE", line.block == nil, line.a != line.b,
+        guard supportsArray(line), line.a != line.b,
               line.a.z == primary.a.z, line.b.z == primary.a.z,
               visible(line.layer,block:nil,hidden:hidden), editable(line.layer),
               owners[line.id] == nil else { return false }
         return arrayRoots[line.id] == nil || arrayRoots[line.id] == primary.id
     }
+    func arrayEdges(_ group: [Segment]) -> [Segment] {
+        let ids = Set(group.map { $0.id })
+        if group.allSatisfy({ $0.kind == "LINE" }) { return group }
+        return lines.filter { ids.contains($0.id) && $0.block == nil }
+    }
 }
 
 extension Camera {
-    // Only wholly enclosed lines enter the selection, in display order.
+    // Only wholly enclosed objects enter the selection, in display order.
     func sources(in rect: CGRect,drawing: Drawing,primary: Segment,hidden: Set<String>,size: CGSize) -> [Segment] {
         let center = CGPoint(x:rect.midX,y:rect.midY)
         let window = pickWindow(center,in:drawing,size:size,reach:Double(max(rect.width,rect.height)/2))
         var selected = [Segment]()
+        var seen = Set<UInt64>()
+        var partial = Set<UInt64>()
         for i in PickIndex.query(drawing.lineIndex,window,count:drawing.lines.count) {
             let line = drawing.lines[i]
             guard drawing.arraySource(line,primary:primary,hidden:hidden),
                   rect.contains(screen(line.a,in:drawing,size:size)),
                   rect.contains(screen(line.b,in:drawing,size:size)) else { continue }
-            selected.append(line)
-            if selected.count > 10000 { break }
+            if seen.insert(line.id).inserted {
+                selected.append(line)
+                if line.kind != "LINE" { partial.insert(line.id) }
+            }
+        }
+        // Other chords may lie outside the spatial query entirely.
+        if !partial.isEmpty {
+            var outside = Set<UInt64>()
+            for line in drawing.lines where partial.contains(line.id) && !outside.contains(line.id) {
+                if !rect.contains(screen(line.a,in:drawing,size:size)) ||
+                   !rect.contains(screen(line.b,in:drawing,size:size)) { outside.insert(line.id) }
+            }
+            selected.removeAll { outside.contains($0.id) }
         }
         return selected
     }
@@ -36,6 +54,7 @@ struct PatternSelection: View {
     @State var group: [Segment]
     let confirm: ([Segment]) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var preview = [Segment]()
     @State private var boxing = false
     @State private var message: String?
     @GestureState private var drag: DragGesture.Value? = nil
@@ -55,9 +74,9 @@ struct PatternSelection: View {
     private func include(_ lines: [Segment]) {
         var ids = Set(group.map { $0.id })
         let extra = lines.filter { ids.insert($0.id).inserted }
-        guard group.count+extra.count <= 10000 else { message = "源直线最多 10,000 条。"; return }
+        guard group.count+extra.count <= 10000 else { message = "源图元最多 10,000 个。"; return }
         group += extra
-        message = extra.isEmpty ? "没有新增可用直线" : nil
+        message = extra.isEmpty ? "没有新增可用图元" : nil
     }
     var body: some View {
         NavigationStack {
@@ -66,14 +85,14 @@ struct PatternSelection: View {
                     Text("点选与平移").tag(false)
                     Text("框选添加").tag(true)
                 }.pickerStyle(.segmented).padding(.horizontal)
-                Text(message ?? (boxing ? "拖框添加完全包围的同高、未锁定直线" : "点选增减源线，橙色基准线始终保留"))
+                Text(message ?? (boxing ? "拖框添加完全包围的同高、未锁定图元" : "点选增减图元，橙色基准图元始终保留"))
                     .font(.caption)
                 GeometryReader { proxy in
                     let view = boxing ? camera : adjusted(drag?.translation ?? .zero,scale)
                     Viewport(drawing:drawing,hidden:hidden,camera:view)
                         .overlay {
                             Canvas { context,size in
-                                for line in group {
+                                for line in preview {
                                     var path = Path()
                                     path.move(to:view.screen(line.a,in:drawing,size:size))
                                     path.addLine(to:view.screen(line.b,in:drawing,size:size))
@@ -99,25 +118,27 @@ struct PatternSelection: View {
                             .onEnded { if !boxing { camera = adjusted(.zero,$0) } })
                         .onTapGesture { point in
                             guard !boxing else { return }
-                            guard let line = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden) else {
-                                message = "请点选二维直线"; return
+                            guard let line = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:.array) else {
+                                message = "请选择直线、圆、圆弧或多段线"; return
                             }
-                            if line.id == primary.id { message = "基准线决定阵列起点"; return }
+                            if line.id == primary.id { message = "基准图元决定阵列起点"; return }
                             if let i = group.firstIndex(where:{ $0.id == line.id }) {
                                 group.remove(at:i)
                                 message = nil
                             } else if drawing.arraySource(line,primary:primary,hidden:hidden) {
                                 include([line])
-                            } else { message = "请选择同高、未锁定且不属于其他阵列的源线" }
+                            } else { message = "请选择同高、未锁定且不属于其他阵列的图元" }
                         }
                         .overlay(alignment:.bottomTrailing) {
                             Button("全图") { camera = Camera().fitted(drawing,hidden:hidden,size:proxy.size) }
                                 .buttonStyle(.borderedProminent).padding()
                         }
                 }
-                Button("仅保留基准线") { group = [primary]; message = nil }.padding(.bottom,8)
+                Button("仅保留基准图元") { group = [primary]; message = nil }.padding(.bottom,8)
             }
-            .navigationTitle("已选 \(group.count) 条").navigationBarTitleDisplayMode(.inline)
+            .onAppear { preview = drawing.arrayEdges(group) }
+            .onChange(of:group.map { $0.id }) { _ in preview = drawing.arrayEdges(group) }
+            .navigationTitle("已选 \(group.count) 个").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) { Button("完成") { confirm(group); dismiss() } }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Append native model-space geometry and plain LINE copies. Do not clone
+/// Append native model-space geometry and validated geometric copies. Do not clone
 /// reactors, extension dictionaries, XData, custom styles or paper-space data.
 enum DXFAppend {
     struct Output {
@@ -39,15 +39,33 @@ enum DXFAppend {
         var values = [String]()
         let needed = Set(parents.values)
         var sources = [UInt64:(UInt64,String)]()
+        let copyable: Set<String> = ["LINE","ARC","CIRCLE","LWPOLYLINE"]
         func finish() throws {
-            guard record == "LINE", section == "ENTITIES",
+            guard copyable.contains(record), section == "ENTITIES",
                   let pos = codes.firstIndex(of:5), let id = UInt64(values[pos],radix:16),
                   needed.contains(id) else { return }
-            guard codes == [5,330,100,8,100,10,20,30,11,21,31],
-                  values[2] == "AcDbEntity", values[4] == "AcDbLine",
+            guard codes.starts(with:[5,330,100,8,100]),
+                  values[2] == "AcDbEntity",
                   let space = UInt64(values[1],radix:16),
                   values[3].utf8.allSatisfy({ $0 >= 32 && $0 < 127 }) else { throw invalid }
-            sources[id] = (space,values[3])
+            let fields = Array(codes.dropFirst(5))
+            switch record {
+            case "LINE":
+                guard values[4] == "AcDbLine", fields == [10,20,30,11,21,31] else { throw invalid }
+            case "CIRCLE":
+                guard values[4] == "AcDbCircle", fields == [10,20,30,40] else { throw invalid }
+            case "ARC":
+                guard values[4] == "AcDbCircle", fields == [10,20,30,40,100,50,51],
+                      values[9] == "AcDbArc" else { throw invalid }
+            case "LWPOLYLINE":
+                guard values[4] == "AcDbPolyline", fields.starts(with:[90,70]),
+                      values[6] == "0" || values[6] == "1",
+                      let n = Int(values[5]), n >= 2,
+                      fields.filter({ $0 == 10 }).count == n, fields.filter({ $0 == 20 }).count == n,
+                      fields.dropFirst(2).allSatisfy({ [10,20,38,40,41,42,43].contains($0) }) else { throw invalid }
+            default: throw invalid
+            }
+            sources[id] = (space,record)
         }
         while index < data.endIndex {
             let start = index
@@ -94,8 +112,8 @@ enum DXFAppend {
                 guard owner == nil, let blockHandle else { throw invalid }
                 owner = blockHandle
             }
-            if section == "ENTITIES", record == "LINE" {
-                guard codes.count < 2048 else { throw invalid }
+            if section == "ENTITIES", copyable.contains(record), !needed.isEmpty {
+                guard codes.count < 600010 else { throw invalid }
                 codes.append(code)
                 values.append(v)
             }
@@ -112,14 +130,15 @@ enum DXFAppend {
                   layerNames.contains(line.layer) || newLayers.contains(line.layer),
                   PropertyChange.validName(line.layer),
                   version >= "AC1021" || line.layer.utf8.allSatisfy({ $0 < 127 }) else { throw invalid }
-            if let parent = parents[line.id] {
-                guard let (space,_) = sources[parent], space == owner, line.kind == "LINE" else { throw invalid }
-            } else if !created.contains(line.id) { throw invalid }
             let kind: String
             if paths[line.id] != nil { kind = "LWPOLYLINE" }
             else if arcs[line.id] != nil { kind = "ARC" }
             else if circles[line.id] != nil { kind = "CIRCLE" }
             else { kind = "LINE" }
+            if let parent = parents[line.id] {
+                guard let (space,type) = sources[parent], space == owner, type == kind,
+                      kind != "LINE" || line.kind == "LINE" else { throw invalid }
+            } else if !created.contains(line.id) { throw invalid }
             let header = ["  0",kind,"  5",String(handle,radix:16,uppercase:true),
                           "330",String(owner,radix:16,uppercase:true),"100","AcDbEntity","  8",line.layer]
             records.append(contentsOf:(header.joined(separator:eol)+eol).utf8)

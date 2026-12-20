@@ -177,7 +177,7 @@ extension Library {
         for edit in scene.history.done {
             if edit.properties != nil { continue }
             if edit.curve != nil {
-                if !created.contains(edit.id) {
+                if !created.contains(edit.id) && parents[edit.id] == nil {
                     guard let curve = CurveEdit(in:scene,id:edit.id) else { throw unsupported }
                     curves[edit.id] = curve
                 }
@@ -206,9 +206,11 @@ extension Library {
                             throw CADFailure(reason:"无法保留被移除的原始多段线引用，已阻止导出。")
                         }
                         shapes[id] = shape
+                    } else if parents[id] != nil {
+                        if !poly.add.contains(where:{ $0.id == id }) { parents.removeValue(forKey:id) }
                     } else if created.remove(id) == nil { throw unsupported }
                 }
-                for path in poly.add where scene.basePolylines[path.id] == nil {
+                for path in poly.add where scene.basePolylines[path.id] == nil && parents[path.id] == nil {
                     guard created.insert(path.id).inserted else { throw unsupported }
                 }
                 continue
@@ -254,9 +256,9 @@ extension Library {
         let additions = scene.lines.filter { line in
             (created.contains(line.id) || parents[line.id] != nil) && seen.insert(line.id).inserted
         }
-        let newPaths = scene.polylines.filter { created.contains($0.key) }
-        let newArcs = scene.arcs.filter { created.contains($0.key) }
-        let newCircles = scene.circles.filter { created.contains($0.key) }
+        let newPaths = scene.polylines.filter { created.contains($0.key) || parents[$0.key] != nil }
+        let newArcs = scene.arcs.filter { created.contains($0.key) || parents[$0.key] != nil }
+        let newCircles = scene.circles.filter { created.contains($0.key) || parents[$0.key] != nil }
         if (!changed.isEmpty || !shapes.isEmpty || !curves.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }

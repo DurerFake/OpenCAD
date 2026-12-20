@@ -232,9 +232,11 @@ final class Drawing {
         names.formUnion(history.done.compactMap { $0.properties?.layer })
         layers = names.sorted()
     }
-    func fit() {
-        indexCurves()
-        buildPickIndices()
+    func fit(buildIndices: Bool = true) {
+        if buildIndices {
+            indexCurves()
+            buildPickIndices()
+        }
         let d = self
         let initial = d.lines.first?.a ?? d.labels.first?.position ?? d.faces.first?.a
         if let start = initial ?? hatches.first?.bounds.first {
