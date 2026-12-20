@@ -11,6 +11,17 @@ struct CADLabel: Equatable {
     var attachment: Int = 7
     var paperClip: PaperMask?
     var rgb: UInt32?
+    var attributeTag: String?
+
+    func matches(_ query: String) -> Bool {
+        !query.isEmpty && (text.localizedCaseInsensitiveContains(query) ||
+            attributeTag?.localizedCaseInsensitiveContains(query) == true)
+    }
+
+    var searchTitle: String {
+        guard let tag = attributeTag else { return text }
+        return tag + " · " + text
+    }
 }
 
 struct CADCircle: Equatable {
@@ -105,23 +116,22 @@ final class Drawing {
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
                                         a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock,rgb:result.activeRGB,conic:curve))
-        }, { raw, _, layer, bytes, wide, origin, height, angle, attachment in
+        }, { raw, _, layer, bytes, wide, origin, height, angle, attachment, attributeTag in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
-            let value: String?
-            if wide != 0 {
-                value = String(decodingCString:bytes.assumingMemoryBound(to:UInt16.self),as:UTF16.self)
-            } else {
-                value = String(validatingUTF8:bytes.assumingMemoryBound(to:CChar.self))
+            func decode(_ p: UnsafeRawPointer) -> String? {
+                if wide != 0 { return String(decodingCString:p.assumingMemoryBound(to:UInt16.self),as:UTF16.self) }
+                return String(validatingUTF8:p.assumingMemoryBound(to:CChar.self))
             }
-            guard let value, (origin.x + origin.y + origin.z + height + angle).isFinite else {
+            let tag = attributeTag.flatMap(decode)
+            guard let value = decode(bytes), attributeTag == nil || tag != nil, (origin.x + origin.y + origin.z + height + angle).isFinite else {
                 d.omissions[name + " · 文字编码或位置异常",default:0] += 1
                 return
             }
             let plain = value.replacingOccurrences(of:"\\P",with:"\n")
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
-                                     text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB))
+                                     text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB,attributeTag:tag))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()

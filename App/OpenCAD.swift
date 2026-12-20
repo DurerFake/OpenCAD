@@ -48,6 +48,7 @@ struct Home: View {
                         sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
                         sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")
                         sample("Bearings","dxf","图块圆弧与椭圆测量","circle.dashed")
+                        sample("Attributes","dwg","设备编号与图块属性","tag")
                         sample("Nested","dwg","R2000 图块变换","square.stack.3d.up")
                         sample("Nested","dxf","嵌套图块","square.stack.3d.up")
                         sample("Mesh","dxf","三维网格","cube")
@@ -544,10 +545,26 @@ struct Viewer: View {
                         Text("支持同格式原样副本、部分文本 DXF 编辑以及 AC1015 DWG 的部分直线、圆和圆弧写回。DWG 缩略图和范围缓存保留原值，重开后请使用全图。填充修改与批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }
+                    if query.isEmpty && drawing.labels.contains(where:{ $0.attributeTag != nil }) {
+                        Section("图块属性") {
+                            NavigationLink("按实例查看属性") {
+                                AttributeList(drawing:drawing) { label in
+                                    query = label.text
+                                    hidden.remove(label.layer)
+                                    if let block = label.block {
+                                        for i in drawing.ancestry(block) { hidden.remove(drawing.blocks[i].layer) }
+                                    }
+                                    camera = Camera.focused(label,in:drawing,size:canvasSize)
+                                    orbit = false
+                                    panel = false
+                                }
+                            }
+                        }
+                    }
                     if !query.isEmpty {
                         Section("匹配文字 · 点选定位并高亮") {
-                            ForEach(drawing.labels.indices.filter { drawing.labels[$0].text.localizedCaseInsensitiveContains(query) }, id:\.self) { index in
-                                Button(drawing.labels[index].text) {
+                            ForEach(drawing.labels.indices.filter { drawing.labels[$0].matches(query) }, id:\.self) { index in
+                                Button(drawing.labels[index].searchTitle) {
                                     hidden.remove(drawing.labels[index].layer)
                                     if let block = drawing.labels[index].block {
                                         for i in drawing.ancestry(block) { hidden.remove(drawing.blocks[i].layer) }
@@ -592,7 +609,7 @@ struct Viewer: View {
                         }
                     }
                 }.navigationTitle("图纸报告")
-                    .searchable(text:$query,prompt:"搜索并高亮图中文字")
+                    .searchable(text:$query,prompt:"搜索文字、属性名或属性值")
                     .toolbar { Button("完成") { panel = false } }
             }
         }

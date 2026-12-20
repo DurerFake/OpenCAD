@@ -42,7 +42,7 @@ struct TextOverlay: View {
             var borders = [UInt64:Path]()
             for label in drawing.labels where drawing.visible(label.layer,block:label.block,hidden:hidden) {
                 let p = camera.screen(label.position,in:drawing,size:size)
-                let match = !query.isEmpty && label.text.localizedCaseInsensitiveContains(query)
+                let match = label.matches(query)
                 let height = min(128,max(match ? 14 : 4,label.height*scale))
                 var local = context
                 if let clip = label.paperClip {

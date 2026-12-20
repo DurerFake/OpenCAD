@@ -15,6 +15,7 @@ typedef struct {
     double cosine, sine;
 } Instance;
 typedef struct { uint64_t view,layer; } Freeze;
+typedef struct { uint64_t owner; Dwg_Object *object; } Attribute;
 typedef struct {
     void *context;
     OCVisitor visit;
@@ -41,6 +42,9 @@ typedef struct {
     int dxf;
     Freeze *freezes;
     size_t freeze_count;
+    Attribute *attributes;
+    size_t attribute_count;
+    const void *tag;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -102,7 +106,7 @@ static void emit_text(Sink *s,const void *text,OCPoint p,double height,double an
     OCPoint x=world(s,(OCPoint){p.x+cos(angle),p.y+sin(angle),p.z});
     OCPoint y=world(s,(OCPoint){p.x-sin(angle),p.y+cos(angle),p.z});
     s->label(s->context,s->id,s->layer,text,s->wide,start,
-             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment);
+             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment,s->tag);
 }
 static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
     if(!s->face || !s->remaining) return;
@@ -266,6 +270,7 @@ done:
     free(names);
     return valid;
 }
+static void attributes(Sink *,Dwg_Object *,Dwg_Object *);
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
@@ -332,7 +337,6 @@ static void geometry(Sink *s, Dwg_Object *o) {
             s->visit(s->context,s->id,"CYCLIC INSERT",s->layer,NULL,NULL);
             return;
         }
-        if(p->has_attribs) s->visit(s->context,s->id,"INSERT ATTRIBUTES",s->layer,NULL,NULL);
         s->stack[s->depth++]=(Instance){block,POINT(header->base_pt),POINT(p->ins_pt),
                                         POINT(p->scale),cos(p->rotation),sin(p->rotation)};
         OCPoint origin=world(s,POINT(header->base_pt));
@@ -340,10 +344,14 @@ static void geometry(Sink *s, Dwg_Object *o) {
         OCPoint y=world_vector(s,(OCPoint){0,1,0});
         if(s->instance) s->instance(s->context,1,s->id,block->handle.value,origin,x,y);
         traverse(s,block,s->layer);
+        attributes(s,o,block);
         if(s->instance) s->instance(s->context,0,s->id,block->handle.value,origin,x,y);
         --s->depth;
         return;
     }
+    // Attributes are indexed by owner because legacy entity iteration may
+    // skip some ATTDEF records and expose others as ordinary geometry.
+    case DWG_TYPE_ATTDEF: case DWG_TYPE_ATTRIB: return;
     case DWG_TYPE_TEXT: {
         Dwg_Entity_TEXT *p=e->tio.TEXT;
         if (!s->label || !p || !p->text_value || !PLANAR(p)) break;
@@ -520,6 +528,33 @@ int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextV
     return oc_read_blocks(path,isDXF,context,visit,label,face,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
 }
 static void layer_table(Sink *,Dwg_Data *);
+static int attr_order(const void *a,const void *b){
+    const Attribute *l=a,*r=b;
+    if(l->owner!=r->owner) return l->owner<r->owner?-1:1;
+    return (l->object->index>r->object->index)-(l->object->index<r->object->index);
+}
+static int index_attributes(Sink *s,Dwg_Data *d){
+    size_t n=0;
+    for(unsigned i=0;i<d->num_objects;i++){
+        Dwg_Object *o=d->object+i;
+        if(o->fixedtype==DWG_TYPE_ATTRIB || o->fixedtype==DWG_TYPE_ATTDEF) n++;
+    }
+    if(!n) return 1;
+    if(n>1000000 || !(s->attributes=malloc(n*sizeof(Attribute)))) return 0;
+    for(unsigned i=0;i<d->num_objects;i++){
+        Dwg_Object *o=d->object+i;
+        if(o->fixedtype!=DWG_TYPE_ATTRIB && o->fixedtype!=DWG_TYPE_ATTDEF) continue;
+        Dwg_Object_Entity *e=o->tio.entity;
+        if(!e || !e->ownerhandle || !e->ownerhandle->absolute_ref){
+            s->visit(s->context,o->handle.value,"UNRESOLVED ATTRIBUTE OWNER","0",NULL,NULL);
+            continue;
+        }
+        if(o->fixedtype==DWG_TYPE_ATTDEF && e->tio.ATTDEF && !(e->tio.ATTDEF->flags&2)) continue;
+        s->attributes[s->attribute_count++]=(Attribute){e->ownerhandle->absolute_ref,o};
+    }
+    qsort(s->attributes,s->attribute_count,sizeof(Attribute),attr_order);
+    return 1;
+}
 int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve, OCConicVisitor conic) {
     return oc_read_space(path,isDXF,context,visit,label,face,instance,vertex,fill,style,circle,curve,conic,0,NULL,NULL);
 }
@@ -555,10 +590,12 @@ int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, O
             space=NULL;
             err=-2;
         }
+        if(space && !index_attributes(&s,d)){ space=NULL; err=-3; }
         if(space && style) layer_table(&s,d);
         if(space) traverse(&s,space,NULL);
         if(!s.remaining) err=-3;
     } else err=-1;
+    free(s.attributes);
     free(s.freezes);
     dwg_free(d);
     free(d);
@@ -610,6 +647,86 @@ static char *set_layer(Sink *s,Dwg_Data *d,Dwg_Object *layer,const Sink *sink,co
     }
     return owned?name:NULL;
 }
+static size_t attr_start(const Sink *s,uint64_t owner){
+    size_t lo=0,hi=s->attribute_count;
+    while(lo<hi){
+        size_t mid=lo+(hi-lo)/2;
+        if(s->attributes[mid].owner<owner) lo=mid+1;
+        else hi=mid;
+    }
+    return lo;
+}
+static int same_tag(const void *a,const void *b,int wide){
+    if(!a || !b) return 0;
+    for(size_t i=0;i<1024;i++){
+        unsigned x=wide?((const uint16_t*)a)[i]:((const unsigned char*)a)[i];
+        unsigned y=wide?((const uint16_t*)b)[i]:((const unsigned char*)b)[i];
+        if(x>='a' && x<='z') x-=32;
+        if(y>='a' && y<='z') y-=32;
+        if(x!=y) return 0;
+        if(!x) return 1;
+    }
+    return 0;
+}
+static void attributes(Sink *sink,Dwg_Object *ref,Dwg_Object *block){
+    Dwg_Data *d=ref->parent;
+    const uint64_t owner=ref->handle.value;
+    const size_t first=attr_start(sink,owner);
+    if(ref->tio.entity->tio.INSERT->has_attribs &&
+       (first==sink->attribute_count || sink->attributes[first].owner!=owner))
+        sink->visit(sink->context,owner,"UNRESOLVED INSERT ATTRIBUTES",sink->layer,NULL,NULL);
+    if(!d->header_vars.ATTMODE) return;
+    for(int constant=0;constant<=1;constant++){
+        uint64_t key=constant?block->handle.value:owner;
+        for(size_t i=attr_start(sink,key);i<sink->attribute_count && sink->attributes[i].owner==key;i++){
+            if(++sink->objects>1000000){sink->remaining=0;return;}
+            Dwg_Object *o=sink->attributes[i].object;
+            Dwg_Object_Entity *e=o->tio.entity;
+            Dwg_Entity_ATTDEF *def=constant && o->fixedtype==DWG_TYPE_ATTDEF?e->tio.ATTDEF:NULL;
+            Dwg_Entity_ATTRIB *val=!constant && o->fixedtype==DWG_TYPE_ATTRIB?e->tio.ATTRIB:NULL;
+            if(!def && !val) continue;
+            #define ATTR(field) (def?def->field:val->field)
+            if(def){
+                int supplied=0;
+                for(size_t j=first;j<sink->attribute_count && sink->attributes[j].owner==owner;j++){
+                    if(++sink->objects>1000000){sink->remaining=0;return;}
+                    Dwg_Object *a=sink->attributes[j].object;
+                    if(a->fixedtype==DWG_TYPE_ATTRIB && a->tio.entity->tio.ATTRIB &&
+                       same_tag(a->tio.entity->tio.ATTRIB->tag,def->tag,sink->wide)){ supplied=1; break; }
+                }
+                if(supplied) continue;
+            }
+            Sink s=*sink;
+            // ATTRIB is already in the containing space. ATTDEF uses the
+            // full definition-to-world transform, including this INSERT.
+            if(val) --s.depth;
+            s.id=o->handle.value;
+            s.tag=ATTR(tag);
+            char *owned=set_layer(&s,d,e->layer?e->layer->obj:NULL,sink,sink->layer);
+            s.rgb=resolve_color(&e->color,s.layer_rgb,sink->rgb);
+            unsigned method=e->color.rgb>>24;
+            int by_layer=abs((int)e->color.index)>=256 && method!=0xc1 &&
+                method!=0xc2 && !(method==0 && (e->color.flag&0x80));
+            int hidden=e->invisible || ((ATTR(flags)&1) && d->header_vars.ATTMODE!=2);
+            if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(hidden?8:0)|(by_layer?16:0));
+            if(!hidden){
+                const void *text=def?def->default_value:val->text_value;
+                unsigned h=ATTR(horiz_alignment),v=ATTR(vert_alignment);
+                int aligned=h || v;
+                OCPoint point={aligned?ATTR(alignment_pt.x):ATTR(ins_pt.x),
+                               aligned?ATTR(alignment_pt.y):ATTR(ins_pt.y),ATTR(elevation)};
+                unsigned anchor=h==4?5:1+(v==3?0:v==2?3:6)+h;
+                if(!s.label || !text || !s.tag || (def?!PLANAR(def):!PLANAR(val)) ||
+                   ATTR(mtext_type)>1 || (h>2 && h!=4) || v>3 || !(ATTR(height)>0) ||
+                   !isfinite(point.x+point.y+point.z+ATTR(rotation)+ATTR(height)))
+                    s.visit(s.context,s.id,"UNSUPPORTED ATTRIBUTE",s.layer,NULL,NULL);
+                else emit_text(&s,text,point,ATTR(height),ATTR(rotation),anchor);
+            }
+            free(owned);
+            #undef ATTR
+        }
+    }
+}
 static void layer_table(Sink *sink,Dwg_Data *d){
     Sink s=*sink;
     for(unsigned i=0;i<d->num_objects;i++){
@@ -627,6 +744,7 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
         for(Dwg_Object *o=model?get_first_owned_entity(model):NULL;o;o=get_next_owned_entity(model,o)){
             if(++seen>d->num_objects || !s.remaining || ++s.objects>1000000){s.remaining=0; break;}
             if(o->supertype!=DWG_SUPERTYPE_ENTITY || !o->tio.entity) continue;
+            if(o->fixedtype==DWG_TYPE_ATTDEF || o->fixedtype==DWG_TYPE_ATTRIB) continue;
             Dwg_Object_Entity *e=o->tio.entity;
             s.id=o->handle.value;
             s.kind=o->name?o->name:"UNKNOWN";

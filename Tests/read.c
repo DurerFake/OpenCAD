@@ -60,7 +60,16 @@ static void block(void *ctx,int enter,uint64_t ref,uint64_t def,OCPoint p,OCPoin
 }
 static int faces,chinese;
 static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) { ++faces; }
-static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment) {
+static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag) {
+    if(strstr((const char*)ctx,"Attributes.")){
+        const char *values[]={"P-101","Pump","P-102","Pump","P-201","Pump"};
+        double xs[]={12,12,42,42,68,76},ys[]={11,7,11,7,14,14};
+        assert(labels<6 && !wide && tag && !strcmp(values[labels],text));
+        assert(!strcmp(tag,labels%2?"TYPE":"ID") && !strcmp(layer,labels%2?"Equipment":"Tags"));
+        assert(fabs(point.x-xs[labels])<1e-8 && fabs(point.y-ys[labels])<1e-8);
+        assert(depth==(labels<4?1:2) && fabs(height-(labels<4?2:4))<1e-8);
+        assert(fabs(angle-(labels<4?0:acos(-1)/2))<1e-8 && attachment==7);
+    }
     if(strstr((const char*)ctx,"Dimensions.")){
         assert(!wide && attachment==5 && !strcmp(layer,"Dimensions"));
         if(!strcmp(text,"120")) dimensionLabels|=1;
@@ -134,6 +143,7 @@ int main(int argc,char **argv){
         conics=0;
         styles=unusedLayer=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
+        if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==12 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);

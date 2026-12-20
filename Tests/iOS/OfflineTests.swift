@@ -4,6 +4,44 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testBlockAttributeTextAndSearch() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Attributes",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            XCTAssertEqual(d.labels.count,6)
+            XCTAssertEqual(d.invisibleCount,3)
+            XCTAssertTrue(d.omissions.isEmpty)
+            XCTAssertEqual(d.labels.filter { $0.matches("id") }.map { $0.text },["P-101","P-102","P-201"])
+            XCTAssertEqual(d.labels.filter { $0.matches("type") }.count,3)
+            XCTAssertFalse(d.labels.contains { $0.matches("secret") || $0.matches("default") })
+            let tag = try XCTUnwrap(d.labels.first { $0.matches("p-201") })
+            XCTAssertEqual(tag.searchTitle,"ID · P-201")
+            XCTAssertEqual(tag.layer,"Tags")
+            XCTAssertEqual(tag.position.x,68,accuracy:1e-9)
+            XCTAssertEqual(tag.position.y,14,accuracy:1e-9)
+            XCTAssertEqual(tag.height,4,accuracy:1e-9)
+            XCTAssertEqual(tag.angle,Double.pi/2,accuracy:1e-9)
+            XCTAssertFalse(d.visible(tag.layer,block:tag.block,hidden:["Equipment"]))
+            let leaf = try XCTUnwrap(tag.block)
+            XCTAssertEqual(d.referencePath(leaf).count,2)
+            let change = BlockEdit(definition:d.blocks[leaf].definition,path:d.referencePath(leaf),
+                                   member:nil,dx:1,dy:0,degrees:0,scale:1)
+            let state = History(done:[Edit(block:change)])
+            _ = try await Library.shared.save(state,item:item,source:d)
+            let loaded = try await Library.shared.open(item)
+            let moved = try XCTUnwrap(loaded.labels.first { $0.text == "P-201" })
+            XCTAssertEqual(moved.attributeTag,"ID")
+            XCTAssertEqual(moved.position.y,16,accuracy:1e-9)
+            XCTAssertEqual(loaded.labels[0],d.labels[0])
+            let unchanged = try await Library.shared.export(item,scene:d,target:ext)
+            XCTAssertEqual(unchanged.bytes,try Data(contentsOf:url))
+            do {
+                _ = try await Library.shared.export(item,scene:loaded,target:ext)
+                XCTFail("Do not lose attached attributes during export")
+            } catch is CADFailure {}
+        }
+    }
+
     func testPaperClipIntervalsAndTextMasks() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Clips",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

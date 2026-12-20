@@ -42,7 +42,7 @@ int oc_patch_dwg(const char *path, uint8_t *bytes, size_t size, const OCLineUpda
 typedef void (*OCVisitor)(void*, uint64_t, const char*, const char*,
                           const OCPoint*, const OCPoint*);
 typedef void (*OCTextVisitor)(void*, uint64_t, const char*, const void*, int,
-                              OCPoint, double, double, unsigned attachment);
+                              OCPoint, double, double, unsigned attachment, const void *attributeTag);
 typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint);
 // Balanced events around the contents of each resolved INSERT. Axes include
 // ancestor transforms and scale. Handles are local to the source document.
