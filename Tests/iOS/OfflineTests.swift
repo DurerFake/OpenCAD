@@ -4,6 +4,47 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testPerViewportFreezesAndViewDirection() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Views",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let plan = try XCTUnwrap(d.layouts.first { $0.name == "Plan" })
+        let side = try XCTUnwrap(d.layouts.first { $0.name == "Details" })
+        let top = try await Library.shared.sheet(plan,item:item,model:d,hidden:[])
+        XCTAssertTrue(top.omissions.isEmpty)
+        XCTAssertEqual(top.windows.map { $0.frozen },[Set(["Notes"]),Set(["Pipe"])])
+        let a = try XCTUnwrap(top.labels.first { $0.text == "A" })
+        let b = try XCTUnwrap(top.labels.first { $0.text == "B" })
+        XCTAssertEqual(top.labels.count,3)
+        XCTAssertEqual(a.position.x,24,accuracy:1e-9)
+        XCTAssertEqual(a.position.y,38,accuracy:1e-9)
+        XCTAssertEqual(b.position.x,84,accuracy:1e-9)
+        XCTAssertEqual(b.position.y,38,accuracy:1e-9)
+        XCTAssertEqual(a.angle,2*Double.pi/3,accuracy:1e-9)
+        XCTAssertEqual(a.height,4,accuracy:1e-9)
+        let pipes = top.lines.filter { $0.layer == "Pipe" }
+        let notes = top.lines.filter { $0.layer == "Notes" }
+        XCTAssertEqual(pipes.count,1)
+        XCTAssertEqual(notes.count,1)
+        let line = try XCTUnwrap(pipes.first)
+        XCTAssertLessThan(simd_distance(line.a,a.position),1e-9)
+        XCTAssertLessThan(simd_distance(line.b,.init(24,46,0)),1e-9)
+        let note = try XCTUnwrap(notes.first)
+        XCTAssertLessThan(simd_distance(note.a,b.position),1e-9)
+        XCTAssertLessThan(simd_distance(note.b,.init(74,38,0)),1e-9)
+
+        let hidden = try await Library.shared.sheet(plan,item:item,model:d,hidden:["Pipe"])
+        XCTAssertFalse(hidden.lines.contains { $0.layer == "Pipe" })
+        XCTAssertFalse(hidden.labels.contains { $0.text == "A" })
+        XCTAssertTrue(hidden.labels.contains { $0.text == "B" })
+        let elevation = try await Library.shared.sheet(side,item:item,model:d,hidden:[])
+        let vertical = try XCTUnwrap(elevation.lines.first { $0.layer == "Pipe" && $0.a.y != $0.b.y })
+        XCTAssertEqual(vertical.a,.init(30,36,0))
+        XCTAssertEqual(vertical.b,.init(30,52,0))
+        XCTAssertEqual(elevation.labels.map { $0.text },["Details"])
+        XCTAssertEqual(elevation.omissions["非俯视视口文字"],2)
+        XCTAssertEqual(d.labels.count,2)
+    }
+
     func testLayoutIsolationAndClipping() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Sheets",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

@@ -23,7 +23,11 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & $Zig cc -IBridge Tests/layout.c .build/reader.o $lib -o .build/layout.exe
 Confirm-OpenCADStep
-& .build/layout.exe Fixtures/Sheets.dxf .build/Sheets.dwg
+& "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Views.dwg Fixtures/Views.dxf
+Confirm-OpenCADStep
+& $Python -c "import ezdxf; d=ezdxf.readfile('Fixtures/Views.dxf'); d.dxfversion='AC1015'; d.saveas('.build/LegacyViews.dxf')"
+Confirm-OpenCADStep
+& .build/layout.exe Fixtures/Sheets.dxf .build/Sheets.dwg Fixtures/Views.dxf .build/Views.dwg .build/LegacyViews.dxf
 Confirm-OpenCADStep
 & $Zig cc -IBridge -c Core/Geometry.cpp -o .build/geometry.o
 Confirm-OpenCADStep

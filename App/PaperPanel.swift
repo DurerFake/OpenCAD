@@ -74,7 +74,7 @@ struct PaperPanel: View {
                 ProgressView("正在读取布局")
                 Spacer()
             }
-            Text("只读布局 · 俯视矩形视口显示当前模型线框和文字")
+            Text("只读布局 · 正交视口显示模型线框，俯视时显示文字")
                 .font(.caption).foregroundStyle(.secondary).padding()
         }
         .task(id:layout.id) {

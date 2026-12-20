@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 struct PaperLayout: Identifiable, Equatable {
     let id: UInt64
@@ -6,27 +7,47 @@ struct PaperLayout: Identifiable, Equatable {
     let order: UInt32
 }
 
+struct PaperWindow {
+    let value: OCSheetWindow
+    let frozen: Set<String>
+}
+
 struct PaperProjection {
-    let center, half, target, view: SIMD2<Double>
+    let center, half, view: SIMD2<Double>
+    let target, right, up: SIMD3<Double>
     let angle, scale: Double
+    let top: Bool
 
     init?(_ w: OCSheetWindow) {
         let values = [w.center.x,w.center.y,w.target.x,w.target.y,w.view_x,w.view_y,
-                      w.width,w.height,w.view_height,w.twist]
+                      w.width,w.height,w.view_height,w.twist,w.target.z,w.direction.x,w.direction.y,w.direction.z]
         guard values.allSatisfy({ $0.isFinite }), w.width > 0, w.height > 0, w.view_height > 0,
               (w.height/w.view_height).isFinite else { return nil }
         center = .init(w.center.x,w.center.y)
         half = .init(w.width/2,w.height/2)
-        target = .init(w.target.x,w.target.y)
+        target = .init(w.target.x,w.target.y,w.target.z)
+        // DCS basis according to the arbitrary-axis rule. The view direction
+        // points from target towards the observer. Twist acts after projection.
+        let direction = SIMD3(w.direction.x,w.direction.y,w.direction.z)
+        let length = simd_length(direction)
+        guard length > 0, length.isFinite else { return nil }
+        let normal = direction/length
+        top = normal.x == 0 && normal.y == 0 && normal.z > 0
+        let nearPole = abs(normal.x) < 1.0/64 && abs(normal.y) < 1.0/64
+        let reference = nearPole ? SIMD3<Double>(0,1,0) : SIMD3<Double>(0,0,1)
+        let x = simd_normalize(simd_cross(reference,normal))
+        let y = simd_cross(normal,x)
+        let c = cos(w.twist), s = sin(w.twist)
+        right = x*c-y*s
+        up = x*s+y*c
         view = .init(w.view_x,w.view_y)
         angle = w.twist
         scale = w.height/w.view_height
     }
 
     func project(_ p: SIMD3<Double>) -> SIMD2<Double> {
-        let a = SIMD2(p.x,p.y)-target
-        let c = cos(angle),s = sin(angle)
-        let rotated = SIMD2(a.x*c-a.y*s,a.x*s+a.y*c)
+        let a = p-target
+        let rotated = SIMD2(simd_dot(a,right),simd_dot(a,up))
         return center+(rotated-view)*scale
     }
 
@@ -69,7 +90,8 @@ extension Library {
         var remaining = 8000000
         for window in page.windows {
             try Task.checkCancellation()
-            guard let vp = PaperProjection(window) else {
+            let excluded = hidden.union(window.frozen)
+            guard let vp = PaperProjection(window.value) else {
                 page.omissions["无效视口",default:0] += 1
                 continue
             }
@@ -80,17 +102,21 @@ extension Library {
             }
             for (i,line) in model.lines.enumerated() {
                 if i % 8192 == 0 { try Task.checkCancellation() }
-                guard model.visible(line.layer,block:line.block,hidden:hidden),
+                guard model.visible(line.layer,block:line.block,hidden:excluded),
                       let (a,b) = vp.clip(line.a,line.b) else { continue }
                 guard page.lines.count < 1000000 else { throw CADFailure(reason:"布局线段超过预览容量。") }
                 page.lines.append(Segment(id:line.id,layer:line.layer,kind:"VIEWPORT_EDGE",a:a,b:b,
                                           rgb:line.rgb ?? model.layerInfo[line.layer]?.rgb))
             }
-            for label in model.labels where model.visible(label.layer,block:label.block,hidden:hidden) {
+            for label in model.labels where model.visible(label.layer,block:label.block,hidden:excluded) {
                 let pos = vp.project(label.position)
                 let height = label.height*vp.scale
                 guard height.isFinite, abs(pos.x-vp.center.x)<=vp.half.x,
                       abs(pos.y-vp.center.y)<=vp.half.y else { continue }
+                guard vp.top else {
+                    page.omissions["非俯视视口文字",default:0] += 1
+                    continue
+                }
                 guard page.labels.count < 100000 else { throw CADFailure(reason:"布局文字超过预览容量。") }
                 var copy = CADLabel(position:.init(pos.x,pos.y,0),layer:label.layer,text:label.text,
                                     height:height,angle:label.angle+vp.angle,attachment:label.attachment,

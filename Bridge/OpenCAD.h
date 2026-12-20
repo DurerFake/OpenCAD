@@ -68,10 +68,11 @@ typedef void (*OCConicVisitor)(void *, uint64_t, OCPoint center, OCPoint u, OCPo
 int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor, OCConicVisitor);
 typedef void (*OCLayoutVisitor)(void *,uint64_t,const void *,int,unsigned);
 typedef struct {
-    OCPoint center,target;
+    OCPoint center,target,direction;
     double width,height,view_x,view_y,view_height,twist;
 } OCSheetWindow;
-typedef void (*OCWindowVisitor)(void *,const OCSheetWindow *);
+// Frozen layer names and the window are borrowed for the callback only.
+typedef void (*OCWindowVisitor)(void *,const OCSheetWindow *,const char *const *,unsigned);
 int oc_read_space(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor, OCConicVisitor, uint64_t, OCLayoutVisitor, OCWindowVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 // XY ellipses are center + u*cos(t) + v*sin(t), including reflected bases.

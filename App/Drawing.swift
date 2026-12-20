@@ -82,7 +82,7 @@ final class Drawing {
     var extent = 1.0
 
     var layouts = [PaperLayout]()
-    var windows = [OCSheetWindow]()
+    var windows = [PaperWindow]()
     var layoutID: UInt64 = 0
 
     static func load(_ url: URL,layout: UInt64 = 0) throws -> Drawing {
@@ -190,10 +190,18 @@ final class Drawing {
                 return String(validatingUTF8:p.assumingMemoryBound(to:CChar.self))
             }
             scene.layouts.append(PaperLayout(id:id,name:name ?? "布局 #"+String(id,radix:16),order:order))
-        }, { raw,window in
+        }, { raw,window,names,count in
             guard let raw,let window else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
-            scene.windows.append(window.pointee)
+            var frozen = Set<String>()
+            for i in 0..<Int(count) {
+                guard let name = names?[i], let decoded = String(validatingUTF8:name) else {
+                    scene.omissions["视口冻结图层名称无效",default:0] += 1
+                    return
+                }
+                frozen.insert(decoded)
+            }
+            scene.windows.append(PaperWindow(value:window.pointee,frozen:frozen))
         })
         d.layouts.sort { ($0.order,$0.id) < ($1.order,$1.id) }
         guard d.warning >= 0 else {

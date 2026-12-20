@@ -1,5 +1,6 @@
 #include "OpenCAD.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <math.h>
 #include <string.h>
 #include <dwg.h>
@@ -13,6 +14,7 @@ typedef struct {
     OCPoint base, origin, scale;
     double cosine, sine;
 } Instance;
+typedef struct { uint64_t view,layer; } Freeze;
 typedef struct {
     void *context;
     OCVisitor visit;
@@ -37,6 +39,8 @@ typedef struct {
     OCWindowVisitor window;
     unsigned viewport_number;
     int dxf;
+    Freeze *freezes;
+    size_t freeze_count;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -171,6 +175,97 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
     free(points);
     return 1;
 }
+// Some R2000 text writers use 331 instead of 341 for viewport freezes.
+// Only inspect VIEWPORT records. Never interpret LAYOUT's active viewport
+// or another entity's reactor pointers as frozen layers.
+static int read_tag_line(FILE *file,char *line,size_t capacity){
+    if(!fgets(line,(int)capacity,file)) return 0;
+    if(!strchr(line,'\n') && !feof(file)){
+        int c;
+        while((c=fgetc(file))!=EOF && c!='\n') {}
+        *line=0;
+    }
+    line[strcspn(line,"\r\n")]=0;
+    return 1;
+}
+static int by_view(const void *a,const void *b){
+    uint64_t i=((const Freeze*)a)->view,j=((const Freeze*)b)->view;
+    return (i>j)-(i<j);
+}
+static int supplemental_freezes(Sink *s,const char *path){
+    FILE *file=fopen(path,"rb");
+    if(!file) return 0;
+    char code[80],value[128];
+    int inside=0,valid=1;
+    size_t capacity=0;
+    uint64_t id=0;
+    while(read_tag_line(file,code,sizeof code)){
+        if(!strncmp(code,"AutoCAD Binary DXF",18)) break;
+        if(!read_tag_line(file,value,sizeof value)) break;
+        char *end;
+        long tag=strtol(code,&end,10);
+        if(end==code) continue;
+        if(!tag){
+            inside=!strcmp(value,"VIEWPORT");
+            id=0;
+        } else if(inside && (tag==5 || tag==331)){
+            uint64_t ref=strtoull(value,&end,16);
+            if(!ref || end==value){ valid=0; break; }
+            if(tag==5){ id=ref; continue; }
+            if(!id || s->freeze_count>=1000000){ valid=0; break; }
+            if(s->freeze_count==capacity){
+                capacity=capacity?capacity*2:32;
+                Freeze *entries=realloc(s->freezes,capacity*sizeof *entries);
+                if(!entries){ valid=0; break; }
+                s->freezes=entries;
+            }
+            s->freezes[s->freeze_count++]=(Freeze){id,ref};
+        }
+    }
+    if(ferror(file)) valid=0;
+    fclose(file);
+    if(s->freeze_count) qsort(s->freezes,s->freeze_count,sizeof(Freeze),by_view);
+    return valid;
+}
+static char *set_layer(Sink *,Dwg_Data *,Dwg_Object *,const Sink *,const char *);
+static int send_window(Sink *s,Dwg_Object *o,const Dwg_Entity_VIEWPORT *v,const OCSheetWindow *w){
+    size_t lo=0,hi=s->freeze_count;
+    while(lo<hi){
+        size_t mid=(lo+hi)/2;
+        if(s->freezes[mid].view<o->handle.value) lo=mid+1;
+        else hi=mid;
+    }
+    size_t stop=lo;
+    while(stop<s->freeze_count && s->freezes[stop].view==o->handle.value) stop++;
+    size_t count=v->num_frozen_layers+stop-lo;
+    if(!count){ s->window(s->context,w,NULL,0); return 1; }
+    if(count>65536 || (v->num_frozen_layers && !v->frozen_layers)) return 0;
+    const char **names=calloc(count,sizeof *names);
+    char **owned=calloc(count,sizeof *owned);
+    int valid=0;
+    if(names && owned){
+        for(size_t i=0;i<count;i++){
+            uint64_t id;
+            if(i<v->num_frozen_layers){
+                if(!v->frozen_layers[i]) goto done;
+                id=v->frozen_layers[i]->absolute_ref;
+            } else id=s->freezes[lo+i-v->num_frozen_layers].layer;
+            Dwg_Object *layer=dwg_resolve_handle(o->parent,id);
+            if(!layer || layer->fixedtype!=DWG_TYPE_LAYER) goto done;
+            Sink copy=*s;
+            owned[i]=set_layer(&copy,o->parent,layer,NULL,NULL);
+            if(!copy.layer || !strcmp(copy.layer,"?")) goto done;
+            names[i]=copy.layer;
+        }
+        s->window(s->context,w,names,(unsigned)count);
+        valid=1;
+    }
+done:
+    if(owned) for(size_t i=0;i<count;i++) free(owned[i]);
+    free(owned);
+    free(names);
+    return valid;
+}
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
@@ -182,14 +277,14 @@ static void geometry(Sink *s, Dwg_Object *o) {
         s->viewport_number++;
         if(s->dxf ? v->id==1 : s->viewport_number==1) return;
         if((s->dxf && !v->on_off) || (v->status_flag&0x20000)) return;
-        if(v->num_frozen_layers || (v->status_flag&0x10007) ||
+        if((v->status_flag&0x10007) ||
            (v->clip_boundary && v->clip_boundary->absolute_ref) ||
-           v->VIEWDIR.x!=0 || v->VIEWDIR.y!=0 || v->VIEWDIR.z<=0 ||
+           (!v->VIEWDIR.x && !v->VIEWDIR.y && !v->VIEWDIR.z) ||
            !(v->width>0 && v->height>0 && v->VIEWSIZE>0)) break;
-        OCSheetWindow w={POINT(v->center),POINT(v->view_target),v->width,v->height,
+        OCSheetWindow w={POINT(v->center),POINT(v->view_target),POINT(v->VIEWDIR),v->width,v->height,
                          v->VIEWCTR.x,v->VIEWCTR.y,v->VIEWSIZE,v->VIEWTWIST};
-        s->window(s->context,&w);
-        return;
+        if(send_window(s,o,v,&w)) return;
+        break;
     }
     case DWG_TYPE_POINT:
         if(s->dimension && !strcmp(s->layer,"Defpoints")) return;
@@ -456,10 +551,15 @@ int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, O
         if(!space) err=-2;
         s.dxf=isDXF;
         s.window=layout_id?window:NULL;
+        if(layout_id && isDXF && d->header.from_version<R_2004a && !supplemental_freezes(&s,path)){
+            space=NULL;
+            err=-2;
+        }
         if(space && style) layer_table(&s,d);
         if(space) traverse(&s,space,NULL);
         if(!s.remaining) err=-3;
     } else err=-1;
+    free(s.freezes);
     dwg_free(d);
     free(d);
     return err;

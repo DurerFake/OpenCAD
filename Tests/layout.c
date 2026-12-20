@@ -2,9 +2,10 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 typedef struct {
     uint64_t plan,details;
-    int layouts,lines,titles,windows,missing;
+    int layouts,lines,titles,windows,missing,multiple;
     double height,y;
 } Check;
 static void sheet(void *ctx,uint64_t id,const void *name,int wide,unsigned order){
@@ -23,11 +24,25 @@ static void edge(void *ctx,uint64_t id,const char *kind,const char *layer,const 
 static void title(void *ctx,uint64_t id,const char *layer,const void *bytes,int wide,
                   OCPoint p,double h,double angle,unsigned anchor){
     Check *c=ctx;
-    assert(!wide && !strcmp(bytes,c->height==40?"Plan":"Details"));
+    assert(!wide);
+    if(c->height==0) assert(!strcmp(bytes,"A") || !strcmp(bytes,"B"));
+    else assert(!strcmp(bytes,c->height==40?"Plan":"Details"));
     c->titles++;
 }
-static void viewport(void *ctx,const OCSheetWindow *w){
+static void viewport(void *ctx,const OCSheetWindow *w,const char *const *names,unsigned count){
     Check *c=ctx;
+    if(c->multiple){
+        assert(count==1 && names);
+        assert(w->width==50 && w->height==40 && w->view_height==20);
+        assert(w->target.x==2 && w->target.y==2 && w->view_x==1 && w->view_y==2);
+        assert(w->center.x==30+60*c->windows);
+        assert(!strcmp(names[0],c->windows?"Pipe":"Notes"));
+        if(c->height==40) assert(w->direction.z==1 && fabs(w->twist-acos(-1.)/2)<1e-12);
+        else assert(w->direction.y==-1 && !w->twist);
+        c->windows++;
+        return;
+    }
+    assert(!count);
     assert(w->width==80 && w->height==40 && w->view_height==c->height);
     assert(w->center.x==60 && w->center.y==40 && !w->twist);
     c->windows++;
@@ -37,16 +52,17 @@ static int load(const char *path,Check *c,uint64_t layout){
                          NULL,NULL,NULL,layout,sheet,viewport);
 }
 int main(int argc,char **argv){
-    assert(argc==3);
+    assert(argc==3 || argc==6);
     for(int i=1;i<argc;i++){
-        Check model={0};
+        int multi=i>=3;
+        Check model={.multiple=multi};
         assert(!load(argv[i],&model,0));
-        assert(model.lines==2 && model.layouts==2 && model.plan && model.details &&
-               !model.titles && !model.windows && !model.missing);
+        assert(model.lines==(multi?5:2) && model.layouts==2 && model.plan && model.details &&
+               model.titles==(multi?2:0) && !model.windows && !model.missing);
         for(int j=0;j<2;j++){
-            Check c={.height=j?20:40};
+            Check c={.height=j?20:40,.multiple=multi};
             assert(!load(argv[i],&c,j?model.details:model.plan));
-            assert(c.lines==1 && c.y==j && c.titles==1 && c.windows==1 && !c.missing);
+            assert(c.lines==1 && c.y==j && c.titles==1 && c.windows==(multi?2:1) && !c.missing);
         }
         assert(load(argv[i],&model,0xffffffff)<0);
         printf("Verified model and both layouts in %s\n",argv[i]);
