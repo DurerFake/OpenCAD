@@ -11,8 +11,9 @@ enum DXFAppend {
     static func write(_ data: Data, additions: [Segment], parents: [UInt64:UInt64],
                       paths: [UInt64:Polyline] = [:], circles: [UInt64:CADCircle] = [:],
                       arcs: [UInt64:CADArc] = [:],
-                      created: Set<UInt64> = [], newLayers: Set<String> = []) throws -> Output {
-        if additions.isEmpty { return Output(data:data,handles:[:]) }
+                      created: Set<UInt64> = [], newLayers: Set<String> = [],
+                      inserts: [UInt64:BlockInstance] = [:]) throws -> Output {
+        if additions.isEmpty && inserts.isEmpty { return Output(data:data,handles:[:]) }
         let invalid = CADFailure(reason:"无法确认图元属性、模型空间或新编号安全，未导出副本。")
         guard additions.count <= 10000, !data.contains(0) else { throw invalid }
         var index = data.startIndex
@@ -37,10 +38,13 @@ enum DXFAppend {
         var blockHandle: UInt64?
         var codes = [Int]()
         var values = [String]()
-        let needed = Set(parents.values)
+        let updates = Set(inserts.keys).subtracting(parents.keys)
+        let needed = Set(parents.values).union(updates)
+        var references = [UInt64:DXFInsert]()
+        var geometryStart: Int?
         var sources = [UInt64:(UInt64,String)]()
-        let copyable: Set<String> = ["LINE","ARC","CIRCLE","LWPOLYLINE"]
-        func finish() throws {
+        let copyable: Set<String> = ["LINE","ARC","CIRCLE","LWPOLYLINE","INSERT"]
+        func finish(_ end: Int) throws {
             guard copyable.contains(record), section == "ENTITIES",
                   let pos = codes.firstIndex(of:5), let id = UInt64(values[pos],radix:16),
                   needed.contains(id) else { return }
@@ -50,6 +54,9 @@ enum DXFAppend {
                   values[3].utf8.allSatisfy({ $0 >= 32 && $0 < 127 }) else { throw invalid }
             let fields = Array(codes.dropFirst(5))
             switch record {
+            case "INSERT":
+                guard let geometryStart else { throw invalid }
+                references[id] = try DXFInsert(codes:codes,values:values,range:geometryStart..<end)
             case "LINE":
                 guard values[4] == "AcDbLine", fields == [10,20,30,11,21,31] else { throw invalid }
             case "CIRCLE":
@@ -73,7 +80,8 @@ enum DXFAppend {
             let range = try read()
             let v = text(range)
             if code == 0 {
-                try finish()
+                try finish(start)
+                geometryStart = nil
                 codes.removeAll(keepingCapacity:true)
                 values.removeAll(keepingCapacity:true)
                 blockHandle = nil
@@ -114,6 +122,7 @@ enum DXFAppend {
             }
             if section == "ENTITIES", copyable.contains(record), !needed.isEmpty {
                 guard codes.count < 600010 else { throw invalid }
+                if record == "INSERT", code == 10 { geometryStart = start }
                 codes.append(code)
                 values.append(v)
             }
@@ -126,12 +135,13 @@ enum DXFAppend {
         var records = Data()
         var handles = [UInt64:UInt64]()
         for line in additions {
-            guard handles[line.id] == nil, !used.contains(line.id), line.block == nil,
+            guard handles[line.id] == nil, !used.contains(line.id), (line.block == nil || inserts[line.id] != nil),
                   layerNames.contains(line.layer) || newLayers.contains(line.layer),
                   PropertyChange.validName(line.layer),
                   version >= "AC1021" || line.layer.utf8.allSatisfy({ $0 < 127 }) else { throw invalid }
             let kind: String
-            if paths[line.id] != nil { kind = "LWPOLYLINE" }
+            if inserts[line.id] != nil { kind = "INSERT" }
+            else if paths[line.id] != nil { kind = "LWPOLYLINE" }
             else if arcs[line.id] != nil { kind = "ARC" }
             else if circles[line.id] != nil { kind = "CIRCLE" }
             else { kind = "LINE" }
@@ -145,7 +155,11 @@ enum DXFAppend {
             func write(_ fields: [String]) {
                 records.append(contentsOf:(fields.joined(separator:eol)+eol).utf8)
             }
-            if let p = paths[line.id] {
+            if let insert = inserts[line.id] {
+                guard let parent = parents[line.id], let source = references[parent] else { throw invalid }
+                write(["100","AcDbBlockReference","  2",source.name])
+                write(try source.geometry(insert))
+            } else if let p = paths[line.id] {
                 guard p.id == line.id, p.layer == line.layer, p.z.isFinite,
                       (2...100000).contains(p.vertices.count) else { throw invalid }
                 write(["100","AcDbPolyline"," 90",String(p.vertices.count)," 70",p.closed ? "1" : "0"])
@@ -178,7 +192,19 @@ enum DXFAppend {
         }
         var result = Data(data[..<seed.lowerBound])
         result.append(contentsOf:String(handle,radix:16,uppercase:true).utf8)
-        result.append(data[seed.upperBound..<boundary])
+        var cursor = seed.upperBound
+        let replacements = try updates.map { id -> (Range<Int>,String) in
+            guard let source = references[id], let insert = inserts[id],
+                  sources[id]?.0 == owner else { throw invalid }
+            return (source.range,try source.geometry(insert).joined(separator:eol)+eol)
+        }
+        for (range,value) in replacements.sorted(by:{ $0.0.lowerBound < $1.0.lowerBound }) {
+            guard range.lowerBound >= cursor, range.upperBound <= boundary else { throw invalid }
+            result.append(data[cursor..<range.lowerBound])
+            result.append(contentsOf:value.utf8)
+            cursor = range.upperBound
+        }
+        result.append(data[cursor..<boundary])
         result.append(records)
         result.append(data[boundary...])
         return Output(data:result,handles:handles)

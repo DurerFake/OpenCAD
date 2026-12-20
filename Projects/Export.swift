@@ -157,12 +157,13 @@ extension Library {
         guard (ext == "dxf" || ext == "dwg"), scene.warning == 0 else {
             throw CADFailure(reason:"文件有解析警告或格式不支持修改导出，已保留本机工作副本。")
         }
-        if let original = scene.originalBlocks, scene.blocks.count != original.count {
+        if ext != "dxf", let original = scene.originalBlocks, scene.blocks.count != original.count {
             throw CADFailure(reason:"尚不能安全写入图块阵列，修改保存在本机。")
         }
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
+        var inserts = [UInt64:BlockInstance]()
         var changed: [UInt64:Segment] = [:]
         var curves = [UInt64:CurveEdit]()
         var parents: [UInt64:UInt64] = [:]
@@ -218,8 +219,14 @@ extension Library {
                 }
                 continue
             }
-            guard edit.blockEdit == nil else {
-                throw CADFailure(reason:"无法保证图块引用关系完整，已保留本地修改并阻止导出。")
+            if let change = edit.blockEdit {
+                guard ext == "dxf", change.member == nil else { throw DXFInsert.invalid }
+                for i in try scene.targets(change) {
+                    let node = scene.blocks[i]
+                    guard node.parent == nil else { throw DXFInsert.invalid }
+                    inserts[node.reference] = node
+                }
+                continue
             }
             if let pattern = edit.pattern {
                 if !pattern.linked {
@@ -256,17 +263,25 @@ extension Library {
             if parents[edit.id] == nil { changed[edit.id] = line }
         }
         var seen = Set<UInt64>()
-        let additions = scene.lines.filter { line in
-            (created.contains(line.id) || parents[line.id] != nil) && seen.insert(line.id).inserted
+        var additions = [Segment]()
+        for edge in scene.lines {
+            let id = scene.arrayID(edge)
+            guard created.contains(id) || parents[id] != nil, seen.insert(id).inserted else { continue }
+            let object = scene.arrayObject(edge)
+            if let i = object.block { inserts[id] = scene.blocks[i] }
+            additions.append(object)
+        }
+        if !inserts.isEmpty {
+            guard ext == "dxf", scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFInsert.invalid }
         }
         let newPaths = scene.polylines.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newArcs = scene.arcs.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newCircles = scene.circles.filter { created.contains($0.key) || parents[$0.key] != nil }
-        if (!changed.isEmpty || !shapes.isEmpty || !curves.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
+        if (!changed.isEmpty || !shapes.isEmpty || !curves.isEmpty || !inserts.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if inserts.isEmpty && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
@@ -341,7 +356,7 @@ extension Library {
             let paths = try DXFPolyline.patch(updated,shapes:geometry)
             let newLayers = Set(properties.filter { $0.create }.map { $0.layer })
             let appended = try DXFAppend.write(paths,additions:additions,parents:parents,
-                                               paths:newPaths,circles:newCircles,arcs:newArcs,created:created,newLayers:newLayers)
+                                               paths:newPaths,circles:newCircles,arcs:newArcs,created:created,newLayers:newLayers,inserts:inserts)
             handles = appended.handles
             if !properties.isEmpty {
                 for line in additions where line.rgb != nil {
@@ -380,8 +395,16 @@ extension Library {
         guard check.warning == 0, check.omissions == scene.omissions,
               check.invisibleCount == scene.invisibleCount else { throw mismatch("解析报告") }
         guard check.layouts == scene.layouts else { throw mismatch("布局列表") }
-        guard check.labels == scene.labels else { throw mismatch("文字") }
-        guard check.faces == scene.faces else { throw mismatch("面片") }
+        if !inserts.isEmpty {
+            try DXFInsert.verify(scene,check,handles:handles)
+            guard check.labels.count == scene.labels.count,
+                  zip(check.labels,scene.labels).allSatisfy({ DXFInsert.sameLabel($0.0,$0.1) }) else { throw mismatch("文字") }
+            guard check.faces.count == scene.faces.count,
+                  zip(check.faces,scene.faces).allSatisfy({ DXFInsert.sameFace($0.0,$0.1) }) else { throw mismatch("面片") }
+        } else {
+            guard check.labels == scene.labels else { throw mismatch("文字") }
+            guard check.faces == scene.faces else { throw mismatch("面片") }
+        }
         guard check.layers == scene.layers else { throw mismatch("图层列表") }
         guard check.layerInfo == scene.layerInfo else { throw mismatch("图层颜色或状态") }
         guard check.polylines == expectedPaths else { throw mismatch("多段线") }
@@ -409,6 +432,10 @@ extension Library {
             let key = String(b.id,radix:16,uppercase:true)
             guard a.id == (handles[b.id] ?? b.id), a.kind == b.kind, a.block == b.block else { throw mismatch("对象 " + key) }
             guard a.layer == b.layer, a.rgb == b.rgb else { throw mismatch("对象属性 " + key) }
+            if !inserts.isEmpty, a.block != nil {
+                guard DXFInsert.close(a.a,b.a), DXFInsert.close(a.b,b.b) else { throw mismatch("图块坐标 " + key) }
+                continue
+            }
             guard a.a == b.a, a.b == b.b else { throw mismatch("坐标 " + key) }
         }
         return CADCopy(patched)

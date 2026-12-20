@@ -1108,10 +1108,68 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(loaded.lines[0].a,detached.lines[0].a)
         XCTAssertEqual(loaded.lines[1].a,d.lines[1].a)
         XCTAssertEqual(try loaded.replay(History()).blocks.count,4)
+        let output = try await Library.shared.export(item,scene:loaded,target:"dxf")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let reread = try Drawing.load(temp)
+        XCTAssertEqual(reread.blocks.count,6)
+        XCTAssertEqual(reread.referencePath(leaf),[0x40,0x37])
+        XCTAssertEqual(reread.blocks[4].definition,d.blocks[root].definition)
+        XCTAssertLessThan(simd_distance(reread.lines[2].a,loaded.lines[2].a),1e-9)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
         do {
-            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
-            XCTFail("Block copies must preserve INSERT structure")
+            _ = try await Library.shared.export(item,scene:linked,target:"dxf")
+            XCTFail("Linked arrays cannot be written as independent inserts")
         } catch is CADFailure {}
+    }
+
+    func testDXFInsertRotationAndReflection() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Bearings",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        var spec = LinePattern(mode:.polar,linked:false,count:3,sweep:135)
+        spec.additional = [0x41]
+        spec = try spec.prepared(previous:nil)
+        let scene = try d.replay(History(done:[Edit(source:0x3f,pattern:spec)]))
+        let output = try await Library.shared.export(item,scene:scene,target:"dxf")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let reread = try Drawing.load(temp)
+        XCTAssertEqual(reread.blocks.count,14)
+        XCTAssertLessThan(reread.blocks[6].basis.determinant,0)
+        XCTAssertEqual(reread.blocks[8].basis.determinant,2,accuracy:1e-10)
+        XCTAssertEqual(reread.curves.count,scene.curves.count)
+        for (a,b) in zip(reread.curves,scene.curves) {
+            XCTAssertEqual(a.length,b.length,accuracy:1e-8)
+            XCTAssertLessThan(simd_distance(a.point(0.35),b.point(0.35)),1e-8)
+        }
+        let shear = BlockEdit(definition:d.blocks[4].definition,path:[0x41],member:nil,
+                              dx:0,dy:0,degrees:45,scale:1)
+        let unsupported = try d.replay(History(done:[Edit(block:shear)]))
+        do {
+            _ = try await Library.shared.export(item,scene:unsupported,target:"dxf")
+            XCTFail("Shear cannot be represented by one INSERT")
+        } catch is CADFailure {}
+    }
+
+    func testDXFInsertUpdateWithoutCopies() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let change = BlockEdit(definition:d.blocks[0].definition,path:nil,member:nil,
+                               dx:3,dy:2,degrees:37,scale:1.25)
+        let scene = try d.replay(History(done:[Edit(block:change)]))
+        let output = try await Library.shared.export(item,scene:scene,target:"dxf")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let check = try Drawing.load(temp)
+        XCTAssertEqual(check.blocks.count,4)
+        XCTAssertEqual(check.referencePath(1),[0x39,0x37])
+        XCTAssertEqual(check.referencePath(3),[0x3b,0x37])
+        for (a,b) in zip(scene.lines,check.lines) {
+            XCTAssertLessThan(simd_distance(a.b,b.b),1e-9)
+        }
     }
 
     func testBlockArrayRotatesTextFacesAndEdges() throws {

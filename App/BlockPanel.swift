@@ -100,7 +100,7 @@ struct BlockPanel: View {
                         Button("确认修改 \(count) 个实例") { commit(Edit(block:preview)); dismiss() }
                     }
                 }
-                Text("仅修改本地工作副本。未解析的图元和属性不参与变换，暂不支持导出。").font(.footnote)
+                Text("仅部分文本 DXF 支持顶层实例变换导出。嵌套实例和块内直线修改只保存在本机。").font(.footnote)
             }
             .navigationTitle("图块编辑").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { dismiss() } }
