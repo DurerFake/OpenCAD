@@ -1194,24 +1194,22 @@ final class OfflineTests: XCTestCase {
             let url = try XCTUnwrap(bundle.url(forResource:"Studio",withExtension:ext))
             let (item,d) = try await Library.shared.importFile(url)
             let result = try d.replay(history)
-            if ext == "dwg" {
-                do {
-                    _ = try await Library.shared.export(item,scene:result,target:ext)
-                    XCTFail("Omitted new geometry")
-                } catch is CADFailure {}
-            } else {
-                let output = try await Library.shared.export(item,scene:result,target:ext)
-                let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".dxf")
-                defer { try? FileManager.default.removeItem(at:file) }
-                try output.bytes.write(to:file)
-                let read = try Drawing.load(file)
-                XCTAssertEqual(read.polylines.count,d.polylines.count+2)
-                XCTAssertEqual(read.lines.count,d.lines.count+5)
-                XCTAssertTrue(read.lines.contains { $0.a == .init(8,0,0) && $0.b == .init(10,2,0) })
-                let erased = try d.replay(History(done:[first,try Edit(id:first.id,command:"ERASE")]))
-                let copy = try await Library.shared.export(item,scene:erased,target:ext)
-                XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
+            let output = try await Library.shared.export(item,scene:result,target:ext)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
+            defer { try? FileManager.default.removeItem(at:file) }
+            try output.bytes.write(to:file)
+            let read = try Drawing.load(file)
+            XCTAssertEqual(read.polylines.count,d.polylines.count+2)
+            XCTAssertEqual(read.lines.count,d.lines.count+5)
+            XCTAssertTrue(read.lines.contains { $0.a == .init(8,0,0) && $0.b == .init(10,2,0) })
+            for part in split {
+                XCTAssertTrue(read.polylines.values.contains {
+                    $0.layer == part.layer && $0.closed == part.closed && $0.vertices == part.vertices
+                })
             }
+            let erased = try d.replay(History(done:[first,try Edit(id:first.id,command:"ERASE")]))
+            let copy = try await Library.shared.export(item,scene:erased,target:ext)
+            XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
         }
     }
 
