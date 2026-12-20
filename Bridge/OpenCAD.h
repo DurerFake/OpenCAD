@@ -13,12 +13,14 @@ typedef struct { double x,y,bulge,start,end; } OCVertexData;
 typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 existing INSERT
+    // INSERT uses parent for the referenced definition, a.xy for local
+    // translation and b.xy for the rotated/scaled local X unit vector.
     OCPoint a,b;
     double radius,start,end;
     const OCVertexData *vertices;
     unsigned vertex_count,closed;
-    uint64_t target; // Nonzero for existing paths, sorted before all new objects.
+    uint64_t target; // Nonzero for existing paths and inserts, sorted before all new objects.
 } OCAddition;
 // Both append and repack return storage owned by the caller. Release with free().
 int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,

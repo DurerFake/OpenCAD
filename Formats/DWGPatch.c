@@ -475,6 +475,66 @@ static int compare_path(const void *a,const void *b){
     uint64_t x=((const OCAddition*)a)->target,y=((const OCAddition*)b)->target;
     return (x>y)-(x<y);
 }
+// Reposition the unchanged handle stream after variable-width geometry.
+static int finish_entity(uint8_t *record,const uint8_t *old,Dwg_Object *o,size_t pos){
+    uint8_t *p=record+2;
+    size_t tail=(o->size*8-o->bitsize)/8;
+    size_t size=(pos+7)/8+tail;
+    if(size>=32768) return 0;
+    for(unsigned j=0;j<4;j++) put(p,10+8*j,8,(unsigned)(pos>>(8*j)));
+    for(size_t i=0;i<tail;i++) put(p,pos+8*i,8,bits(old,o->bitsize+8*i,8));
+    for(size_t i=pos+tail*8;i<size*8;i++) put(p,i,1,1);
+    record[0]=(uint8_t)size;
+    record[1]=(uint8_t)(size>>8);
+    write_crc(record,size+2,0);
+    o->bitsize=(unsigned)pos;
+    o->size=(unsigned)size;
+    return 1;
+}
+
+// A model instance or a shared nested reference. Reuse the source Z
+// parameters. A non-uniform scale followed by rotation can require shear.
+static int replace_insert(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a,int model){
+    if(o->fixedtype!=DWG_TYPE_INSERT || o->size<12 || o->bitsize>o->size*8 ||
+       o->bitsize!=o->hdlpos || o->common_size+10>=o->bitsize || bits(old,0,10)!=0x107) return 0;
+    const Dwg_Object_Entity *e=o->tio.entity;
+    if(!e || e->num_reactors || e->num_eed || e->entmode!=(model?2:0) ||
+       (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
+    const Dwg_Entity_INSERT *r=e->tio.INSERT;
+    if(!r || r->has_attribs || !r->block_header || !a->parent ||
+       r->block_header->absolute_ref!=a->parent || r->extrusion.x || r->extrusion.y ||
+       r->extrusion.z!=1 || !r->scale.z || !isfinite(r->scale.z) || !isfinite(r->ins_pt.z)) return 0;
+    double c=cos(r->rotation),s=sin(r->rotation);
+    double xx=c*r->scale.x,xy=s*r->scale.x,yx=-s*r->scale.y,yy=c*r->scale.y;
+    double px=r->ins_pt.x+xx*a->a.x+yx*a->a.y,py=r->ins_pt.y+xy*a->a.x+yy*a->a.y;
+    double u=a->b.x,v=a->b.y;
+    double ax=xx*u+yx*v,ay=xy*u+yy*v,bx=yx*u-xx*v,by=yy*u-xy*v;
+    double sx=copysign(hypot(ax,ay),r->scale.x),sy=copysign(hypot(bx,by),r->scale.y);
+    if(!isfinite(px) || !isfinite(py) || !isfinite(sx) || !isfinite(sy) || !sx || !sy ||
+       hypot(ax/sx-by/sy,ay/sx+bx/sy)>1e-12) return 0;
+    double angle=atan2(ay/sx,ax/sx);
+    uint8_t *p=record+2;
+    size_t pos=10+o->common_size;
+    emit_bd(p,&pos,px);
+    emit_bd(p,&pos,py);
+    emit_bd(p,&pos,r->ins_pt.z);
+    if(sx==1 && sy==1 && r->scale.z==1) emit(p,&pos,2,3);
+    else {
+        emit(p,&pos,2,0);
+        emit_double(p,&pos,sx);
+        emit(p,&pos,2,3);
+        emit_double(p,&pos,sy);
+        emit(p,&pos,2,3);
+        emit_double(p,&pos,r->scale.z);
+    }
+    emit_bd(p,&pos,angle);
+    emit_bd(p,&pos,0);
+    emit_bd(p,&pos,0);
+    emit_bd(p,&pos,1);
+    emit(p,&pos,1,0);
+    return finish_entity(record,old,o,pos);
+}
+
 // Preserve common properties, the original object ID and the complete
 // handle stream. Its bit alignment may change as vertices are inserted.
 static int replace_path(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
@@ -489,18 +549,7 @@ static int replace_path(uint8_t *record,const uint8_t *old,Dwg_Object *o,const O
     size_t pos=10+o->common_size;
     uint8_t *p=record+2;
     if(!path_data(p,&pos,a,path->flag&256)) return 0;
-    size_t tail=(o->size*8-o->bitsize)/8;
-    size_t size=(pos+7)/8+tail;
-    if(size>=32768) return 0;
-    for(unsigned j=0;j<4;j++) put(p,10+8*j,8,(unsigned)(pos>>(8*j)));
-    for(size_t i=0;i<tail;i++) put(p,pos+8*i,8,bits(old,o->bitsize+8*i,8));
-    for(size_t i=pos+tail*8;i<size*8;i++) put(p,i,1,1);
-    record[0]=(uint8_t)size;
-    record[1]=(uint8_t)(size>>8);
-    write_crc(record,size+2,0);
-    o->bitsize=(unsigned)pos;
-    o->size=(unsigned)size;
-    return 1;
+    return finish_entity(record,old,o,pos);
 }
 
 // A full ARC with four-byte handles fits in 96 bytes including CRC.
@@ -595,7 +644,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     size_t path_count=0,vertex_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || added[i].kind!=3 || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind!=3 && added[i].kind!=4) || (i && added[i-1].target>=added[i].target)) return 1;
             path_count++;
         }
         if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
@@ -696,8 +745,10 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         const OCAddition *shape=path_count?bsearch(&pk,paths,path_count,sizeof *paths,compare_path):NULL;
         Dwg_Object local=*o;
         if(shape){
-            if(!records[i].model || curve || line ||
-               !replace_path(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
+            if(curve || line) goto done;
+            if(shape->kind==4){
+                if(!replace_insert(candidate+pos,bytes+cursor+2,&local,shape,records[i].model)) goto done;
+            } else if(!records[i].model || !replace_path(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
             paths_found++;
         } else if(curve || line){
             if(!records[i].model || (curve && line) || ++found>count+curve_count) goto done;

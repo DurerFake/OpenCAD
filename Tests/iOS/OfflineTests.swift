@@ -1082,6 +1082,39 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try d.targets(bad))
     }
 
+    func testR2000SharedAndSingleInserts() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dwg"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let nested = BlockEdit(definition:0x30,path:nil,member:nil,dx:1,dy:2,degrees:0,scale:1)
+        let single = BlockEdit(definition:0x34,path:[0x39],member:nil,dx:3,dy:4,degrees:90,scale:2)
+        let state = History(done:[Edit(block:nested),Edit(block:single)])
+        let scene = try d.replay(state)
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let (again,check) = try await Library.shared.importFile(temp)
+        XCTAssertEqual(check.blocks.count,4)
+        XCTAssertEqual(check.referencePath(1),[0x39,0x37])
+        XCTAssertEqual(check.referencePath(3),[0x3b,0x37])
+        XCTAssertLessThan(simd_distance(check.lines[0].a,.init(4,4,0)),1e-9)
+        XCTAssertLessThan(simd_distance(check.lines[0].b,.init(4,-8,0)),1e-9)
+        XCTAssertLessThan(simd_distance(check.lines[1].a,scene.lines[1].a),1e-9)
+        let further = BlockEdit(definition:0x34,path:nil,member:nil,dx:1,dy:0,degrees:0,scale:0.5)
+        let resized = try check.replay(History(done:[Edit(block:further)]))
+        let second = try await Library.shared.export(again,scene:resized,target:"dwg")
+        try second.bytes.write(to:temp)
+        let final = try Drawing.load(temp)
+        XCTAssertLessThan(simd_distance(final.lines[1].b,resized.lines[1].b),1e-9)
+        let split = BlockEdit(definition:0x30,path:[0x39,0x37],member:nil,dx:1,dy:0,degrees:0,scale:1)
+        let local = try d.replay(History(done:[Edit(block:split)]))
+        do {
+            _ = try await Library.shared.export(item,scene:local,target:"dwg")
+            XCTFail("Nested instance overrides must not silently change other occurrences")
+        } catch is CADFailure {}
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testSharedAndPrivateDefinitionExport() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dxf"))
         let (item,d) = try await Library.shared.importFile(url)

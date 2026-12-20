@@ -18,6 +18,29 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc==4 && !strcmp(argv[1],"--inserts")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCAddition edits[]={
+            {.kind=4,.parent=0x30,.a={1,2},.b={1,0},.target=0x37},
+            {.kind=4,.parent=0x34,.a={3,4},.b={0,2},.target=0x39}
+        };
+        edits[0].b.y=1;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,edits,2,&seed,&output,&length));
+        assert(!output && !length);
+        edits[0].b.y=0;
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,edits,2,&seed,&output,&length);
+        printf("INSERT status %d, %zu bytes\n",status,length);
+        fflush(stdout);
+        assert(!status && output);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        free(output);
+        free(input);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--paths")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

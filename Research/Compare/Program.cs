@@ -5,6 +5,25 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if (args.Length == 3 && args[0] == "--verify-inserts")
+{
+    var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    var after = DwgReader.Read(args[2]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    var left = after[0x39];
+    var right = after[0x3b];
+    var nested = left.Block.Entities.OfType<Insert>().Single();
+    if (before.Count != 2 || after.Count != 2 || left.Block.Handle != 0x34 ||
+        right.Block.Handle != left.Block.Handle || left.Layer.Name != "Doors" ||
+        !right.InsertPoint.Equals(before[0x3b].InsertPoint) || right.Rotation != before[0x3b].Rotation ||
+        left.InsertPoint.X != 6 || left.InsertPoint.Y != 8 || left.XScale != 2 || left.YScale != 2 ||
+        left.ZScale != 1 || Math.Abs(left.Rotation-Math.PI) > 1e-10 ||
+        nested.Handle != 0x37 || nested.Block.Handle != 0x30 ||
+        Math.Abs(nested.InsertPoint.X-2) > 1e-10 || nested.InsertPoint.Y != 3 ||
+        nested.XScale != 2 || nested.YScale != 1 || nested.Block.Entities.OfType<Line>().Single().Handle != 0x33)
+        throw new InvalidDataException("Incorrect INSERT transform or definition");
+    Console.WriteLine("ACadSharp verified nested INSERT transforms, sharing, layer and handles");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-paths")
 {
     var before = DwgReader.Read(args[1]).Entities.ToDictionary(e => e.Handle);

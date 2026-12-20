@@ -48,6 +48,7 @@ struct Home: View {
                         sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
                         sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")
                         sample("Bearings","dxf","图块圆弧与椭圆测量","circle.dashed")
+                        sample("Nested","dwg","R2000 图块变换","square.stack.3d.up")
                         sample("Nested","dxf","嵌套图块","square.stack.3d.up")
                         sample("Mesh","dxf","三维网格","cube")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")

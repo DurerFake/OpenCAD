@@ -1,4 +1,5 @@
 import Foundation
+import simd
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -163,6 +164,7 @@ extension Library {
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
+        var dwgTransforms = [UInt64:simd_double3x3]()
         var definitions = DXFDefinitions()
         var inserts = [UInt64:BlockInstance]()
         var changed: [UInt64:Segment] = [:]
@@ -221,8 +223,22 @@ extension Library {
                 continue
             }
             if let change = edit.blockEdit {
-                guard ext == "dxf" else { throw DXFInsert.invalid }
                 let targets = try scene.targets(change)
+                if ext == "dwg" {
+                    let delta = try change.matrix()
+                    var visited = Set<UInt64>()
+                    for i in targets {
+                        let node = scene.blocks[i]
+                        guard change.member == nil, node.parent == nil || change.path == nil else {
+                            throw CADFailure(reason:"DWG 暂不支持单独拆分嵌套定义或修改块内直线，已保留本机修改。")
+                        }
+                        // Multiple occurrences of a nested INSERT share one record.
+                        guard visited.insert(node.reference).inserted else { continue }
+                        inserts[node.reference] = node
+                        dwgTransforms[node.reference] = delta * (dwgTransforms[node.reference] ?? matrix_identity_double3x3)
+                    }
+                    continue
+                }
                 try definitions.add(change,targets:targets,scene:scene)
                 for i in targets where change.member == nil {
                     let node = scene.blocks[i]
@@ -277,7 +293,7 @@ extension Library {
         }
         let blockChanges = !inserts.isEmpty || definitions.active
         if blockChanges {
-            guard ext == "dxf", scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFInsert.invalid }
+            guard scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFInsert.invalid }
         }
         let newPaths = scene.polylines.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newArcs = scene.arcs.filter { created.contains($0.key) || parents[$0.key] != nil }
@@ -290,8 +306,8 @@ extension Library {
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
-            guard scene.omissions.isEmpty, additions.count + shapes.count <= 10000 else {
-                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线合计不超过 10,000 个。")
+            guard scene.omissions.isEmpty, additions.count + shapes.count + dwgTransforms.count <= 10000 else {
+                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线、图块引用合计不超过 10,000 个。")
             }
             var buffers = [UnsafeMutablePointer<OCVertexData>]()
             defer { for buffer in buffers { buffer.deallocate() } }
@@ -324,6 +340,17 @@ extension Library {
                 entry.target = shape.id
                 entries.append(entry)
             }
+            for (id,matrix) in dwgTransforms {
+                guard let node = inserts[id] else { throw unsupported }
+                var entry = OCAddition()
+                entry.kind = 4
+                entry.target = id
+                entry.parent = node.definition
+                entry.a = OCPoint(x:matrix.columns.2.x,y:matrix.columns.2.y,z:0)
+                entry.b = OCPoint(x:matrix.columns.0.x,y:matrix.columns.0.y,z:0)
+                entries.append(entry)
+            }
+            entries.sort { $0.target < $1.target }
             for line in additions {
                 guard line.block == nil, line.rgb == nil, !line.layer.utf8.contains(0),
                       let name = strdup(line.layer) else { throw unsupported }
