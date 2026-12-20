@@ -153,7 +153,7 @@ extension Camera {
             }
         }
         if snap == .endpoint || snap == .midpoint {
-            let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"]
+            let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_MESH","POLYLINE_PFACE","POLYLINE_3D","POLYLINE_2D","SOLID"]
             func vertices(_ shape: Polyline,_ range: Range<Int>) {
                 guard !hidden.contains(shape.layer) else { return }
                 for i in range {

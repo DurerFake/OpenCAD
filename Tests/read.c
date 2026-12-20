@@ -98,7 +98,17 @@ static void block(void *ctx,int enter,uint64_t ref,uint64_t def,OCPoint p,OCPoin
     }
 }
 static int faces,chinese;
-static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) { ++faces; }
+static double bracket,wall,fold;
+static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) {
+    ++faces;
+    if(strstr((const char*)ctx,"Facets.")){
+        OCPoint points[]={a,b,c};
+        double area=oc_planar_area(points,3);
+        if(!strcmp(layer,"Bracket")) bracket+=area;
+        if(!strcmp(layer,"Wall")) wall+=area;
+        if(!strcmp(layer,"Fold")) fold+=area;
+    }
+}
 static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag,int codepage) {
     if(strstr((const char*)ctx,"Attributes.")){
         const char *values[]={"P-101","Pump","P-102","Pump","P-201","Pump"};
@@ -175,6 +185,7 @@ int main(int argc,char **argv){
     for(int i=1;i<argc;i++){
         segments=unsupported=labels=studio=nested=0;
         faces=chinese=0;
+        bracket=wall=fold=0;
         depth=leaves=0;
         vertices=closedVertices=0;
         fills=0;
@@ -185,6 +196,12 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==13 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
+        if(strstr(argv[i],"Facets.")){
+            printf("Mesh areas %g %g %g\n",bracket,wall,fold);
+            assert(faces==11 && segments==17 && !unsupported && code==0);
+            assert(fabs(bracket-120)<1e-8 && fabs(wall-100)<1e-8 && fabs(fold-42)<1e-8);
+        }
+        if(strstr(argv[i],"Classic.")) assert(faces==15 && segments==23 && !unsupported && code==0);
         if(strstr(argv[i],"Surfaces.")) assert(faces==4 && vertices==2 && !unsupported && code==0);
         if(strstr(argv[i],"Tiles.")) assert(fills==6 && segments==3 && !unsupported && code==0);
         if(strstr(argv[i],"Profiles.")) assert(fills==4 && !unsupported && code==0);

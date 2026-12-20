@@ -46,6 +46,7 @@ typedef struct {
     size_t attribute_count;
     const void *tag;
     int codepage;
+    unsigned mesh_budget;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -124,6 +125,7 @@ static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
     arc(s,c,hypot(a.x-c.x,a.y-c.y),atan2(a.y-c.y,a.x-c.x),4*atan(k));
     s->kind=saved;
 }
+#include "Surface.inc"
 #include "HatchEdges.inc"
 static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
     if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
@@ -451,6 +453,10 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if(e->tio.POLYLINE_3D->flag&1) line(s,last,first);
         return;
     }
+    case DWG_TYPE_POLYLINE_MESH:
+    case DWG_TYPE_POLYLINE_PFACE:
+        if(!legacy_mesh(s,o)) s->visit(s->context,s->id,"POLYLINE MESH (partial)",s->layer,NULL,NULL);
+        return;
     case DWG_TYPE_MESH: {
         Dwg_Entity_MESH *p=e->tio.MESH;
         if(!p || !p->vertex || !p->num_vertex || !p->faces || !p->num_faces ||
@@ -467,10 +473,12 @@ static void geometry(Sink *s, Dwg_Object *o) {
             if(!valid){ partial=1; continue; }
             for(unsigned i=0;i<n && s->remaining;i++)
                 line(s,POINT(p->vertex[indices[i]]),POINT(p->vertex[indices[(i+1)%n]]));
-            if(n<=4) {
-                triangle(s,POINT(p->vertex[indices[0]]),POINT(p->vertex[indices[1]]),POINT(p->vertex[indices[2]]));
-                if(n==4) triangle(s,POINT(p->vertex[indices[0]]),POINT(p->vertex[indices[2]]),POINT(p->vertex[indices[3]]));
-            } else partial=1;
+            if(n>2048){ partial=1; continue; }
+            OCPoint local[4],*face=n<=4?local:malloc(n*sizeof *face);
+            if(!face){ partial=1; continue; }
+            for(unsigned i=0;i<n;i++) face[i]=(OCPoint)POINT(p->vertex[indices[i]]);
+            if(!mesh_face(s,face,n)) partial=1;
+            if(face!=local) free(face);
         }
         if(partial || p->num_subdiv_vertex>0) s->visit(s->context,s->id,"MESH (partial)",s->layer,NULL,NULL);
         return;
@@ -545,6 +553,7 @@ int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, O
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
             d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill,style,0xffffff,0xffffff};
+    s.mesh_budget=32000000;
     s.codepage=d->header.from_version<R_2007?d->header.codepage:0;
     s.circle=circle;
     s.curve=curve;
@@ -741,4 +750,5 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
         }
         sink->remaining=s.remaining;
         sink->objects=s.objects;
+        sink->mesh_budget=s.mesh_budget;
 }

@@ -2240,6 +2240,70 @@ final class OfflineTests: XCTestCase {
         XCTAssertTrue(plan.omissions.isEmpty)
     }
 
+    func testConcaveAndVerticalMeshFaces() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Facets",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertTrue(d.omissions.isEmpty)
+        XCTAssertEqual(d.lines.count,17)
+        XCTAssertEqual(d.faces.count,11)
+        for (layer,expected) in [("Bracket",120.0),("Wall",100.0),("Fold",42.0)] {
+            var area = 0.0
+            for face in d.faces where face.layer == layer {
+                let normal = simd_cross(face.b-face.a,face.c-face.a)
+                area += simd_length(normal)*0.5
+                if layer == "Bracket" {
+                    XCTAssertGreaterThan(normal.z,0)
+                    let centroid = (face.a+face.b+face.c)/3
+                    XCTAssertFalse(centroid.x > 4 && centroid.x < 8 && centroid.y > 4)
+                }
+            }
+            XCTAssertEqual(area,expected,accuracy:1e-8)
+        }
+        let camera = Camera(wireframe:true)
+        let size = CGSize(width:390,height:690)
+        let corner = SIMD3<Double>(8,4,6)
+        let tap = camera.screen(corner,in:d,size:size)
+        XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:[]),corner)
+        let copy = try await Library.shared.export(item,scene:d,target:"dxf")
+        XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
+
+        let text = String(decoding:copy.bytes,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        let broken = text.replacingOccurrences(of:" 90\n8\n 90\n0\n 90\n1\n 90\n2\n",
+                                               with:" 90\n8\n 90\n0\n 90\n2\n 90\n1\n")
+        XCTAssertNotEqual(text,broken)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try Data(broken.utf8).write(to:temp)
+        let partial = try Drawing.load(temp)
+        XCTAssertEqual(partial.lines.count,17)
+        XCTAssertFalse(partial.omissions.isEmpty)
+        XCTAssertEqual(partial.faces.count,5)
+        XCTAssertFalse(partial.faces.contains { $0.layer == "Bracket" })
+    }
+
+    func testLegacyGridAndPolyface() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Classic",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            XCTAssertTrue(d.omissions.isEmpty,"\(d.omissions)")
+            XCTAssertEqual(d.faces.filter { $0.layer == "Shell" }.count,3)
+            XCTAssertEqual(d.faces.filter { $0.layer == "Grid" }.count,12)
+            XCTAssertEqual(d.lines.filter { $0.layer == "Grid" }.count,17)
+            let shell = d.lines.filter { $0.layer == "Shell" }
+            XCTAssertEqual(shell.count,6)
+            XCTAssertFalse(shell.contains { $0.a == SIMD3<Double>(0,8,4) && $0.b == SIMD3<Double>(10,8,4) })
+            let peak = SIMD3<Double>(5,12,2)
+            XCTAssertTrue(shell.contains { $0.a == peak || $0.b == peak })
+            let size = CGSize(width:390,height:690)
+            let camera = Camera().fitted(d,hidden:[],size:size)
+            let tap = camera.screen(peak,in:d,size:size)
+            XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:[]),peak)
+            XCTAssertNil(camera.nearest(tap,in:d,size:size,hidden:["Shell"]))
+            let copy = try await Library.shared.export(item,scene:d,target:ext)
+            XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
+        }
+    }
+
     func testBlockAndMesh() async throws {
         let bundle = Bundle(for:Self.self)
         let nestedURL = try XCTUnwrap(bundle.url(forResource:"Nested",withExtension:"dxf"))
