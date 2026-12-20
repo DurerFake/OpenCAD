@@ -63,4 +63,17 @@ for style, rows in [("solid", 0), ("gradient", 0), ("lines", 1), ("grid", 2), ("
             assert h.gradient.color2 == (68, 85, 102)
         else:
             assert h.gradient is None
-print("ezdxf verified eight copies including re-edited linked boundaries, bulges, reactors and five hatch styles")
+doc, profiles = read("profiles", 4)
+source = ezdxf.readfile(Path(__file__).resolve().parents[1] / "Fixtures" / "Profiles.dxf")
+for h in profiles:
+    before = source.entitydb[h.dxf.handle]
+    assert len(before.paths) == len(h.paths)
+    assert isclose(h.gradient.rotation, 32)
+    assert h.gradient.color2 == (51, 221, 170)
+    for old, new in zip(before.paths, h.paths):
+        assert old.path_type_flags == new.path_type_flags
+        assert len(old.edges) == len(new.edges)
+        for left, right in zip(old.edges, new.edges):
+            assert type(left) is type(right)
+            assert vars(left) == vars(right), h.dxf.layer
+print("ezdxf verified nine copies including curve records, linked boundaries, bulges, reactors and five hatch styles")

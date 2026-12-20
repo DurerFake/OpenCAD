@@ -870,6 +870,54 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try DXFPolyline.patch(Data(unlinked.utf8),shapes:[hole.id:hole],fills:[original]))
     }
 
+    func testCurvedHatchProfiles() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Profiles",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            XCTAssertTrue(d.omissions.isEmpty)
+            XCTAssertEqual(d.hatches.count,4)
+            let expected: [String:Double] = [
+                "Rotor":787.5 * Double.pi, "Slot":720 + 225 * Double.pi,
+                "Sector":75 * (Double.pi - atan2(4.0,3.0)), "Spline":1040.0/3
+            ]
+            var history = History()
+            for fill in d.hatches {
+                XCTAssertEqual(fill.area,try XCTUnwrap(expected[fill.layer]),accuracy:0.15)
+                XCTAssertFalse(fill.triangles.isEmpty)
+                let src = try XCTUnwrap(fill.original)
+                var spec = src.spec
+                spec.style = .gradient
+                spec.angle = 32
+                spec.firstRGB = 0x153867
+                spec.lastRGB = 0x33ddaa
+                history.done.append(Edit(hatch:HatchChange(boundary:src.id,spec:spec)))
+            }
+            let scene = try d.replay(history)
+            XCTAssertEqual(scene.hatches.map { $0.area },d.hatches.map { $0.area })
+            let original = try Data(contentsOf:url)
+            if ext == "dwg" {
+                do {
+                    _ = try await Library.shared.export(item,scene:scene,target:ext)
+                    XCTFail("Unsupported DWG fill edit")
+                } catch is CADFailure {}
+            } else {
+                let copy = try await Library.shared.export(item,scene:scene,target:ext)
+                try storeHatchProbe(copy.bytes,"profiles")
+                let raw = String(decoding:original,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+                let broken = raw.replacingOccurrences(of:" 11\n72.0\n 21\n15.0\n",with:" 11\n71.0\n 21\n15.0\n")
+                XCTAssertNotEqual(raw,broken)
+                let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+                defer { try? FileManager.default.removeItem(at:temp) }
+                try Data(broken.utf8).write(to:temp)
+                let partial = try Drawing.load(temp)
+                XCTAssertEqual(partial.hatches.count,3)
+                XCTAssertFalse(partial.hatches.contains { $0.layer == "Slot" })
+                XCTAssertFalse(partial.omissions.isEmpty)
+            }
+            XCTAssertEqual(try Data(contentsOf:item.url),original)
+        }
+    }
+
     func testHatchClippingAndDashes() throws {
         let outer = try Polyline.parse("PLINE 0,0 10,0 10,10 0,10 C",layer:"A")
         let hole = try Polyline.parse("PLINE 2,2 8,2 8,8 2,8 C",layer:"A")

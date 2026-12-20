@@ -25,6 +25,28 @@ static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigne
 static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
+    if(strstr((const char*)ctx,"Profiles.")){
+        double area=0, pi=acos(-1);
+        unsigned first=0;
+        for(unsigned i=0;i<h->vertices;i++){
+            const OCHatchVertex *a=h->points+i;
+            unsigned next=i+1;
+            if(next==h->vertices || h->points[next].loop!=a->loop){
+                next=first;
+                first=i+1;
+            }
+            const OCHatchVertex *b=h->points+next;
+            area+=0.5*(a->x*b->y-b->x*a->y);
+        }
+        printf("%s signed area %.8g\n",layer,area);
+        if(!strcmp(layer,"Rotor")) assert(fabs(area-pi*(900-112.5))<0.15);
+        else if(!strcmp(layer,"Slot")) assert(fabs(area+720+225*pi)<0.05);
+        else if(!strcmp(layer,"Sector")) assert(fabs(area-75*(pi-atan2(4,3)))<0.02);
+        else {
+            assert(!strcmp(layer,"Spline"));
+            assert(fabs(area+40*26.0/3)<0.05);
+        }
+    }
     if(strstr((const char*)ctx,"Hatch.dxf")){
         if(!strcmp(layer,"Ring")) assert(h->vertices==8 && h->points[4].loop==1 && !h->rows);
         else if(!strcmp(layer,"Pattern")) assert(h->rows==1 && fabs(h->pattern->angle-acos(-1)/4)<1e-8);
@@ -146,6 +168,7 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==13 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
+        if(strstr(argv[i],"Profiles.")) assert(fills==4 && !unsupported && code==0);
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
         if(strstr(argv[i],"Dimensions.")) assert(dimensionEdges==28 && dimensionLabels==7 && faces==5 && !unsupported);
         if(strstr(argv[i],"Layers.")) assert(unusedLayer && styles==11 && segments==9 && !unsupported);

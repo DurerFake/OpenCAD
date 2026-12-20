@@ -52,6 +52,8 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Bearings.dwg Fixtures/Bearings.dxf
 Confirm-OpenCADStep
+& .build/read.exe Fixtures/Profiles.dxf Fixtures/Profiles.dwg
+Confirm-OpenCADStep
 & .build/read.exe Fixtures/Bearings.dxf .build/Bearings.dwg Fixtures/Attributes.dxf Fixtures/Attributes.dwg
 Confirm-OpenCADStep
 & "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Layers.dwg Fixtures/Layers.dxf

@@ -124,28 +124,11 @@ static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
     arc(s,c,hypot(a.x-c.x,a.y-c.y),atan2(a.y-c.y,a.x-c.x),4*atan(k));
     s->kind=saved;
 }
+#include "HatchEdges.inc"
 static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
     if(!p || !s->hatch || s->depth || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
        !p->num_paths || p->num_paths>512 || p->num_deflines>128 ||
        (p->num_deflines && !p->deflines) || (!p->is_solid_fill && !p->is_gradient_fill && !p->num_deflines)) return 0;
-    unsigned total=0;
-    for(unsigned i=0;i<p->num_paths;i++){
-        Dwg_HATCH_Path *path=p->paths+i;
-        unsigned n=path->num_segs_or_paths;
-        if(n<2 || n>20000-total || (path->flag&32)) return 0;
-        if(path->flag&2){
-            if(!path->closed || !path->polyline_paths) return 0;
-        } else {
-            if(!path->segs) return 0;
-            for(unsigned j=0;j<n;j++){
-                Dwg_HATCH_PathSeg *a=path->segs+j,*b=path->segs+(j+1)%n;
-                if(a->curve_type!=1 || b->curve_type!=1 ||
-                   hypot(a->second_endpoint.x-b->first_endpoint.x,a->second_endpoint.y-b->first_endpoint.y)>1e-8) return 0;
-            }
-        }
-        total+=n;
-    }
-    if(total>s->remaining) { s->remaining=0; return 0; }
     OCHatchRow rows[128];
     for(unsigned i=0;i<p->num_deflines;i++){
         Dwg_HATCH_DefLine *line=p->deflines+i;
@@ -153,25 +136,14 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
         rows[i]=(OCHatchRow){line->angle,line->pt0.x,line->pt0.y,line->offset.x,line->offset.y,
                              line->num_dashes,line->dashes};
     }
-    OCHatchVertex *points=calloc(total,sizeof *points);
-    if(!points) return 0;
-    unsigned k=0;
-    for(unsigned i=0;i<p->num_paths;i++){
-        Dwg_HATCH_Path *path=p->paths+i;
-        uint64_t boundary=0;
-        if(p->is_associative && path->num_boundary_handles==1 &&
-           path->boundary_handles && path->boundary_handles[0])
-            boundary=path->boundary_handles[0]->absolute_ref;
-        for(unsigned j=0;j<path->num_segs_or_paths;j++){
-            if(path->flag&2){
-                Dwg_HATCH_PolylinePath *v=path->polyline_paths+j;
-                points[k++]=(OCHatchVertex){v->point.x,v->point.y,v->bulge,i,boundary};
-            } else {
-                Dwg_HATCH_PathSeg *v=path->segs+j;
-                points[k++]=(OCHatchVertex){v->first_endpoint.x,v->first_endpoint.y,0,i,boundary};
-            }
-        }
+    HatchContour contour={0};
+    if(!hatch_contours(&contour,p) || contour.count>s->remaining) {
+        if(contour.count>s->remaining) s->remaining=0;
+        free(contour.v);
+        return 0;
     }
+    unsigned total=contour.count;
+    OCHatchVertex *points=contour.v;
     OCHatch value={p->elevation,p->gradient_angle,p->is_gradient_fill,total,p->num_deflines,points,rows};
     if(p->is_gradient_fill && !p->single_color_gradient && p->num_colors==2 && p->colors){
         int first=p->colors[0].shift_value>p->colors[1].shift_value;
