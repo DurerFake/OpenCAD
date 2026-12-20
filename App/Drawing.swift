@@ -66,6 +66,7 @@ final class Drawing {
     private var ambiguousPolylines = Set<UInt64>()
     var baseLabels: [CADLabel] = []
     var baseFaces: [Face] = []
+    var originalBlocks: [BlockInstance]?
     var blocks: [BlockInstance] = []
     private var activeBlock: Int?
     var history = History()

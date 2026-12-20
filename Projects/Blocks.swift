@@ -4,7 +4,8 @@ import simd
 struct BlockInstance {
     let parent: Int?
     let reference, definition: UInt64
-    let basis: simd_double3x3
+    var basis: simd_double3x3
+    var memberBasis: simd_double3x3?
     var layer = "0"
 }
 
@@ -65,7 +66,7 @@ extension Drawing {
         for change in changes {
             let m = try change.matrix()
             for i in try targets(change) {
-                let basis = blocks[i].basis
+                let basis = change.member == nil ? blocks[i].basis : (blocks[i].memberBasis ?? blocks[i].basis)
                 guard basis.determinant.isFinite, abs(basis.determinant) > 1e-15 else { throw invalid }
                 let delta = basis * m * basis.inverse
                 if let id = change.member {
@@ -81,6 +82,23 @@ extension Drawing {
             let parent = instance.parent.flatMap { transforms[$0] }
             if parent != nil || local[i] != nil {
                 transforms[i] = (parent ?? identity) * (local[i] ?? identity)
+            }
+        }
+        try transformBlocks(transforms,members:members)
+    }
+
+    func transformBlocks(_ transforms: [Int:simd_double3x3],
+                         members: [Int:[UInt64:simd_double3x3]] = [:]) throws {
+        typealias Matrix = simd_double3x3
+        let identity = matrix_identity_double3x3
+        let invalid = CADFailure(reason:"图块坐标、比例或成员引用无效。")
+        // A later edit of the same node composes on the left. Its members
+        // and descendants instead inherit the entire node transform.
+        for (i,m) in transforms {
+            let old = blocks[i]
+            blocks[i].memberBasis = m * (old.memberBasis ?? old.basis)
+            if let parent = old.parent, let inherited = transforms[parent] {
+                blocks[i].basis = inherited * old.basis
             }
         }
         func point(_ p: SIMD3<Double>, _ matrix: Matrix) throws -> SIMD3<Double> {

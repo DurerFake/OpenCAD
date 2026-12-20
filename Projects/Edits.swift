@@ -200,16 +200,19 @@ extension Drawing {
         d.polylines = basePolylines
         d.history = next
         d.layers = layers
-        d.blocks = blocks
+        d.originalBlocks = originalBlocks ?? blocks
+        d.blocks = originalBlocks ?? blocks
         d.baseLabels = baseLabels
         d.baseFaces = baseFaces
         d.labels = baseLabels
         d.faces = blocks.isEmpty ? faces : baseFaces
         d.omissions = omissions
         d.warning = warning
-        try d.applyBlocks(next.done.compactMap { $0.blockEdit })
-        for edit in next.done where edit.blockEdit == nil {
-            if let curve = edit.curve {
+        var pending = [BlockEdit]()
+        for edit in next.done {
+            if let change = edit.blockEdit {
+                pending.append(change)
+            } else if let curve = edit.curve {
                 try curve.apply(to:d)
             } else if let change = edit.properties {
                 try d.applyProperties(change)
@@ -236,10 +239,16 @@ extension Drawing {
                 if pattern.linked { d.patterns[edit.id] = pattern }
                 else {
                     d.patterns.removeValue(forKey:edit.id)
+                    // Freeze ordinary copies at creation, before later instance edits.
+                    if !pending.isEmpty {
+                        try d.applyBlocks(pending)
+                        pending.removeAll()
+                    }
                     try d.materialize(pattern,source:edit.id)
                 }
             } else { try edit.apply(to:&d.lines) }
         }
+        try d.applyBlocks(pending)
         for id in d.patterns.keys.sorted() {
             if let pattern = d.patterns[id] { try d.materialize(pattern,source:id) }
         }

@@ -1072,6 +1072,72 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try d.targets(bad))
     }
 
+    func testNestedBlockArrayLifecycle() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let source = d.arrayObject(d.lines[0])
+        let other = d.arrayObject(d.lines[1])
+        XCTAssertNotEqual(source.id,other.id)
+        XCTAssertEqual(d.arrayEdges([source]).count,1)
+        let root = try XCTUnwrap(source.block)
+        let move = BlockEdit(definition:d.blocks[root].definition,path:[source.id],
+                             member:nil,dx:2,dy:0,degrees:0,scale:1)
+        let spec = try LinePattern(count:2,rows:1,dx:100).prepared(previous:nil)
+        let id = spec.ids[0]
+        var state = History(done:[Edit(source:source.id,pattern:spec),Edit(block:move)])
+        let linked = try d.replay(state)
+        XCTAssertEqual(linked.blocks.count,6)
+        let leaf = try XCTUnwrap(linked.lines.last?.block)
+        XCTAssertEqual(linked.referencePath(leaf),[id,0x37])
+        XCTAssertEqual(linked.owners[id],source.id)
+        XCTAssertEqual(linked.lines.last?.a,linked.lines[0].a + SIMD3<Double>(100,0,0))
+        var split = spec
+        split.linked = false
+        state.done.append(Edit(source:source.id,pattern:split))
+        state.done.append(Edit(block:move))
+        let detached = try linked.replay(state)
+        XCTAssertEqual(detached.lines.last?.a,linked.lines.last?.a)
+        XCTAssertNotEqual(detached.lines[0].a,linked.lines[0].a)
+        XCTAssertNil(detached.owners[id])
+        let shift = BlockEdit(definition:move.definition,path:[id],member:nil,dx:3,dy:0,degrees:0,scale:1)
+        state.done.append(Edit(block:shift))
+        _ = try await Library.shared.save(state,item:item,source:detached)
+        let loaded = try await Library.shared.open(item)
+        XCTAssertEqual(loaded.blocks.count,6)
+        XCTAssertNotEqual(loaded.lines.last?.a,detached.lines.last?.a)
+        XCTAssertEqual(loaded.lines[0].a,detached.lines[0].a)
+        XCTAssertEqual(loaded.lines[1].a,d.lines[1].a)
+        XCTAssertEqual(try loaded.replay(History()).blocks.count,4)
+        do {
+            _ = try await Library.shared.export(item,scene:loaded,target:"dxf")
+            XCTFail("Block copies must preserve INSERT structure")
+        } catch is CADFailure {}
+    }
+
+    func testBlockArrayRotatesTextFacesAndEdges() throws {
+        let d = Drawing()
+        d.blocks = [BlockInstance(parent:nil,reference:10,definition:11,
+            basis:.init(columns:(.init(1,0,0),.init(0,1,0),.init(3,4,1))))]
+        d.base = [Segment(id:12,layer:"A",kind:"BLOCK_LINE",a:.init(3,4,0),b:.init(4,4,0),block:0),
+                  Segment(id:13,layer:"A",kind:"LINE",a:.init(4,4,0),b:.init(5,4,0))]
+        d.baseLabels = [CADLabel(position:.init(4,4,0),layer:"B",text:"door",height:3,angle:0,block:0)]
+        d.baseFaces = [Face(layer:"A",a:.init(3,4,0),b:.init(4,4,0),c:.init(3,5,0),block:0)]
+        var spec = LinePattern(mode:.polar,count:2,sweep:90)
+        spec.additional = [13]
+        spec = try spec.prepared(previous:nil)
+        let edit = Edit(source:10,pattern:spec)
+        let scene = try d.replay(History(done:[edit]))
+        XCTAssertEqual(scene.faces.count,2)
+        XCTAssertEqual(scene.labels.count,2)
+        let label = try XCTUnwrap(scene.labels.last)
+        XCTAssertEqual(label.angle,Double.pi/2,accuracy:1e-8)
+        XCTAssertEqual(label.position.x,-4,accuracy:1e-8)
+        XCTAssertEqual(scene.lines[2].b,scene.lines[3].a)
+        XCTAssertEqual(scene.arrayID(scene.lines[2]),spec.ids[0])
+        scene.layerInfo["B"] = LayerInfo(rgb:0,off:false,frozen:false,locked:true)
+        XCTAssertThrowsError(try scene.checkLayers(edit))
+    }
+
     func testBlockFacesAndLabelsReplay() throws {
         let d = Drawing()
         d.blocks = [BlockInstance(parent:nil,reference:1,definition:2,

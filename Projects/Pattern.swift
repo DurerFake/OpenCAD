@@ -1,10 +1,14 @@
 import Foundation
+import simd
 
 enum PatternMode: String, Codable, CaseIterable {
     case grid = "矩形", polar = "环形", path = "路径"
 }
 
 struct PatternGeometry {
+    var blocks = [BlockInstance]()
+    var faces = [Face]()
+    var labels = [CADLabel]()
     var lines = [Segment]()
     var paths = [UInt64:Polyline]()
     var arcs = [UInt64:CADArc]()
@@ -78,7 +82,7 @@ struct LinePattern: Codable {
               lines.map({ $0.id }) == sources(line.id), sourceIDs.count == lines.count,
               !sourceIDs.contains(0), ids.count == (n-1)*lines.count, ids.count <= 10000,
               Set(ids).count == ids.count, sourceIDs.isDisjoint(with:ids), !ids.contains(0),
-              lines.allSatisfy({ ($0.kind == "LINE" || drawing?.supportsArray($0) == true) && $0.block == nil && $0.a != $0.b &&
+              lines.allSatisfy({ (($0.kind == "LINE" && $0.block == nil) || drawing?.supportsArray($0) == true) && $0.a != $0.b &&
                   $0.a.z == line.a.z && $0.b.z == line.a.z && $0.a.z.isFinite }) else {
             throw CADFailure(reason:"阵列需要同一标高的独立二维图元，且图元编号不能重复。")
         }
@@ -106,6 +110,7 @@ struct LinePattern: Codable {
                 angles.append(atan2(delta.y,delta.x))
             }
         }
+        let trees = try drawing.map { try BlockPattern.collect(lines,in:$0) } ?? [:]
         var result = PatternGeometry()
         var leg = 0
         for i in 1..<n {
@@ -137,7 +142,13 @@ struct LinePattern: Codable {
             }
             for (column,member) in lines.enumerated() {
                 let id = ids[(i-1)*lines.count+column]
-                if var path = drawing?.polylines[member.id] {
+                if let root = member.block, let drawing, let tree = trees[root] {
+                    let t = transform(.zero)
+                    let u = rotate ? c : 1.0
+                    let v = rotate ? s : 0.0
+                    let matrix = simd_double3x3(columns:(.init(u,v,0),.init(-v,u,0),.init(t.x,t.y,1)))
+                    try tree.append(to:&result,from:drawing,id:id,matrix:matrix,limit:limit)
+                } else if var path = drawing?.polylines[member.id] {
                     path.id = id
                     for j in path.vertices.indices {
                         let v = path.vertices[j].point
@@ -172,7 +183,11 @@ struct LinePattern: Codable {
 
 extension Drawing {
     func supportsArray(_ line: Segment) -> Bool {
-        guard line.id != 0, line.block == nil, line.a.z == line.b.z else { return false }
+        guard line.id != 0, line.a.z == line.b.z else { return false }
+        if let i = line.block {
+            return line.kind == "INSERT" && blocks.indices.contains(i) &&
+                blocks[i].parent == nil && blocks[i].reference == line.id
+        }
         switch line.kind {
         case "LINE": return true
         case "CIRCLE": return circles[line.id] != nil
@@ -198,15 +213,23 @@ extension Drawing {
         var matches = [UInt64:Segment]()
         let ids = Set(pattern.ids)
         guard lines.count+pattern.ids.count <= 1000000 else { throw CADFailure(reason:"阵列超出图纸预览容量。") }
-        for line in lines {
-            if ids.contains(line.id) { throw CADFailure(reason:"阵列图元编号冲突。") }
+        var references = Set<UInt64>()
+        for node in blocks where node.parent == nil {
+            if ids.contains(node.reference) || (wanted.contains(node.reference) && !references.insert(node.reference).inserted) {
+                throw CADFailure(reason:"图块实例编号冲突。")
+            }
+        }
+        for edge in lines {
+            guard wanted.contains(arrayID(edge)) || ids.contains(edge.id) else { continue }
+            let line = arrayObject(edge)
+            if ids.contains(edge.id) { throw CADFailure(reason:"阵列图元编号冲突。") }
             if wanted.contains(line.id) {
                 guard supportsArray(line), owners[line.id] == nil,
                       !pattern.linked || arrayRoots[line.id] == nil else {
                     throw CADFailure(reason:"阵列源重复或已属于另一组关联阵列。")
                 }
                 if let prior = matches[line.id] {
-                    guard line.kind != "LINE", prior.kind != "LINE", prior.layer == line.layer,
+                    guard line.block == prior.block, line.kind != "LINE", prior.kind != "LINE", prior.layer == line.layer,
                           prior.rgb == line.rgb, prior.a.z == line.a.z else {
                         throw CADFailure(reason:"无法唯一识别阵列源图元。")
                     }
@@ -218,6 +241,9 @@ extension Drawing {
             throw CADFailure(reason:"阵列源图元缺失。请先解除关联，再删除源对象。")
         }
         let result = try pattern.geometry(of:group,in:self,limit:1000000-lines.count)
+        blocks += result.blocks
+        labels += result.labels
+        faces += result.faces
         lines += result.lines
         for (id,path) in result.paths { polylines[id] = path }
         for (id,arc) in result.arcs { arcs[id] = arc }

@@ -88,7 +88,7 @@ extension Camera {
             let line = d.lines[index]
             guard d.visible(line.layer,block:line.block,hidden:hidden), line.a.z == line.b.z else { continue }
             switch mode {
-            case .array: guard d.supportsArray(line) else { continue }
+            case .array: guard d.supportsArray(d.arrayObject(line)) else { continue }
             case .curve:
                 guard line.block == nil, line.kind == "CIRCLE" || line.kind == "ARC",
                       d.circles[line.id] != nil || d.arcs[line.id] != nil else { continue }
@@ -106,6 +106,6 @@ extension Camera {
             let delta = hypot(a.x+t*dx-point.x,a.y+t*dy-point.y)
             if delta < distance { best = line; distance = delta }
         }
-        return best
+        return mode == .array ? best.map { d.arrayObject($0) } : best
     }
 }

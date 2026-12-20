@@ -42,8 +42,7 @@ extension Drawing {
     func checkLayers(_ edit: Edit) throws {
         guard layerInfo.values.contains(where:{ $0.locked }) else { return }
         let failure = CADFailure(reason:"操作涉及锁定的图层，已保留上次保存的版本。")
-        if let block = edit.blockEdit {
-            let roots = Set(try targets(block))
+        func checkSubtrees(_ roots: Set<Int>) throws {
             var affected = Set<Int>()
             for (i,b) in blocks.enumerated() where roots.contains(i) || (b.parent.map { affected.contains($0) } ?? false) {
                 guard editable(b.layer,block:b.parent) else { throw failure }
@@ -56,6 +55,9 @@ extension Drawing {
             if lines.contains(where:{ protected($0.layer,$0.block) }) ||
                 labels.contains(where:{ protected($0.layer,$0.block) }) ||
                 faces.contains(where:{ protected($0.layer,$0.block) }) { throw failure }
+        }
+        if let block = edit.blockEdit {
+            try checkSubtrees(Set(try targets(block)))
             return
         }
         if let shape = edit.primitive {
@@ -75,6 +77,9 @@ extension Drawing {
         if let pattern = edit.pattern {
             ids.formUnion(pattern.members)
             ids.formUnion(patterns[edit.id]?.members ?? [])
+            try checkSubtrees(Set(blocks.indices.filter {
+                blocks[$0].parent == nil && ids.contains(blocks[$0].reference)
+            }))
         }
         if lines.contains(where:{ ids.contains($0.id) && !editable($0.layer,block:$0.block) }) { throw failure }
     }

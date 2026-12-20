@@ -336,7 +336,7 @@ struct Viewer: View {
                             failure = "所选对象或所属图块位于锁定图层，可查看和测量。"
                             return
                         }
-                        if picking != .array && drawing.owners[picked.id] != nil {
+                        if picking != .array && drawing.owners[drawing.arrayID(picked)] != nil {
                             failure = "这是关联阵列成员。请编辑源图元，或通过“创建或修改阵列”解除关联。"
                             return
                         }
@@ -354,7 +354,7 @@ struct Viewer: View {
                             blockSource = picked
                         } else if picking == .array {
                             let source = drawing.owners[picked.id] ?? drawing.arrayRoots[picked.id] ?? picked.id
-                            patternSource = drawing.lines.first { $0.id == source }
+                            patternSource = drawing.arrayObjects([source])[source]
                         } else if picking != .pair { selected = picked }
                         else if firstLine == nil { firstLine = picked }
                         else if firstLine?.id == picked.id { failure = "请选择另一条直线" }

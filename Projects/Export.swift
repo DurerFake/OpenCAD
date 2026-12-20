@@ -157,6 +157,9 @@ extension Library {
         guard (ext == "dxf" || ext == "dwg"), scene.warning == 0 else {
             throw CADFailure(reason:"文件有解析警告或格式不支持修改导出，已保留本机工作副本。")
         }
+        if let original = scene.originalBlocks, scene.blocks.count != original.count {
+            throw CADFailure(reason:"尚不能安全写入图块阵列，修改保存在本机。")
+        }
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }

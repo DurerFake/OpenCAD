@@ -11,7 +11,7 @@ extension Drawing {
     func arrayEdges(_ group: [Segment]) -> [Segment] {
         let ids = Set(group.map { $0.id })
         if group.allSatisfy({ $0.kind == "LINE" }) { return group }
-        return lines.filter { ids.contains($0.id) && $0.block == nil }
+        return lines.filter { ids.contains(arrayID($0)) }
     }
 }
 
@@ -24,10 +24,12 @@ extension Camera {
         var seen = Set<UInt64>()
         var partial = Set<UInt64>()
         for i in PickIndex.query(drawing.lineIndex,window,count:drawing.lines.count) {
-            let line = drawing.lines[i]
+            let edge = drawing.lines[i]
+            guard drawing.visible(edge.layer,block:edge.block,hidden:hidden) else { continue }
+            let line = drawing.arrayObject(edge)
             guard drawing.arraySource(line,primary:primary,hidden:hidden),
-                  rect.contains(screen(line.a,in:drawing,size:size)),
-                  rect.contains(screen(line.b,in:drawing,size:size)) else { continue }
+                  rect.contains(screen(edge.a,in:drawing,size:size)),
+                  rect.contains(screen(edge.b,in:drawing,size:size)) else { continue }
             if seen.insert(line.id).inserted {
                 selected.append(line)
                 if line.kind != "LINE" { partial.insert(line.id) }
@@ -36,9 +38,11 @@ extension Camera {
         // Other chords may lie outside the spatial query entirely.
         if !partial.isEmpty {
             var outside = Set<UInt64>()
-            for line in drawing.lines where partial.contains(line.id) && !outside.contains(line.id) {
+            for line in drawing.lines {
+                let id = drawing.arrayID(line)
+                guard partial.contains(id), !outside.contains(id) else { continue }
                 if !rect.contains(screen(line.a,in:drawing,size:size)) ||
-                   !rect.contains(screen(line.b,in:drawing,size:size)) { outside.insert(line.id) }
+                   !rect.contains(screen(line.b,in:drawing,size:size)) { outside.insert(id) }
             }
             selected.removeAll { outside.contains($0.id) }
         }
@@ -96,7 +100,7 @@ struct PatternSelection: View {
                                     var path = Path()
                                     path.move(to:view.screen(line.a,in:drawing,size:size))
                                     path.addLine(to:view.screen(line.b,in:drawing,size:size))
-                                    let color: Color = line.id == primary.id ? .orange : .mint
+                                    let color: Color = drawing.arrayID(line) == primary.id ? .orange : .mint
                                     context.stroke(path,with:.color(color),lineWidth:4)
                                 }
                                 if boxing, let drag {
@@ -119,7 +123,7 @@ struct PatternSelection: View {
                         .onTapGesture { point in
                             guard !boxing else { return }
                             guard let line = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:.array) else {
-                                message = "请选择直线、圆、圆弧或多段线"; return
+                                message = "请选择直线、圆、圆弧、多段线或图块"; return
                             }
                             if line.id == primary.id { message = "基准图元决定阵列起点"; return }
                             if let i = group.firstIndex(where:{ $0.id == line.id }) {

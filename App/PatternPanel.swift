@@ -22,10 +22,7 @@ struct PatternPanel: View {
         self.camera = camera
         let ids = previous?.members ?? []
         let wanted = Set(ids)
-        var members = [UInt64:Segment]()
-        if !ids.isEmpty {
-            for line in drawing.lines where wanted.contains(line.id) { members[line.id] = line }
-        }
+        let members = ids.isEmpty ? [:] : drawing.arrayObjects(wanted)
         _group = State(initialValue:[source]+ids.compactMap { members[$0] })
         let defaults = previous ?? LinePattern()
         _spec = State(initialValue:defaults)
@@ -93,7 +90,7 @@ struct PatternPanel: View {
                     Button { selecting = true } label: {
                         Label("点选或框选图元 · 已选 \(group.count) 个",systemImage:"rectangle.dashed")
                     }
-                    Text("支持直线、圆、圆弧和多段线。首选圆以圆心为基点，其余以起点为基点。").font(.caption)
+                    Text("支持直线、圆、圆弧、多段线和同高图块。图块以顶层插入点为基点，圆以圆心为基点，其余以起点为基点。").font(.caption)
                 }
                 parameters
                 switch Result(catching:build) {
@@ -108,7 +105,7 @@ struct PatternPanel: View {
                 case .failure(let error):
                     Text(error.localizedDescription).foregroundStyle(.orange)
                 }
-                Text("关联阵列保存在本机。可将普通阵列导出至部分文本 DXF 和 R2000 DWG。").font(.footnote)
+                Text("图块阵列和关联阵列仅保存在本机。可将普通阵列导出至部分文本 DXF 和 R2000 DWG。").font(.footnote)
             }
             .fullScreenCover(isPresented:$selecting) {
                 PatternSelection(drawing:drawing,hidden:hidden,primary:source,camera:camera,group:group) {
