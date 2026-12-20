@@ -6,9 +6,22 @@ extension PaperMask {
         case .rectangle: return nil
         case .ellipse(let center,let u,let v):
             let c = screen(center), x = screen(center+u), y = screen(center+v)
-            let transform = CGAffineTransform(a:x.x-c.x,b:x.y-c.y,c:y.x-c.x,d:y.y-c.y,tx:c.x,ty:c.y)
-            let disk = Path(ellipseIn:CGRect(x:-1,y:-1,width:2,height:2))
-            return disk.applying(transform)
+            // A transformed system ellipse can flatten differently for hit
+            // tests and clipping. Use a shared screen-space chord tolerance.
+            let dx = SIMD2(Double(x.x-c.x),Double(x.y-c.y))
+            let dy = SIMD2(Double(y.x-c.x),Double(y.y-c.y))
+            let bound = hypot(dx.x,dx.y)+hypot(dy.x,dy.y)
+            let count = Int(min(4096,max(128,ceil(Double.pi*sqrt(bound/0.04)))))
+            var path = Path()
+            for i in 0..<count {
+                let angle = 2*Double.pi*Double(i)/Double(count)
+                let offset = dx*cos(angle)+dy*sin(angle)
+                let point = CGPoint(x:c.x+CGFloat(offset.x),y:c.y+CGFloat(offset.y))
+                if i == 0 { path.move(to:point) }
+                else { path.addLine(to:point) }
+            }
+            path.closeSubpath()
+            return path
         case .polygon(let vertices):
             var path = Path()
             path.addLines(vertices.map(screen))
@@ -26,6 +39,7 @@ struct TextOverlay: View {
     var body: some View {
         Canvas { context,size in
             let scale = Double(min(size.width,size.height))*0.86*camera.zoom/drawing.extent
+            var borders = [UInt64:Path]()
             for label in drawing.labels where drawing.visible(label.layer,block:label.block,hidden:hidden) {
                 let p = camera.screen(label.position,in:drawing,size:size)
                 let match = !query.isEmpty && label.text.localizedCaseInsensitiveContains(query)
@@ -37,8 +51,11 @@ struct TextOverlay: View {
                     }
                     let a = screen(clip.low), b = screen(clip.high)
                     local.clip(to:Path(CGRect(x:a.x,y:b.y,width:b.x-a.x,height:a.y-b.y)))
-                    if let border = clip.border(screen) {
-                        local.clip(to:border,style:FillStyle(eoFill:true))
+                    if clip.handle != 0 {
+                        if borders[clip.handle] == nil { borders[clip.handle] = clip.border(screen) }
+                        if let border = borders[clip.handle] {
+                            local.clip(to:border,style:FillStyle(eoFill:true))
+                        }
                     }
                 }
                 local.translateBy(x:p.x,y:p.y)

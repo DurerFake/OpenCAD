@@ -34,7 +34,8 @@ final class OfflineTests: XCTestCase {
             for y in stride(from:16.125,through:54.125,by:2) {
                 for x in stride(from:vp.center.x-19.25,through:vp.center.x+19,by:2) {
                     let p = CGPoint(x:2*x+4,y:300-2*y)
-                    XCTAssertEqual(border.contains(p,eoFill:true),mask.contains(.init(x,y)))
+                    XCTAssertEqual(border.contains(p,eoFill:true),mask.contains(.init(x,y)),
+                                   "Clip \(mask.handle) at \(x),\(y)")
                 }
             }
             XCTAssertNil(PaperMask(vp,handle:UInt64.max,page:page))

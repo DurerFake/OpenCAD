@@ -8,10 +8,12 @@ struct PaperMask: Equatable {
         case ellipse(center: V,u: V,v: V)
         case polygon([V])
     }
+    let handle: UInt64
     let low, high: V
     let boundary: Boundary
 
     init?(_ vp: PaperProjection,handle: UInt64,page: Drawing) {
+        self.handle = handle
         low = vp.center-vp.half
         high = vp.center+vp.half
         if handle == 0 { boundary = .rectangle; return }
