@@ -148,6 +148,7 @@ struct Viewer: View {
     @State private var secondLine: Segment?
     @State private var adding = false
     @State private var exporting = false
+    @State private var confirmDimensions = false
     @State private var exportCopy: CADCopy?
     @State private var exportName = ""
     @State private var saving = false
@@ -172,13 +173,13 @@ struct Viewer: View {
     @GestureState private var drag = CGSize.zero
     @GestureState private var scale: CGFloat = 1
 
-    private func prepareExport(_ ext: String) {
+    private func prepareExport(_ ext: String,snapshotDimensions: Bool = false) {
         guard !saving else { return }
         saving = true
         Task { @MainActor in
             defer { saving = false }
             do {
-                exportCopy = try await Library.shared.export(item,scene:drawing,target:ext)
+                exportCopy = try await Library.shared.export(item,scene:drawing,target:ext,snapshotDimensions:snapshotDimensions)
                 exportName = (item.name as NSString).deletingPathExtension + "-副本." + ext
                 exporting = true
             } catch { failure = error.localizedDescription }
@@ -304,7 +305,11 @@ struct Viewer: View {
                 Button("图层与报告") { panel = true }
                 Menu {
                     Button("导出 DWG 副本") { prepareExport("dwg") }
-                    Button("导出 DXF 副本") { prepareExport("dxf") }
+                    Button("导出 DXF 副本") {
+                        if !drawing.dimensions.isEmpty && item.url.pathExtension.lowercased() == "dxf" {
+                            confirmDimensions = true
+                        } else { prepareExport("dxf") }
+                    }
                 } label: {
                     Image(systemName:"square.and.arrow.up").frame(width:38,height:44)
                 }.accessibilityLabel("导出副本")
@@ -457,6 +462,12 @@ struct Viewer: View {
                     save(state)
                 }
             }
+        }
+        .confirmationDialog("导出非关联尺寸？",isPresented:$confirmDimensions,titleVisibility:.visible) {
+            Button("导出带非关联尺寸的 DXF") { prepareExport("dxf",snapshotDimensions:true) }
+            Button("取消",role:.cancel) {}
+        } message: {
+            Text("副本保留尺寸对象、图形与当前读数。更改副本中的源图元后，尺寸不会自动更新。本机项目仍保留关联，批注不会导出。")
         }
         .fileExporter(isPresented:$exporting,document:exportCopy,contentType:.data,defaultFilename:exportName) { result in
             exportCopy = nil

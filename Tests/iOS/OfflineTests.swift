@@ -943,6 +943,52 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testNativeDimensionCopies() async throws {
+        for file in ["Studio","Profiles"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:file,withExtension:"dxf"))
+            let (item,d) = try await Library.shared.importFile(url)
+            let modern = file == "Profiles"
+            let layer = modern ? "Rotor" : "Walls"
+            let line = Edit(create:try Primitive("LINE 100,100 130,140",layer:layer))
+            let circle = Edit(create:try Primitive("CIRCLE 160,100 8",layer:layer))
+            let arc = Edit(create:try Primitive("ARC 180,100 10 315 45",layer:layer))
+            func mark(_ source: Edit,_ slot: Int,_ axis: DimensionAxis,_ prefix: String = "") -> Edit {
+                let spec = DimensionStyle(axis:axis,offset:3+Double(slot)*4,height:1,precision:2,
+                                          prefix:prefix,position:0.25)
+                return Edit(dimension:DimensionChange(line:source.id,style:spec,slot:slot))
+            }
+            var history = History(done:[line,circle,arc,mark(line,0,.aligned,"L="),mark(line,1,.horizontal),
+                mark(line,2,.vertical),mark(circle,0,.radius),mark(circle,1,.diameter),mark(arc,0,.angle)])
+            if modern { history.done.append(mark(arc,1,.arcLength)) }
+            let scene = try d.replay(history)
+            do {
+                _ = try await Library.shared.export(item,scene:scene,target:"dxf")
+                XCTFail("Association loss requires explicit consent")
+            } catch is CADFailure {}
+            let copy = try await Library.shared.export(item,scene:scene,target:"dxf",snapshotDimensions:true)
+            try storeHatchProbe(copy.bytes,"dims"+file)
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try copy.bytes.write(to:temp)
+            let reopened = try Drawing.load(temp)
+            XCTAssertTrue(reopened.omissions.isEmpty)
+            XCTAssertEqual(reopened.lines.filter { $0.kind == "DIMENSION" }.count,
+                           scene.lines.filter { $0.kind == "LOCAL_DIMENSION" }.count)
+            XCTAssertEqual(reopened.labels.map { $0.text },scene.labels.map { $0.text })
+            XCTAssertTrue(reopened.dimensions.isEmpty)
+            XCTAssertEqual(scene.dimensions.count,3)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+            var bad = history
+            bad.done.append(mark(line,0,.aligned,"bad\n0\nEOF"))
+            var writer = DXFDimensions()
+            XCTAssertThrowsError(try writer.patch(Data(contentsOf:url),scene:d.replay(bad)))
+            if !modern {
+                history.done.append(mark(arc,1,.arcLength))
+                XCTAssertThrowsError(try writer.patch(Data(contentsOf:url),scene:d.replay(history)))
+            }
+        }
+    }
+
     func testDimensionAxesAndPlacement() throws {
         let line = Segment(id:1,layer:"A",kind:"LINE",a:.init(0,0,3),b:.init(3,4,3))
         var style = DimensionStyle(offset:2,height:0.5,precision:0)

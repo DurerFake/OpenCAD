@@ -149,7 +149,7 @@ struct DimensionPanel: View {
                         Button("删除当前标注",role:.destructive) { save(nil) }
                     }
                 }
-                Text("预览包含此对象的全部尺寸。保存后可再次点选源对象新增标注。尺寸随源对象自动更新，暂不支持导出。").font(.footnote)
+                Text("预览包含此对象的全部尺寸。保存后可再次点选源对象新增标注。本地尺寸随源对象更新。部分文本 DXF 可另存带非关联尺寸的副本。").font(.footnote)
             }
             .navigationTitle("尺寸标注").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { dismiss() } }

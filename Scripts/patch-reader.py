@@ -49,4 +49,13 @@ change("      else if (pair->code == 42 && is_plpath)", """      else if (pair->
           o->paths[j].segs[k].control_points[l].weight = pair->value.d;
         }
       else if (pair->code == 42 && is_plpath)""")
+# ANG3PT has no field for the optional DXF point 16. Generic point
+# parsing can consume the following entity. The picture and defpoint
+# already supply the arc location. Do not skip point 16 on ANG2LN.
+anchor = "      // The ATTRIB attribute type (1 single, 2 multi-line, 4 constant) is 71"
+change(anchor, """      if (obj->fixedtype == DWG_TYPE_DIMENSION_ANG3PT
+          && strEQc (subclass, "AcDb3PointAngularDimension")
+          && (pair->code == 16 || pair->code == 26 || pair->code == 36))
+        goto next_pair;
+""" + anchor)
 Path(sys.argv[2]).write_text(source, encoding="utf8")

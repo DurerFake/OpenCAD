@@ -1,8 +1,9 @@
 """Read the simulator's synthetic DXF copies with a second CAD parser."""
-from math import isclose
+from math import isclose, pi
 from pathlib import Path
 import sys
 import ezdxf
+from ezdxf.lldxf.encoding import decode_dxf_unicode
 
 folder = Path(sys.argv[1])
 
@@ -90,4 +91,33 @@ assert splines[0].gradient.color2 == (51, 221, 170)
 for weights in (doc.modelspace().query("SPLINE")[0].weights, splines[0].paths[0].edges[0].weights):
     assert len(weights) == 3
     assert all(isclose(x, y) for x, y in zip(weights, (1, 0.5**0.5, 1)))
-print("ezdxf verified eleven copies including nested inserts, curve records, linked boundaries and five hatch styles")
+for name, fill_count in (("dimsStudio", 0), ("dimsProfiles", 4)):
+    doc, _ = read(name, fill_count)
+    dims = list(doc.modelspace().query("DIMENSION ARC_DIMENSION"))
+    expected = {"L=50.00": (1, 50), "30.00": (0, 30), "40.00": (0, 40),
+                "R8.00": (4, 8), "⌀16.00": (3, 16), "90.00°": (5, 90)}
+    if fill_count:
+        expected["⌒15.71"] = (5, 5 * pi)
+    assert len(dims) == len(expected)
+    assert len({d.dxf.geometry for d in dims}) == len(dims)
+    for dim in dims:
+        label = decode_dxf_unicode(dim.dxf.text)
+        kind, value = expected.pop(label)
+        assert dim.dxf.dimtype & 15 == kind
+        assert dim.dxf.geometry.startswith("*D")
+        block = doc.blocks[dim.dxf.geometry]
+        assert block.block.dxf.flags & 1
+        assert len(block.query("LINE")) >= 3
+        text, = block.query("MTEXT")
+        assert decode_dxf_unicode(text.text) == label
+        assert text.dxf.insert.isclose(dim.dxf.text_midpoint)
+        if label.startswith("⌒"):
+            assert dim.dxftype() == "ARC_DIMENSION"
+            a = dim.dxf.defpoint2 - dim.dxf.defpoint4
+            b = dim.dxf.defpoint3 - dim.dxf.defpoint4
+            assert isclose(a.magnitude * a.angle_between(b), value)
+        else:
+            assert dim.dxftype() == "DIMENSION"
+            assert isclose(dim.get_measurement(), value)
+    assert not expected
+print("ezdxf verified thirteen copies including native dimension records and anonymous blocks")

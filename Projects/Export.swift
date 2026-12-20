@@ -147,7 +147,7 @@ enum DWGLinePatch {
 }
 
 extension Library {
-    func export(_ project: Project, scene: Drawing, target: String) throws -> CADCopy {
+    func export(_ project: Project, scene: Drawing, target: String, snapshotDimensions: Bool = false) throws -> CADCopy {
         guard scene.layoutID == 0 else { throw CADFailure(reason:"布局仅供查看。请回到模型空间导出。") }
         let ext = project.url.pathExtension.lowercased()
         let original = try Data(contentsOf:project.url)
@@ -198,7 +198,7 @@ extension Library {
                 continue
             }
             if edit.dimension != nil {
-                guard scene.dimensions.isEmpty else {
+                guard scene.dimensions.isEmpty || (snapshotDimensions && ext == "dxf") else {
                     throw CADFailure(reason:"无法安全写入尺寸关联，已保留本地工作副本。")
                 }
                 continue
@@ -313,7 +313,8 @@ extension Library {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if scene.hatchSpecs.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        var dimensions = DXFDimensions()
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
@@ -436,7 +437,8 @@ extension Library {
             let styled = try DXFProperties.patch(appended.data,scene:scene,changes:properties,handles:handles)
             let tagged = try AttributeChange.patch(styled,changes:attributes)
             let isolated = try definitions.patch(tagged,scene:scene,handles:handles)
-            patched = try DXFHatch.patch(isolated,scene:scene,handles:handles)
+            let filled = try DXFHatch.patch(isolated,scene:scene,handles:handles)
+            patched = try dimensions.patch(filled,scene:scene)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         try patched.write(to:url,options:.atomic)
@@ -460,8 +462,11 @@ extension Library {
                 expectedCircles[handle] = circle
             } else { throw unsupported }
         }
-        let before = scene.lines.filter { shapes[$0.id] == nil && curves[$0.id] == nil && !analytic.contains($0.id) }
-        let after = check.lines.filter { shapes[$0.id] == nil && curves[$0.id] == nil && !mapped.contains($0.id) }
+        try dimensions.verify(scene,check)
+        let originalLabels = scene.labels.dropLast(dimensions.labels)
+        let checkedLabels = check.labels.dropLast(dimensions.labels)
+        let before = scene.lines.dropLast(dimensions.edges.count).filter { shapes[$0.id] == nil && curves[$0.id] == nil && !analytic.contains($0.id) }
+        let after = check.lines.dropLast(dimensions.edges.count).filter { shapes[$0.id] == nil && curves[$0.id] == nil && !mapped.contains($0.id) }
         func mismatch(_ field: String) -> CADFailure {
             CADFailure(reason:"导出复核不一致（\(field)），未生成副本。")
         }
@@ -470,12 +475,12 @@ extension Library {
         guard check.layouts == scene.layouts else { throw mismatch("布局列表") }
         if blockChanges {
             try DXFInsert.verify(scene,check,handles:handles,changes:definitions)
-            guard check.labels.count == scene.labels.count,
-                  zip(check.labels,scene.labels).allSatisfy({ DXFInsert.sameLabel($0.0,$0.1) }) else { throw mismatch("文字") }
+            guard checkedLabels.count == originalLabels.count,
+                  zip(checkedLabels,originalLabels).allSatisfy({ DXFInsert.sameLabel($0.0,$0.1) }) else { throw mismatch("文字") }
             guard check.faces.count == scene.faces.count,
                   zip(check.faces,scene.faces).allSatisfy({ DXFInsert.sameFace($0.0,$0.1) }) else { throw mismatch("面片") }
         } else {
-            guard check.labels == scene.labels else { throw mismatch("文字") }
+            guard checkedLabels == originalLabels else { throw mismatch("文字") }
             guard check.faces == scene.faces else { throw mismatch("面片") }
         }
         try DXFHatch.verify(scene,check,handles:handles)
@@ -492,7 +497,7 @@ extension Library {
             guard let handle = handles[line.id] else { throw unsupported }
             styles[handle] = line
         }
-        for line in scene.lines where curves[line.id] != nil { styles[line.id] = line }
+        for line in scene.lines where line.kind != "LOCAL_DIMENSION" && curves[line.id] != nil { styles[line.id] = line }
         mapped.formUnion(curves.keys)
         var verified = Set<UInt64>()
         for line in check.lines where mapped.contains(line.id) {

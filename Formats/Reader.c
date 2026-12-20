@@ -280,6 +280,7 @@ static void geometry(Sink *s, Dwg_Object *o) {
     case DWG_TYPE_POINT:
         if(s->dimension && !strcmp(s->layer,"Defpoints")) return;
         break;
+    case DWG_TYPE_ARC_DIMENSION:
     case DWG_TYPE_DIMENSION_LINEAR:
     case DWG_TYPE_DIMENSION_ALIGNED:
     case DWG_TYPE_DIMENSION_ANG2LN:
