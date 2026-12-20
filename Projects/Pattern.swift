@@ -6,6 +6,8 @@ enum PatternMode: String, Codable, CaseIterable {
 }
 
 struct PatternGeometry {
+    var hatches = [Hatch]()
+    var hatchVertices = 0
     var blocks = [BlockInstance]()
     var faces = [Face]()
     var labels = [CADLabel]()
@@ -241,6 +243,7 @@ extension Drawing {
             throw CADFailure(reason:"阵列源图元缺失。请先解除关联，再删除源对象。")
         }
         let result = try pattern.geometry(of:group,in:self,limit:1000000-lines.count)
+        for fill in result.hatches { try addHatch(fill) }
         blocks += result.blocks
         labels += result.labels
         faces += result.faces

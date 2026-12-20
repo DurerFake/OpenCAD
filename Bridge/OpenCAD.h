@@ -63,6 +63,7 @@ typedef struct {
     const OCHatchVertex *points;
     const OCHatchRow *pattern;
     uint32_t hasColors, firstRGB, lastRGB;
+    OCPoint origin, axisX, axisY;
 } OCHatch;
 typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);
 // Layer flags: off=1, frozen=2, locked=4. Bit 8 is per-entity invisibility, bit 16 means BYLAYER color.

@@ -53,6 +53,7 @@ struct Home: View {
                         sample("Nested","dwg","R2000 图块变换","square.stack.3d.up")
                         sample("Nested","dxf","嵌套图块","square.stack.3d.up")
                         sample("Mesh","dxf","三维网格","cube")
+                        sample("Tiles","dxf","嵌套图块与镜像填充","square.on.square")
                         sample("Profiles","dxf","圆弧、椭圆与样条填充","circle.hexagongrid")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")

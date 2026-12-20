@@ -34,6 +34,8 @@ struct BlockPattern {
     var nodes = [Int]()
     var edges = [Segment]()
     var labels = [CADLabel]()
+    var hatches = [Hatch]()
+    var hatchVertices = 0
     var faces = [Face]()
 
     static func collect(_ group: [Segment],in d: Drawing) throws -> [Int:BlockPattern] {
@@ -58,6 +60,12 @@ struct BlockPattern {
             guard label.position.z == z else { throw invalid }
             trees[root]?.labels.append(label)
         }
+        for fill in d.hatches {
+            guard let i = fill.block, let root = roots[i] else { continue }
+            guard fill.bounds.allSatisfy({ $0.z == z }) else { throw invalid }
+            trees[root]?.hatches.append(fill)
+            trees[root]?.hatchVertices += fill.vertexCount
+        }
         for face in d.faces {
             guard let i = face.block, let root = roots[i] else { continue }
             guard face.a.z == z, face.b.z == z, face.c.z == z else { throw invalid }
@@ -69,7 +77,8 @@ struct BlockPattern {
 
     func append(to result: inout PatternGeometry,from d: Drawing,id: UInt64,
                 matrix: simd_double3x3,limit: Int) throws {
-        guard result.lines.count+edges.count <= limit,
+        guard result.hatchVertices+hatchVertices+d.hatchVertices <= 1000000,
+              result.lines.count+edges.count <= limit,
               result.blocks.count+nodes.count+d.blocks.count <= 100000,
               result.labels.count+labels.count+d.labels.count <= 100000,
               result.faces.count+faces.count+d.faces.count <= 1000000 else {
@@ -91,7 +100,10 @@ struct BlockPattern {
         copy.lines = edges.map { var e = $0; e.block = e.block.flatMap { indices[$0] }; return e }
         copy.labels = labels.map { var e = $0; e.attributeID = nil; e.block = e.block.flatMap { indices[$0] }; return e }
         copy.faces = faces.map { var e = $0; e.block = e.block.flatMap { indices[$0] }; return e }
+        copy.hatches = hatches.map { var h = $0; h.block = h.block.flatMap { indices[$0] }; return h }
         try copy.transformBlocks(transforms)
+        result.hatchVertices += hatchVertices
+        for var h in copy.hatches { h.block = h.block.map { $0+offset }; result.hatches.append(h) }
         for node in copy.blocks {
             result.blocks.append(BlockInstance(parent:node.parent.map { $0+offset },
                 reference:node.reference,definition:node.definition,

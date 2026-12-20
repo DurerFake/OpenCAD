@@ -25,6 +25,19 @@ static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigne
 static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
+    if(strstr((const char*)ctx,"Tiles.")){
+        double det=h->axisX.x*h->axisY.y-h->axisX.y*h->axisY.x;
+        double x=h->origin.x+2*h->axisX.x+3*h->axisY.x;
+        double y=h->origin.y+2*h->axisX.y+3*h->axisY.y;
+        assert(fills<=6 && fabs(det-(fills<=2?1.5:fills<=4?-0.75:1.0))<1e-9);
+        assert(fabs(h->origin.z-(fills<=4?0:4))<1e-9);
+        if(fills<=2) assert(fabs(x-20)<1e-9 && fabs(y-9)<1e-9);
+        if(fills%2) {
+            assert(!strcmp(layer,fills<=4?"Detail":"Assembly") && h->vertices==8);
+            if(strstr((const char*)ctx,".dxf")) assert(h->gradient && h->hasColors);
+        } else assert(!strcmp(layer,"Paint") && h->rows==1);
+        printf("fill %u %s %g,%g z%g det%g grad%u rows%u\n",fills,layer,x,y,h->origin.z,det,h->gradient,h->rows);
+    }
     if(strstr((const char*)ctx,"Profiles.")){
         double area=0, pi=acos(-1);
         unsigned first=0;
@@ -168,6 +181,7 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==13 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
+        if(strstr(argv[i],"Tiles.")) assert(fills==6 && segments==3 && !unsupported && code==0);
         if(strstr(argv[i],"Profiles.")) assert(fills==4 && !unsupported && code==0);
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
         if(strstr(argv[i],"Dimensions.")) assert(dimensionEdges==28 && dimensionLabels==7 && faces==5 && !unsupported);

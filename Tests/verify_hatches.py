@@ -76,4 +76,13 @@ for h in profiles:
         for left, right in zip(old.edges, new.edges):
             assert type(left) is type(right)
             assert vars(left) == vars(right), h.dxf.layer
-print("ezdxf verified nine copies including curve records, linked boundaries, bulges, reactors and five hatch styles")
+tiles, _ = read("tiles", 0)
+units = [r for r in tiles.modelspace().query("INSERT") if r.dxf.name == "Unit"]
+assert len(units) == 3 and [r.dxf.insert.x for r in units] == [14, 55, 114]
+assert units[1].dxf.xscale == -1
+assert len(tiles.blocks["Unit"].query("INSERT")) == 1
+paint = list(tiles.blocks["Tile"].query("HATCH"))
+assert len(paint) == 2 and len(paint[0].paths) == 2
+assert paint[0].gradient.color1 == (42, 111, 204)
+assert paint[1].dxf.pattern_name == "ANSI31"
+print("ezdxf verified ten copies including nested inserts, curve records, linked boundaries and five hatch styles")

@@ -70,6 +70,7 @@ final class Drawing {
     }
     var basePolylines: [UInt64:Polyline] = [:]
     var ribbons: [Face] = []
+    var baseBlockHatches = [Hatch]()
     var importedHatches = [Hatch]()
     var hatches = [Hatch]()
     var hatchVertices = 0
@@ -173,7 +174,7 @@ final class Drawing {
             guard let raw, let layer, let value else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
-            do { try d.loadHatch(value.pointee,id:id,layer:name,rgb:d.activeRGB) }
+            do { try d.loadHatch(value.pointee,id:id,layer:name,rgb:d.activeRGB,block:d.activeBlock) }
             catch { d.omissions[name+" · HATCH",default:0] += 1 }
         }, { raw,layer,layerRGB,rgb,flags in
             guard let raw,let layer else { return }
@@ -223,7 +224,9 @@ final class Drawing {
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
         }
         d.baseLayerInfo = d.layerInfo
-        d.importedHatches = d.hatches
+        d.importedHatches = d.hatches.filter { $0.block == nil }
+        d.baseBlockHatches = d.hatches.filter { $0.block != nil }
+        d.hatches = d.importedHatches + d.baseBlockHatches
         d.refreshLayers()
         d.base = d.lines
         d.baseCircles = d.circles

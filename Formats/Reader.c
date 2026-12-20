@@ -126,7 +126,7 @@ static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
 }
 #include "HatchEdges.inc"
 static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
-    if(!p || !s->hatch || s->depth || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
+    if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
        !p->num_paths || p->num_paths>512 || p->num_deflines>128 ||
        (p->num_deflines && !p->deflines) || (!p->is_solid_fill && !p->is_gradient_fill && !p->num_deflines)) return 0;
     OCHatchRow rows[128];
@@ -145,6 +145,9 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
     unsigned total=contour.count;
     OCHatchVertex *points=contour.v;
     OCHatch value={p->elevation,p->gradient_angle,p->is_gradient_fill,total,p->num_deflines,points,rows};
+    value.origin=world(s,(OCPoint){0,0,p->elevation});
+    value.axisX=world_vector(s,(OCPoint){1,0,0});
+    value.axisY=world_vector(s,(OCPoint){0,1,0});
     if(p->is_gradient_fill && !p->single_color_gradient && p->num_colors==2 && p->colors){
         int first=p->colors[0].shift_value>p->colors[1].shift_value;
         value.hasColors=1;

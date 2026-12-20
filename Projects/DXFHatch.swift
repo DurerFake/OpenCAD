@@ -10,9 +10,14 @@ enum DXFHatch {
         let added = scene.hatchSpecs.keys.filter { !original.contains($0) }.sorted()
         for (i,a) in scene.hatches.enumerated() {
             let b = check.hatches[i]
-            guard let record = b.original, a.layer == b.layer, near(a.area,b.area),
+            guard a.block == b.block, a.layer == b.layer, near(a.area,b.area),
                   a.firstRGB == b.firstRGB, a.lastRGB == b.lastRGB,
-                  a.rows.count == b.rows.count, a.triangles.count == b.triangles.count else { throw invalid }
+                  a.rows.count == b.rows.count, a.triangles.count == b.triangles.count,
+                  a.strokes.count == b.strokes.count else { throw invalid }
+            if a.block != nil {
+                guard a.rows == b.rows, a.followsLayer == b.followsLayer,
+                      zip(a.strokes,b.strokes).allSatisfy({ DXFInsert.close($0,$1) }) else { throw invalid }
+            }
             for (x,y) in zip(a.rows,b.rows) {
                 guard near(x.angle,y.angle), x.origin == y.origin, x.offset == y.offset,
                       x.dashes == y.dashes else { throw invalid }
@@ -20,6 +25,8 @@ enum DXFHatch {
             for (x,y) in zip(a.triangles,b.triangles) {
                 guard (0..<4).allSatisfy({ near(x[$0],y[$0]) }) else { throw invalid }
             }
+            if a.block != nil { continue }
+            guard let record = b.original else { throw invalid }
             if i < scene.importedHatches.count {
                 guard let old = a.original, old.id == record.id,
                       old.links == record.links, old.loops == record.loops else { throw invalid }

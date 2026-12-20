@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 typealias HatchPoint = SIMD2<Double>
 
@@ -88,12 +89,43 @@ struct Hatch {
     let rows: [HatchRow]
     var followsLayer = false
     var original: ImportedFill?
-    let bounds: [SIMD3<Double>]
+    var block: Int?
+    var vertexCount: Int { triangles.count+strokes.count }
+    var bounds: [SIMD3<Double>]
     var triangles = [SIMD4<Double>]()
     var strokes = [SIMD3<Double>]()
     var area = 0.0
     var firstRGB: UInt32 = 0x19387a
     var lastRGB: UInt32 = 0x2ecc99
+
+    // Triangulate and clip in definition space before applying the INSERT.
+    // This also transforms pattern dashes and preserves gradient coordinates
+    // under a reflection or a non-uniform scale.
+    mutating func transform(_ m: simd_double3x3,z: Double? = nil) throws {
+        let factor = abs(m.determinant)
+        guard factor > 0, factor.isFinite, (factor*area).isFinite else { throw Self.invalid }
+        func point(_ p: SIMD3<Double>) throws -> SIMD3<Double> {
+            let q = m * SIMD3(p.x,p.y,1)
+            let height = z ?? p.z
+            guard q.x.isFinite, q.y.isFinite, height.isFinite else { throw Self.invalid }
+            return SIMD3(q.x,q.y,height)
+        }
+        let a = bounds[0], b = bounds[1]
+        let corners = try [a,b,SIMD3(a.x,b.y,a.z),SIMD3(b.x,a.y,b.z)].map(point)
+        var low = corners[0], high = low
+        for p in corners {
+            low = simd_min(low,p)
+            high = simd_max(high,p)
+        }
+        bounds = [low,high]
+        area *= factor
+        for i in triangles.indices {
+            let v = triangles[i]
+            let p = try point(.init(v.x,v.y,v.z))
+            triangles[i] = SIMD4(p.x,p.y,p.z,v.w)
+        }
+        for i in strokes.indices { strokes[i] = try point(strokes[i]) }
+    }
 
     // The fourth vertex component carries a tagged RGB value for fills.
     // Keep the sign convention used by the depth bias for lines vs. faces.
@@ -252,8 +284,8 @@ extension Drawing {
         hatches.append(h)
     }
 
-    func loadHatch(_ source: OCHatch,id: UInt64,layer: String,rgb: UInt32?) throws {
-        guard let points = source.points, id != 0, importedFillIDs.insert(id).inserted else { throw Hatch.invalid }
+    func loadHatch(_ source: OCHatch,id: UInt64,layer: String,rgb: UInt32?,block: Int? = nil) throws {
+        guard let points = source.points, id != 0, block != nil || importedFillIDs.insert(id).inserted else { throw Hatch.invalid }
         var paths = [Polyline]()
         var links = [UInt64]()
         for v in UnsafeBufferPointer(start:points,count:Int(source.vertices)) {
@@ -279,6 +311,13 @@ extension Drawing {
             h.followsLayer = rgb == nil
             h.firstRGB = rgb ?? layerInfo[layer]?.rgb ?? 0x39b7a6
             h.lastRGB = h.firstRGB
+        }
+        if let block {
+            let x = source.axisX, y = source.axisY, o = source.origin
+            h.block = block
+            try h.transform(.init(columns:(.init(x.x,x.y,0),.init(y.x,y.y,0),.init(o.x,o.y,1))),z:o.z)
+            try addHatch(h)
+            return
         }
         guard let outer = paths.first else { throw Hatch.invalid }
         var spec = HatchSpec(style:source.gradient != 0 ? .gradient : (rows.isEmpty ? .solid : .pat))
@@ -315,6 +354,7 @@ extension Drawing {
     }
 
     func rebuildHatches() throws {
+        let instances = hatches.filter { $0.block != nil }
         hatches.removeAll()
         hatchVertices = 0
         var pending = hatchSpecs
@@ -350,6 +390,13 @@ extension Drawing {
                 throw CADFailure(reason:"此操作将破坏填充边界，请先移除填充。")
             }
             try addHatch(spec.build(path,in:polylines))
+        }
+        for var fill in instances {
+            if fill.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {
+                fill.firstRGB = rgb
+                fill.lastRGB = rgb
+            }
+            try addHatch(fill)
         }
     }
 }

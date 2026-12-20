@@ -122,6 +122,10 @@ extension Drawing {
             lines[i] = Segment(id:line.id,layer:line.layer,kind:line.kind,a:a,b:b,block:node,rgb:line.rgb,conic:try line.conic?.transformed(m))
         }
         guard remaining.values.allSatisfy({ $0.isEmpty }) else { throw invalid }
+        for i in hatches.indices {
+            guard let node = hatches[i].block, let m = transforms[node] else { continue }
+            try hatches[i].transform(m)
+        }
         for i in faces.indices {
             let f = faces[i]
             guard let node = f.block, let m = transforms[node] else { continue }

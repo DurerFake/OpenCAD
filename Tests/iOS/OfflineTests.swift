@@ -870,6 +870,62 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try DXFPolyline.patch(Data(unlinked.utf8),shapes:[hole.id:hole],fills:[original]))
     }
 
+    func testNestedHatchInstancesAndArray() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Tiles",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            XCTAssertTrue(d.omissions.isEmpty)
+            XCTAssertTrue(d.importedHatches.isEmpty)
+            XCTAssertEqual(d.hatches.map { $0.block },[1,1,3,3,4,4])
+            guard d.hatches.count == 6 else { return }
+            for (fill,area) in zip(d.hatches,[252.0,48,126,24,168,32]) {
+                XCTAssertEqual(fill.area,area,accuracy:1e-8)
+                XCTAssertNil(fill.original)
+                XCTAssertFalse(d.visible(fill.layer,block:fill.block,hidden:["Assembly"]))
+            }
+            XCTAssertFalse(d.visible("Paint",block:1,hidden:["Detail"]))
+            XCTAssertTrue(d.visible("Paint",block:4,hidden:["Detail"]))
+            XCTAssertTrue(d.hatches[4].triangles.allSatisfy { $0.z == 4 })
+            XCTAssertTrue(d.hatches[5].strokes.allSatisfy { $0.z == 4 })
+            XCTAssertEqual(d.hatches[0].bounds[0].x,10,accuracy:1e-8)
+            XCTAssertEqual(d.hatches[0].bounds[1].y,39,accuracy:1e-8)
+            XCTAssertFalse(d.hatches[1].strokes.isEmpty)
+            if ext == "dxf" {
+                XCTAssertEqual(d.hatches[0].firstRGB,0x2a6fcc)
+                XCTAssertEqual(d.hatches[0].lastRGB,0x37ca97)
+            }
+            let source = d.arrayObject(try XCTUnwrap(d.lines.first))
+            let root = try XCTUnwrap(source.block)
+            let change = BlockEdit(definition:d.blocks[root].definition,path:[source.id],
+                                   member:nil,dx:2,dy:0,degrees:0,scale:1)
+            let grid = try LinePattern(linked:false,count:2,rows:1,dx:100).prepared(previous:nil)
+            let history = History(done:[Edit(block:change),Edit(source:source.id,pattern:grid)])
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let scene = try await Library.shared.open(item)
+            XCTAssertEqual(scene.hatches.count,8)
+            guard scene.hatches.count == 8 else { return }
+            XCTAssertEqual(scene.hatches[2].triangles,d.hatches[2].triangles)
+            XCTAssertEqual(scene.hatches[6].block,6)
+            for (a,b) in zip(d.hatches[0].triangles,scene.hatches[6].triangles) {
+                XCTAssertEqual(a.x+104,b.x,accuracy:1e-8)
+                XCTAssertEqual(a.y,b.y,accuracy:1e-8)
+                XCTAssertEqual(a.w,b.w)
+            }
+            for (a,b) in zip(d.hatches[1].strokes,scene.hatches[7].strokes) {
+                XCTAssertEqual(a.x+104,b.x,accuracy:1e-8)
+                XCTAssertEqual(a.y,b.y,accuracy:1e-8)
+            }
+            XCTAssertEqual(try scene.replay(History()).hatches[0].triangles,d.hatches[0].triangles)
+            if ext == "dxf" {
+                let copy = try await Library.shared.export(item,scene:scene,target:ext)
+                try storeHatchProbe(copy.bytes,"tiles")
+            }
+            d.layerInfo["Paint"] = LayerInfo(rgb:0,off:false,frozen:false,locked:true)
+            XCTAssertThrowsError(try d.checkLayers(Edit(block:change)))
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
     func testCurvedHatchProfiles() async throws {
         for ext in ["dwg","dxf"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Profiles",withExtension:ext))

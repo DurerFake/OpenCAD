@@ -40,7 +40,7 @@ extension Camera {
             include(face.b)
             include(face.c)
         }
-        for hatch in d.hatches where !hidden.contains(hatch.layer) {
+        for hatch in d.hatches where d.visible(hatch.layer,block:hatch.block,hidden:hidden) {
             let a = hatch.bounds[0], b = hatch.bounds[1]
             include(a)
             include(b)

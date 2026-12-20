@@ -54,6 +54,7 @@ extension Drawing {
             }
             if lines.contains(where:{ protected($0.layer,$0.block) }) ||
                 labels.contains(where:{ protected($0.layer,$0.block) }) ||
+                hatches.contains(where:{ protected($0.layer,$0.block) }) ||
                 faces.contains(where:{ protected($0.layer,$0.block) }) { throw failure }
         }
         if let change = edit.attribute {

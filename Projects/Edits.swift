@@ -204,6 +204,9 @@ extension Drawing {
         d.lines = base
         d.basePolylines = basePolylines
         d.importedHatches = importedHatches
+        d.baseBlockHatches = baseBlockHatches
+        d.hatches = baseBlockHatches
+        d.hatchVertices = baseBlockHatches.reduce(0) { $0 + $1.vertexCount }
         d.polylines = basePolylines
         d.history = next
         d.layers = layers
