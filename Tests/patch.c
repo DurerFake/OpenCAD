@@ -19,6 +19,37 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc==4 && !strcmp(argv[1],"--attributes")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCAddition changes[]={
+            {.kind=6,.target=0x40,.parent=0x42,.value="PUMP-A-1001"},
+            {.kind=6,.target=0x48,.parent=0x46,.value="B2"}
+        };
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,changes,2,&seed,&output,&length));
+        assert(!output && !length);
+        changes[0].parent=0x3e;
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,changes,2,&seed,&output,&length);
+        printf("Attribute status %d, %zu bytes\n",status,length);
+        fflush(stdout);
+        assert(!status && output);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        Dwg_Data data={0};
+        assert(!dwg_read_file(argv[3],&data));
+        for(unsigned i=0;i<2;i++){
+            Dwg_Object *o=dwg_resolve_handle(&data,changes[i].target);
+            assert(o && o->fixedtype==DWG_TYPE_ATTRIB);
+            Dwg_Entity_ATTRIB *attr=o->tio.entity->tio.ATTRIB;
+            assert(!strcmp(attr->tag,"ID") && !strcmp(attr->text_value,changes[i].value));
+        }
+        dwg_free(&data);
+        free(output);
+        free(input);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--private-line")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

@@ -548,7 +548,13 @@ struct Viewer: View {
                     if query.isEmpty && drawing.labels.contains(where:{ $0.attributeTag != nil }) {
                         Section("图块属性") {
                             NavigationLink("按实例查看属性") {
-                                AttributeList(drawing:drawing) { label in
+                                AttributeList(drawing:drawing,commit:{ edit in
+                                    var next = drawing.history
+                                    next.done.append(edit)
+                                    next.redo.removeAll()
+                                    panel = false
+                                    save(next)
+                                }) { label in
                                     query = label.text
                                     hidden.remove(label.layer)
                                     if let block = label.block {

@@ -5,6 +5,28 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if (args.Length == 3 && args[0] == "--verify-attributes")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var expected = new Dictionary<ulong, string> { [0x40]="PUMP-A-1001", [0x48]="B2" };
+    var seen = 0;
+    foreach (var insert in after.Entities.OfType<Insert>().Concat(after.Entities.OfType<Insert>()
+                 .SelectMany(i => i.Block.Entities.OfType<Insert>())))
+    {
+        foreach (var attribute in insert.Attributes)
+        {
+            var old = before.GetCadObject<ACadSharp.Entities.AttributeEntity>(attribute.Handle);
+            if (old == null || old.Tag != attribute.Tag || !old.InsertPoint.Equals(attribute.InsertPoint) ||
+                attribute.Value != expected.GetValueOrDefault(attribute.Handle,old.Value))
+                throw new InvalidDataException("Incorrect attribute value or placement");
+            seen++;
+        }
+    }
+    if (seen != 6) throw new InvalidDataException("Missing attributes");
+    Console.WriteLine("ACadSharp verified six attributes including hidden fields");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-private")
 {
     var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);

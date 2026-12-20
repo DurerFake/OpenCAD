@@ -4,6 +4,48 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testAttributeEditHistoryAndExport() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Attributes",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            XCTAssertNil(d.labels.first(where:{ $0.text == "Pump" })?.attributeID)
+            let a = AttributeChange(id:0x40,owner:0x3e,tag:"ID",value:"PUMP-A-1001")
+            let b = AttributeChange(id:0x48,owner:0x46,tag:"ID",value:"B2")
+            var history = History(done:[Edit(attribute:a),Edit(attribute:b)])
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let restored = try await Library.shared.open(item)
+            XCTAssertEqual(restored.labels.filter { $0.attributeID != nil }.map { $0.text },["PUMP-A-1001","P-102","B2"])
+            history.redo.append(history.done.removeLast())
+            let undo = try restored.replay(history)
+            XCTAssertTrue(undo.labels.contains { $0.matches("P-201") })
+            history.done.append(history.redo.removeLast())
+            let redo = try undo.replay(history)
+            XCTAssertEqual(redo.labels,restored.labels)
+            let output = try await Library.shared.export(item,scene:redo,target:ext)
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try output.bytes.write(to:temp)
+            let (again,check) = try await Library.shared.importFile(temp)
+            XCTAssertEqual(check.labels,redo.labels)
+            XCTAssertEqual(check.invisibleCount,3)
+            XCTAssertEqual(check.lines.map { $0.a },d.lines.map { $0.a })
+            let revert = AttributeChange(id:a.id,owner:a.owner,tag:"ID",value:"P-101")
+            let changed = try check.replay(History(done:[Edit(attribute:revert)]))
+            let second = try await Library.shared.export(again,scene:changed,target:ext)
+            try second.bytes.write(to:temp)
+            XCTAssertEqual(try Drawing.load(temp).labels,changed.labels)
+            let bad = AttributeChange(id:a.id,owner:b.owner,tag:"ID",value:"WRONG")
+            XCTAssertThrowsError(try d.replay(History(done:[Edit(attribute:bad)])))
+            d.layerInfo["Equipment"] = LayerInfo(rgb:0,off:false,frozen:false,locked:true)
+            XCTAssertThrowsError(try d.checkLayers(Edit(attribute:a)))
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+        XCTAssertFalse(AttributeChange.valid("100\\P200"))
+        XCTAssertFalse(AttributeChange.valid(" %<field>"))
+        XCTAssertFalse(AttributeChange.valid("A\nB"))
+        XCTAssertTrue(AttributeChange.valid("泵组二"))
+    }
+
     func testBlockAttributeTextAndSearch() async throws {
         for ext in ["dwg","dxf"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Attributes",withExtension:ext))

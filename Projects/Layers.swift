@@ -56,6 +56,12 @@ extension Drawing {
                 labels.contains(where:{ protected($0.layer,$0.block) }) ||
                 faces.contains(where:{ protected($0.layer,$0.block) }) { throw failure }
         }
+        if let change = edit.attribute {
+            for label in labels where label.attributeID == change.id {
+                if !editable(label.layer,block:label.block) { throw failure }
+            }
+            return
+        }
         if let block = edit.blockEdit {
             try checkSubtrees(Set(try targets(block)))
             return

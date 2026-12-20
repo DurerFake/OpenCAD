@@ -13,7 +13,7 @@ typedef struct { double x,y,bulge,start,end; } OCVertexData;
 typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB
     // New INSERT uses parent for the source reference, a.xy for insertion,
     // b.xy and start/end for X and Y basis vectors.
     // Shared LINE and existing INSERT use parent for the referenced definition, a.xy for local
@@ -23,6 +23,7 @@ typedef struct {
     const OCVertexData *vertices;
     unsigned vertex_count,closed;
     uint64_t target; // Nonzero for existing paths, inserts and block lines, sorted before all new objects.
+    const char *value; // ATTRIB replacement, parent identifies the owning INSERT.
 } OCAddition;
 typedef struct { uint64_t old_id,new_id; } OCBlockPart;
 int oc_clone_dwg(const char *path,const uint8_t *bytes,size_t size,unsigned reference,

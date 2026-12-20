@@ -525,6 +525,41 @@ static int finish_entity(uint8_t *record,const uint8_t *old,Dwg_Object *o,size_t
     return 1;
 }
 
+// Replace only the R2000 ATTRIB text field. Derive its location from the
+// data flags and check the encoded value before moving the remaining bits.
+static int replace_attribute(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
+    if(o->fixedtype!=DWG_TYPE_ATTRIB || !o->tio.entity || !a->value || !a->parent ||
+       o->bitsize>o->size*8 || o->bitsize!=o->hdlpos || o->common_size+18>=o->bitsize ||
+       bits(old,0,10)!=0x102) return 0;
+    const Dwg_Object_Entity *e=o->tio.entity;
+    const Dwg_Entity_ATTRIB *r=e->tio.ATTRIB;
+    if(!r || !r->text_value || !r->tag || (r->flags&3) || e->num_eed || e->num_reactors ||
+       !e->ownerhandle || e->ownerhandle->absolute_ref!=a->parent ||
+       (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
+    size_t n=strlen(r->text_value),length=strlen(a->value);
+    if(!n || n>255 || !length || length>255) return 0;
+    for(size_t j=0;j<length;j++) if((unsigned char)a->value[j]<32 || (unsigned char)a->value[j]>126) return 0;
+    size_t pos=10+o->common_size;
+    unsigned flags=bits(old,pos,8);
+    if(flags!=r->dataflags) return 0;
+    pos+=8+128+((flags&1)?0:64);
+    if(!(flags&2)) for(int i=0;i<2;i++){
+        if(pos+2>o->bitsize) return 0;
+        pos+=2+8*widths[bits(old,pos,2)];
+    }
+    if(pos+2>o->bitsize || bits(old,pos,2)!=3) return 0; // default extrusion and thickness
+    pos+=2+64+((flags&4)?0:64)+((flags&8)?0:64)+((flags&16)?0:64);
+    if(pos+10+n*8>o->bitsize || bits(old,pos,10)!=256+n) return 0;
+    size_t tail=pos+10;
+    for(size_t i=0;i<n;i++,tail+=8)
+        if(bits(old,tail,8)!=(unsigned char)r->text_value[i]) return 0;
+    uint8_t *p=record+2;
+    emit(p,&pos,10,256+(unsigned)length);
+    for(size_t i=0;i<length;i++) emit(p,&pos,8,(unsigned char)a->value[i]);
+    for(;tail<o->bitsize;tail++) emit(p,&pos,1,bits(old,tail,1));
+    return finish_entity(record,old,o,pos);
+}
+
 static void insert_fields(uint8_t *p,size_t *pos,const Dwg_Entity_INSERT *r,
                           double px,double py,double sx,double sy,double angle){
     emit_bd(p,pos,px);
@@ -766,7 +801,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     size_t path_count=0,vertex_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || (added[i].kind<3 || added[i].kind>5) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind<3 || added[i].kind>6) || (i && added[i-1].target>=added[i].target)) return 1;
             path_count++;
         }
         if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
@@ -876,7 +911,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             refs[j++]=(BlockRef){(unsigned)r->block_header->absolute_ref,(unsigned)i};
         }
     }
-    candidate=malloc(size+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*(num+path_count)+42*vertex_total+6*ref_count+12);
+    candidate=malloc(size+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+320*path_count+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
@@ -941,7 +976,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(!redirect_insert(candidate+pos,&local,clone->definition,seed)) goto done;
         } else if(shape){
             if(curve || line) goto done;
-            if(shape->kind==5){
+            if(shape->kind==6){
+                if(!replace_attribute(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
+            } else if(shape->kind==5){
                 if(records[i].model || !patch_member(candidate+pos,record_size,d,&local,shape,&growth)) goto done;
             } else if(shape->kind==4){
                 if(!replace_insert(candidate+pos,bytes+cursor+2,&local,shape,records[i].model)) goto done;

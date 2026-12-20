@@ -19,6 +19,13 @@ struct Edit: Codable {
     let id: UInt64
     let x: Double
     let y: Double
+    var attribute: AttributeChange?
+    init(attribute: AttributeChange) {
+        self.attribute = attribute
+        id = attribute.id
+        x = 0
+        y = 0
+    }
     var curve: CurveEdit?
     init(curve: CurveEdit) {
         self.curve = curve
@@ -212,6 +219,8 @@ extension Drawing {
         for edit in next.done {
             if let change = edit.blockEdit {
                 pending.append(change)
+            } else if let attribute = edit.attribute {
+                try attribute.apply(d)
             } else if let curve = edit.curve {
                 try curve.apply(to:d)
             } else if let change = edit.properties {

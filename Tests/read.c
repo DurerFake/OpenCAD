@@ -143,7 +143,7 @@ int main(int argc,char **argv){
         conics=0;
         styles=unusedLayer=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
-        if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==12 && !unsupported);
+        if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==13 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);

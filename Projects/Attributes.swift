@@ -1,0 +1,115 @@
+import Foundation
+
+struct AttributeChange: Codable {
+    let id: UInt64
+    let owner: UInt64
+    let tag: String
+    let value: String
+
+    static let invalid = CADFailure(reason:"属性归属、文字编码或附加数据无法安全核对，未写入副本。")
+
+    static func valid(_ text: String) -> Bool {
+        !text.isEmpty && text.utf8.count <= 255 &&
+        text == text.trimmingCharacters(in:.whitespacesAndNewlines) &&
+        text.rangeOfCharacter(from:CharacterSet.controlCharacters.union(.newlines)) == nil &&
+        !text.contains("\\") && !text.contains("%<") && !text.contains("%%")
+    }
+
+    func apply(_ drawing: Drawing) throws {
+        guard id != 0, owner != 0, Self.valid(value) else { throw Self.invalid }
+        var found = false
+        for i in drawing.labels.indices where drawing.labels[i].attributeID == id {
+            let label = drawing.labels[i]
+            guard label.attributeTag == tag, let index = label.block,
+                  drawing.blocks[index].reference == owner,
+                  drawing.editable(label.layer,block:index) else { throw Self.invalid }
+            drawing.labels[i].text = value
+            found = true
+        }
+        if !found { throw Self.invalid }
+    }
+
+    // Replace only group 1 of standard single-line ATTRIB records. A DXF
+    // owner can be the model space rather than the enclosing INSERT, so
+    // validate the sequence as well as the handle and attribute name.
+    static func patch(_ data: Data,changes: [UInt64:AttributeChange]) throws -> Data {
+        guard !changes.isEmpty else { return data }
+        guard !data.contains(0) else { throw invalid }
+        var cursor = data.startIndex
+        func read() throws -> Range<Int> {
+            guard cursor < data.endIndex else { throw invalid }
+            let start = cursor
+            let end = data[cursor...].firstIndex(of:10) ?? data.endIndex
+            cursor = min(end+1,data.endIndex)
+            return start..<(end > start && data[end-1] == 13 ? end-1 : end)
+        }
+        func text(_ r: Range<Int>) -> String {
+            String(decoding:data[r],as:UTF8.self).trimmingCharacters(in:.whitespaces)
+        }
+        var section = "", kind = "", version = "", variable = ""
+        var parent: UInt64?, id: UInt64?, tag: String?, value: Range<Int>?
+        var flags: Int?, opaque = false, single = false
+        var found = Set<UInt64>()
+        var edits = [(Range<Int>,String)]()
+        func finish() throws {
+            if kind == "INSERT" { parent = id }
+            else if kind != "ATTRIB" { parent = nil }
+            guard let id, let change = changes[id] else { return }
+            guard kind == "ATTRIB", section == "BLOCKS" || section == "ENTITIES",
+                  parent == change.owner, single, !opaque, tag == change.tag,
+                  let flags, flags & 3 == 0, let value, found.insert(id).inserted,
+                  version >= "AC1021" || change.value.utf8.allSatisfy({ $0 < 128 }) else { throw invalid }
+            edits.append((value,change.value))
+        }
+        while cursor < data.endIndex {
+            guard let code = Int(text(try read())) else { throw invalid }
+            let range = try read()
+            let v = text(range)
+            if code == 0 {
+                try finish()
+                kind = v
+                if v == "ENDSEC" { section = "" }
+                id = nil; tag = nil; value = nil; flags = nil; single = false; opaque = false
+                continue
+            }
+            if kind == "SECTION", code == 2, section.isEmpty { section = v }
+            if section == "HEADER" {
+                if code == 9 { variable = v }
+                if variable == "$ACADVER", code == 1 { version = v }
+                continue
+            }
+            if code == 5 {
+                if id != nil { opaque = true }
+                id = UInt64(v,radix:16)
+            }
+            guard kind == "ATTRIB" else { continue }
+            switch code {
+            case 1:
+                if value != nil || v.contains("%<") { opaque = true }
+                value = range
+            case 2:
+                if tag != nil { opaque = true }
+                tag = v
+            case 70:
+                if flags != nil { opaque = true }
+                flags = Int(v)
+            case 100:
+                if v == "AcDbAttribute" { single = true }
+                if v == "AcDbMText" { opaque = true }
+            case 101,102,1000...1071: opaque = true
+            default: break
+            }
+        }
+        guard kind == "EOF", found.count == changes.count,
+              ["AC1015","AC1018","AC1021","AC1024","AC1027","AC1032"].contains(version) else { throw invalid }
+        var result = Data()
+        cursor = data.startIndex
+        for (range,replacement) in edits {
+            result.append(data[cursor..<range.lowerBound])
+            result.append(contentsOf:replacement.utf8)
+            cursor = range.upperBound
+        }
+        result.append(data[cursor...])
+        return result
+    }
+}

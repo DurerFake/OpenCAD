@@ -89,7 +89,7 @@ struct BlockPattern {
                 basis:old.basis,memberBasis:old.memberBasis,layer:old.layer))
         }
         copy.lines = edges.map { var e = $0; e.block = e.block.flatMap { indices[$0] }; return e }
-        copy.labels = labels.map { var e = $0; e.block = e.block.flatMap { indices[$0] }; return e }
+        copy.labels = labels.map { var e = $0; e.attributeID = nil; e.block = e.block.flatMap { indices[$0] }; return e }
         copy.faces = faces.map { var e = $0; e.block = e.block.flatMap { indices[$0] }; return e }
         try copy.transformBlocks(transforms)
         for node in copy.blocks {

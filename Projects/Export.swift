@@ -161,6 +161,7 @@ extension Library {
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
+        var attributes = [UInt64:AttributeChange]()
         var memberOwners = [UInt64:UInt64]()
         var dwgTransforms = [UInt64:simd_double3x3]()
         var definitions = DXFDefinitions()
@@ -177,9 +178,13 @@ extension Library {
         }
         var properties = scene.history.done.compactMap { $0.properties }
         guard properties.isEmpty || ext == "dxf" else {
-            throw CADFailure(reason:"属性写回目前仅支持部分文本 DXF，已保留本机修改。")
+            throw CADFailure(reason:"图层与对象颜色写回目前仅支持部分文本 DXF，已保留本机修改。")
         }
         for edit in scene.history.done {
+            if let attribute = edit.attribute {
+                attributes[attribute.id] = attribute
+                continue
+            }
             if edit.properties != nil { continue }
             if edit.curve != nil {
                 if !created.contains(edit.id) && parents[edit.id] == nil {
@@ -308,12 +313,12 @@ extension Library {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
-            guard scene.omissions.isEmpty, additions.count + shapes.count + dwgTransforms.count <= 10000 else {
-                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线、图块引用和块内直线合计不超过 10,000 个。")
+            guard scene.omissions.isEmpty, additions.count + shapes.count + dwgTransforms.count + attributes.count <= 10000 else {
+                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线、图块引用、属性和块内直线合计不超过 10,000 个。")
             }
             var buffers = [UnsafeMutablePointer<OCVertexData>]()
             defer { for buffer in buffers { buffer.deallocate() } }
@@ -354,6 +359,18 @@ extension Library {
                 entry.parent = owner
                 entry.a = OCPoint(x:matrix.columns.2.x,y:matrix.columns.2.y,z:0)
                 entry.b = OCPoint(x:matrix.columns.0.x,y:matrix.columns.0.y,z:0)
+                entries.append(entry)
+            }
+            for change in attributes.values {
+                guard change.value.utf8.allSatisfy({ $0 < 128 }), let text = strdup(change.value) else {
+                    throw CADFailure(reason:"R2000 DWG 目前仅支持 ASCII 属性值写回，其他文字仍保存在本机。")
+                }
+                names.append(text)
+                var entry = OCAddition()
+                entry.kind = 6
+                entry.target = change.id
+                entry.parent = change.owner
+                entry.value = UnsafePointer(text)
                 entries.append(entry)
             }
             entries.sort { $0.target < $1.target }
@@ -413,7 +430,8 @@ extension Library {
                 }
             }
             let styled = try DXFProperties.patch(appended.data,scene:scene,changes:properties,handles:handles)
-            patched = try definitions.patch(styled,scene:scene,handles:handles)
+            let tagged = try AttributeChange.patch(styled,changes:attributes)
+            patched = try definitions.patch(tagged,scene:scene,handles:handles)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         try patched.write(to:url,options:.atomic)

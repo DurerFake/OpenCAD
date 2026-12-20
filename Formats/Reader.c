@@ -700,7 +700,7 @@ static void attributes(Sink *sink,Dwg_Object *ref,Dwg_Object *block){
             // ATTRIB is already in the containing space. ATTDEF uses the
             // full definition-to-world transform, including this INSERT.
             if(val) --s.depth;
-            s.id=o->handle.value;
+            s.id=(ATTR(flags)&2)?0:o->handle.value; // Constant definitions are read-only labels.
             s.tag=ATTR(tag);
             char *owned=set_layer(&s,d,e->layer?e->layer->obj:NULL,sink,sink->layer);
             s.rgb=resolve_color(&e->color,s.layer_rgb,sink->rgb);

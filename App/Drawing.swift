@@ -4,7 +4,7 @@ import simd
 struct CADLabel: Equatable {
     let position: SIMD3<Double>
     let layer: String
-    let text: String
+    var text: String
     let height: Double
     let angle: Double
     var block: Int?
@@ -12,6 +12,7 @@ struct CADLabel: Equatable {
     var paperClip: PaperMask?
     var rgb: UInt32?
     var attributeTag: String?
+    var attributeID: UInt64?
 
     func matches(_ query: String) -> Bool {
         !query.isEmpty && (text.localizedCaseInsensitiveContains(query) ||
@@ -116,7 +117,7 @@ final class Drawing {
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
                                         a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock,rgb:result.activeRGB,conic:curve))
-        }, { raw, _, layer, bytes, wide, origin, height, angle, attachment, attributeTag in
+        }, { raw, id, layer, bytes, wide, origin, height, angle, attachment, attributeTag in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
@@ -131,7 +132,7 @@ final class Drawing {
             }
             let plain = value.replacingOccurrences(of:"\\P",with:"\n")
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
-                                     text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB,attributeTag:tag))
+                                     text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB,attributeTag:tag,attributeID:tag == nil || id == 0 ? nil : id))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()

@@ -101,12 +101,17 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & .build/read.exe $privateLine
 Confirm-OpenCADStep
+$attributes = Join-Path .build ("attribute-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --attributes Fixtures/Attributes.dwg $attributes
+Confirm-OpenCADStep
 $batchArgs = @()
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+    & dotnet $extra[1] --verify-attributes Fixtures/Attributes.dwg $attributes
+    Confirm-OpenCADStep
     & dotnet $extra[1] --verify-private Fixtures/Nested.dwg $privateLine
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-member Fixtures/Nested.dwg $member
