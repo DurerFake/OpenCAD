@@ -239,7 +239,7 @@ struct Viewer: View {
                     Button("创建或修改填充") { pick(.hatch) }.disabled(!drawing.polylines.values.contains { $0.closed })
                     if !drawing.importedHatches.isEmpty {
                         Menu("调整原图填充") {
-                            ForEach(drawing.importedHatches.compactMap { $0.original }) { fill in
+                            ForEach(drawing.hatches.compactMap { $0.original }) { fill in
                                 Button("\(fill.outer.layer) · #\(fill.id) · \(fill.spec.style.rawValue)") {
                                     importedFill = fill
                                 }

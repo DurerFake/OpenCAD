@@ -71,6 +71,10 @@ extension Drawing {
             return
         }
         if let poly = edit.poly {
+            let affected = Set(poly.remove)
+            for fill in importedHatches where !editable(fill.layer) {
+                if fill.original?.links.contains(where:affected.contains) == true { throw failure }
+            }
             if poly.add.contains(where:{ !editable($0.layer) }) { throw failure }
             for id in poly.remove {
                 if let p = polylines[id], !editable(p.layer) { throw failure }

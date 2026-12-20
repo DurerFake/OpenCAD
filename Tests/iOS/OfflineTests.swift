@@ -814,6 +814,62 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
     }
 
+    func testReopenedHatchFollowsBoundaryEdits() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
+        let (base,d) = try await Library.shared.importFile(url)
+        let spec = HatchSpec(style:.solid,holes:[0x36,0x37],firstRGB:0x4488aa)
+        let created = try d.replay(History(done:[Edit(hatch:HatchChange(boundary:0x35,spec:spec))]))
+        let first = try await Library.shared.export(base,scene:created,target:"dxf")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try first.bytes.write(to:temp)
+        let (item,opened) = try await Library.shared.importFile(temp)
+        let original = try XCTUnwrap(opened.hatches.last?.original)
+        var outer = try XCTUnwrap(opened.polylines[0x35])
+        var hole = try XCTUnwrap(opened.polylines[0x36])
+        var arc = try XCTUnwrap(opened.polylines[0x37])
+        outer.vertices[1].point.x = 200
+        outer.vertices[2].point.x = 200
+        hole.vertices.insert(PolyVertex(point:.init(38,-27)),at:2)
+        arc.vertices[0].bulge = 0.65
+        let paths = [outer,hole,arc]
+        let edit = Edit(poly:PolyChange(remove:paths.map { $0.id },add:paths))
+        var history = History(done:[edit])
+        _ = try await Library.shared.save(history,item:item,source:opened)
+        let saved = try await Library.shared.open(item)
+        let expected = try spec.build(outer,in:saved.polylines)
+        XCTAssertEqual(saved.hatches.last?.area,expected.area)
+        XCTAssertEqual(saved.hatches.last?.original?.outer.vertices,outer.vertices)
+        XCTAssertEqual(try saved.replay(History()).hatches.last?.original?.loops,original.loops)
+        let geometry = try await Library.shared.export(item,scene:saved,target:"dxf")
+        try storeHatchProbe(geometry.bytes,"relinked")
+        var style = original.spec
+        style.style = .gradient
+        style.angle = 19
+        style.lastRGB = 0x117744
+        history.done.append(Edit(hatch:HatchChange(boundary:original.id,spec:style)))
+        let changed = try saved.replay(history)
+        let second = try await Library.shared.export(item,scene:changed,target:"dxf")
+        try storeHatchProbe(second.bytes,"restyled")
+        try second.bytes.write(to:temp)
+        let reopened = try Drawing.load(temp)
+        XCTAssertEqual(reopened.hatches.last?.original?.links,original.links)
+        XCTAssertEqual(reopened.hatches.last?.area,expected.area)
+        XCTAssertEqual(reopened.hatches.last?.lastRGB,0x117744)
+        XCTAssertEqual(try Data(contentsOf:item.url),first.bytes)
+
+        var broken = hole
+        broken.closed = false
+        XCTAssertThrowsError(try opened.replay(History(done:[Edit(poly:PolyChange(remove:[hole.id],add:[broken]))])))
+        let raw = String(decoding:first.bytes,as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        let corrupt = raw.replacingOccurrences(of:"{ACAD_REACTORS",with:"{UNKNOWN")
+        XCTAssertNotEqual(raw,corrupt)
+        XCTAssertThrowsError(try DXFPolyline.patch(Data(corrupt.utf8),shapes:[hole.id:hole],fills:[original]))
+        let unlinked = raw.replacingOccurrences(of:" 97\n1\n330\n36\n",with:" 97\n1\n330\n37\n")
+        XCTAssertNotEqual(raw,unlinked)
+        XCTAssertThrowsError(try DXFPolyline.patch(Data(unlinked.utf8),shapes:[hole.id:hole],fills:[original]))
+    }
+
     func testHatchClippingAndDashes() throws {
         let outer = try Polyline.parse("PLINE 0,0 10,0 10,10 0,10 C",layer:"A")
         let hole = try Polyline.parse("PLINE 2,2 8,2 8,8 2,8 C",layer:"A")

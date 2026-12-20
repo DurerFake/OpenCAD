@@ -28,6 +28,24 @@ for loop, handle in zip(new.paths, ["35", "36", "37"]):
 assert doc.entitydb["36"][2][0] == 50
 assert new.paths[2].vertices[0][2] == 1
 
+for name in ("relinked", "restyled"):
+    doc, fills = read(name, 4)
+    changed = fills[-1]
+    assert changed.dxf.associative == 1 and len(changed.paths) == 3
+    for loop, handle in zip(changed.paths, ["35", "36", "37"]):
+        parent = doc.entitydb[handle]
+        assert parent.get_reactors() == [changed.dxf.handle]
+        assert loop.source_boundary_objects == [handle] and loop.is_closed
+        assert list(loop.vertices) == list(parent.get_points("xyb"))
+    assert changed.paths[0].vertices[1][0] == 200
+    assert changed.paths[1].vertices[2] == (38, -27, 0)
+    assert changed.paths[2].vertices[0][2] == 0.65
+    if name == "restyled":
+        assert isclose(changed.gradient.rotation, 19)
+        assert changed.gradient.color2 == (17, 119, 68)
+    else:
+        assert changed.gradient is None and changed.dxf.true_color == 0x4488AA
+
 for style, rows in [("solid", 0), ("gradient", 0), ("lines", 1), ("grid", 2), ("pat", 2)]:
     doc, fills = read(style, 3)
     for handle, loops in [("30", 2), ("34", 1)]:
@@ -45,4 +63,4 @@ for style, rows in [("solid", 0), ("gradient", 0), ("lines", 1), ("grid", 2), ("
             assert h.gradient.color2 == (68, 85, 102)
         else:
             assert h.gradient is None
-print("ezdxf verified linked boundaries, bulges, reactors and five hatch styles")
+print("ezdxf verified eight copies including re-edited linked boundaries, bulges, reactors and five hatch styles")

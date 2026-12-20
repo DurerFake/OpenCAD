@@ -292,22 +292,58 @@ extension Drawing {
         try addHatch(h)
     }
 
+    // A hatch uses its own loop IDs for previews. Only the source handles
+    // refer to model-space entities. Do not substitute unrelated local IDs.
+    private func linkedGeometry(_ source: ImportedFill) throws -> ImportedFill {
+        var loops = source.loops
+        for (key,link) in zip([source.id]+source.spec.holes,source.links) where link != 0 {
+            guard let before = basePolylines[link] else { continue }
+            guard let after = polylines[link], after.closed, after.z == before.z else {
+                throw CADFailure(reason:"关联填充需要保留闭合的原始边界。")
+            }
+            guard before.vertices != after.vertices else { continue }
+            guard var loop = loops[key], before.closed, loop.z == before.z,
+                  loop.vertices.count == before.vertices.count,
+                  zip(loop.vertices,before.vertices).allSatisfy({ $0.point == $1.point && $0.bulge == $1.bulge }) else {
+                throw CADFailure(reason:"原图填充与关联多段线的顶点不一致，无法安全更新。")
+            }
+            loop.vertices = after.vertices.map { PolyVertex(point:$0.point,bulge:$0.bulge) }
+            loops[key] = loop
+        }
+        guard let outer = loops[source.id] else { throw Hatch.invalid }
+        return ImportedFill(id:source.id,links:source.links,outer:outer,loops:loops,spec:source.spec)
+    }
+
     func rebuildHatches() throws {
         hatches.removeAll()
         hatchVertices = 0
         var pending = hatchSpecs
         for fill in importedHatches {
-            if let source = fill.original, let spec = pending.removeValue(forKey:source.id) {
+            guard let original = fill.original else { throw Hatch.invalid }
+            let source = try linkedGeometry(original)
+            var current = fill
+            if let spec = pending.removeValue(forKey:source.id) {
                 guard polylines[source.id] == nil, spec.holes == source.spec.holes else { throw Hatch.invalid }
-                try addHatch(spec.build(source.outer,in:source.loops))
+                current = try spec.build(source.outer,in:source.loops)
             } else {
-                var current = fill
+                if source.loops != original.loops {
+                    let paths = try ([source.id]+source.spec.holes).map { key -> Polyline in
+                        guard let path = source.loops[key] else { throw Hatch.invalid }
+                        return path
+                    }
+                    current = try Hatch(layer:fill.layer,paths:paths,gradient:source.spec.style == .gradient,
+                                        angle:source.spec.angle * .pi / 180,rows:fill.rows,validateHoles:true)
+                    current.firstRGB = fill.firstRGB
+                    current.lastRGB = fill.lastRGB
+                    current.followsLayer = fill.followsLayer
+                }
                 if fill.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {
                     current.firstRGB = rgb
                     current.lastRGB = rgb
                 }
-                try addHatch(current)
             }
+            current.original = source
+            try addHatch(current)
         }
         for key in pending.keys.sorted() {
             guard let path = polylines[key], path.closed, let spec = hatchSpecs[key] else {

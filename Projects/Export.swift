@@ -423,7 +423,7 @@ extension Library {
             for id in shapes.keys {
                 if let source = scene.basePolylines[id] { geometry[id]?.layer = source.layer }
             }
-            let paths = try DXFPolyline.patch(updated,shapes:geometry)
+            let paths = try DXFPolyline.patch(updated,shapes:geometry,fills:scene.importedHatches.compactMap { $0.original })
             let newLayers = Set(properties.filter { $0.create }.map { $0.layer })
             let appended = try DXFAppend.write(paths,additions:additions,parents:parents,
                                                paths:newPaths,circles:newCircles,arcs:newArcs,created:created,newLayers:newLayers,inserts:inserts)

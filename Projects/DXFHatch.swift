@@ -21,7 +21,7 @@ enum DXFHatch {
                 guard (0..<4).allSatisfy({ near(x[$0],y[$0]) }) else { throw invalid }
             }
             if i < scene.importedHatches.count {
-                guard let old = scene.importedHatches[i].original, old.id == record.id,
+                guard let old = a.original, old.id == record.id,
                       old.links == record.links, old.loops == record.loops else { throw invalid }
             } else {
                 let j = i-scene.importedHatches.count
@@ -136,7 +136,7 @@ enum DXFHatch {
         for key in scene.hatchSpecs.keys.sorted() {
             guard let spec = scene.hatchSpecs[key] else { throw invalid }
             let existing = imported.contains(key)
-            let source = scene.importedHatches.first { $0.original?.id == key }?.original
+            let source = scene.hatches.first { $0.original?.id == key }?.original
             guard let path = source?.outer ?? scene.polylines[key] else { throw invalid }
             let hatch = try spec.build(path,in:source?.loops ?? scene.polylines)
             guard hatch.firstRGB <= 0xffffff, hatch.lastRGB <= 0xffffff else { throw invalid }
