@@ -9,7 +9,17 @@ typedef struct { uint64_t handle; OCPoint a,b; } OCLineUpdate;
 typedef struct { uint64_t handle; OCPoint center; double radius, start, end; int arc; } OCCurveUpdate;
 int oc_patch_geometry(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *lines,
                       size_t count, const OCCurveUpdate *curves, size_t curve_count);
-// On success, the caller owns *output and must release it with free().
+typedef struct {
+    const char *layer;
+    uint64_t parent;
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC
+    OCPoint a,b;
+    double radius,start,end;
+} OCAddition;
+// Both append and repack return storage owned by the caller. Release with free().
+int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
+                  size_t count,const OCCurveUpdate *curves,size_t curve_count,
+                  const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length);
 int oc_repack_dwg(const char *path, const uint8_t *bytes, size_t size,
                   const OCLineUpdate *lines, size_t count, const OCCurveUpdate *curves,
                   size_t curve_count, uint8_t **output, size_t *length);

@@ -38,7 +38,7 @@ int main(int argc,char **argv){
         free(output);
         return 0;
     }
-    assert(argc==5);
+    assert(argc==6);
     size_t n;
     uint8_t *original=load(argv[1],&n),*copy=malloc(n);
     assert(copy && n>5222);
@@ -103,6 +103,28 @@ int main(int argc,char **argv){
     assert(out && fwrite(grown,1,length,out)==length);
     fclose(out);
     free(grown);
+    unsigned seed=0;
+    OCAddition added[]={
+        {.layer="Walls",.parent=0x3b,.a={31,2,0},.b={31,62,0}},
+        {.layer="Walls",.kind=1,.a={10,20,0},.radius=5},
+        {.layer="Walls",.kind=2,.a={10,20,0},.radius=9,.start=0.25,.end=2}
+    };
+    status=oc_append_dwg(argv[1],original,n,&diagonal,1,curves,1,added,3,&seed,&grown,&length);
+    printf("Append result %d, %zu bytes, first %x\n",status,length,seed);
+    fflush(stdout);
+    assert(!status && grown && seed==0x4a);
+    out=fopen(argv[5],"wbx");
+    assert(out && fwrite(grown,1,length,out)==length);
+    fclose(out);
+    size_t updated_length=0;
+    uint8_t *updated=NULL;
+    assert(!oc_append_dwg(argv[5],grown,length,NULL,0,NULL,0,added,1,&seed,&updated,&updated_length));
+    assert(seed==0x4d && updated_length>length);
+    free(updated);
+    free(grown);
+    added[1].layer="Missing";
+    assert(oc_append_dwg(argv[1],original,n,NULL,0,NULL,0,added,3,&seed,&grown,&length));
+    assert(!grown && !length);
     const size_t damaged[]={44,79,2542,5712,5730,5881};
     for(size_t j=0;j<sizeof damaged/sizeof damaged[0];j++){
         copy[damaged[j]]^=1;

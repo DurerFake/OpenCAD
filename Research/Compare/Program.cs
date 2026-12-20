@@ -5,13 +5,27 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-if (args.Length == 3 && (args[0] == "--verify-lines" || args[0] == "--verify-growth"))
+if (args.Length == 3 && (args[0] == "--verify-append" || args[0] == "--verify-lines" || args[0] == "--verify-growth"))
 {
-    bool growth = args[0] == "--verify-growth";
+    bool append = args[0] == "--verify-append";
+    bool growth = append || args[0] == "--verify-growth";
     var baseline = DwgReader.Read(args[1]);
     var candidate = DwgReader.Read(args[2]);
     var before = baseline.Entities.ToDictionary(e => e.Handle);
     var after = candidate.Entities.ToDictionary(e => e.Handle);
+    if (append)
+    {
+        if (!after.Remove(0x4a, out var one) || one is not Line copy ||
+            copy.StartPoint.X != 31 || copy.StartPoint.Y != 2 || copy.EndPoint.X != 31 || copy.EndPoint.Y != 62 ||
+            !after.Remove(0x4b, out var two) || two is not Circle ring || ring is Arc ||
+            ring.Center.X != 10 || ring.Center.Y != 20 || ring.Radius != 5 ||
+            !after.Remove(0x4c, out var three) || three is not Arc bend ||
+            bend.Center.X != 10 || bend.Center.Y != 20 || bend.Radius != 9 ||
+            bend.StartAngle != 0.25 || bend.EndAngle != 2 ||
+            new[] { one, two, three }.Any(e => e.Layer.Name != "Walls"))
+            throw new InvalidDataException("Incorrect appended geometry or layer");
+        Console.WriteLine("ACadSharp verified appended LINE, CIRCLE, ARC");
+    }
     if (!before.Keys.Order().SequenceEqual(after.Keys.Order()))
         throw new InvalidDataException("Model-space handles changed");
     var checks = 0;

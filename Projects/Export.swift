@@ -97,7 +97,8 @@ enum DXFPatch {
 }
 
 enum DWGLinePatch {
-    static func apply(_ original: Data, source: URL, changed: [UInt64:Segment], curves: [UInt64:CurveEdit] = [:]) throws -> Data {
+    static func apply(_ original: Data, source: URL, changed: [UInt64:Segment], curves: [UInt64:CurveEdit] = [:],
+                      additions: [OCAddition] = [], first: UnsafeMutablePointer<UInt32>? = nil) throws -> Data {
         guard original.starts(with:Data("AC1015".utf8)) else {
             throw CADFailure(reason:"图元修改写回仅支持 R2000 系列 DWG（AC1015）。已保留本地修改。")
         }
@@ -107,14 +108,14 @@ enum DWGLinePatch {
         }
         let curveUpdates = curves.values.sorted { $0.id < $1.id }.map { $0.native }
         var output = original
-        let result = output.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Int32 in
+        let result: Int32 = additions.isEmpty ? output.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Int32 in
             updates.withUnsafeBufferPointer { lines in
                 curveUpdates.withUnsafeBufferPointer { values in
                     oc_patch_geometry(source.path,buffer.bindMemory(to:UInt8.self).baseAddress,
                                       buffer.count,lines.baseAddress,lines.count,values.baseAddress,values.count)
                 }
             }
-        }
+        } : 4
         switch result {
         case 0: return output
         case 3: throw CADFailure(reason:"DWG 含尺寸、填充或关联对象，已阻止修改导出。")
@@ -127,9 +128,11 @@ enum DWGLinePatch {
             let status = original.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Int32 in
                 updates.withUnsafeBufferPointer { lines in
                     curveUpdates.withUnsafeBufferPointer { values in
-                        oc_repack_dwg(source.path,buffer.bindMemory(to:UInt8.self).baseAddress,
-                                      buffer.count,lines.baseAddress,lines.count,values.baseAddress,values.count,
-                                      &storage,&length)
+                        additions.withUnsafeBufferPointer { items in
+                            oc_append_dwg(source.path,buffer.bindMemory(to:UInt8.self).baseAddress,
+                                          buffer.count,lines.baseAddress,lines.count,values.baseAddress,values.count,
+                                          items.baseAddress,items.count,first,&storage,&length)
+                        }
                     }
                 }
             }
@@ -180,7 +183,7 @@ extension Library {
                 continue
             }
             if edit.primitive != nil {
-                guard ext == "dxf", created.insert(edit.id).inserted else { throw unsupported }
+                guard created.insert(edit.id).inserted else { throw unsupported }
                 continue
             }
             if edit.dimension != nil {
@@ -224,7 +227,6 @@ extension Library {
                 continue
             }
             if let pair = edit.pair {
-                guard ext == "dxf" || !pair.tool.corner else { throw unsupported }
                 let affected = pair.tool.corner ? [pair.first,pair.second] : [pair.first]
                 for id in affected where !created.contains(id) && parents[id] == nil {
                     guard let line = scene.lines.first(where:{ $0.id == id && $0.kind == "LINE" }) else { throw unsupported }
@@ -262,10 +264,38 @@ extension Library {
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
-            guard additions.isEmpty, shapes.isEmpty, scene.omissions.isEmpty else {
-                throw CADFailure(reason:"DWG 写回仅支持无缺失预览的已有直线、圆和圆弧修改。")
+            guard shapes.isEmpty, newPaths.isEmpty, scene.omissions.isEmpty, additions.count <= 253 else {
+                throw CADFailure(reason:"DWG 写回仅支持无缺失预览的部分直线、圆和圆弧编辑。")
             }
-            patched = try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:curves)
+            var names = [UnsafeMutablePointer<CChar>]()
+            defer { for name in names { free(name) } }
+            var entries = [OCAddition]()
+            for line in additions {
+                guard line.block == nil, line.rgb == nil, !line.layer.utf8.contains(0),
+                      let name = strdup(line.layer) else { throw unsupported }
+                names.append(name)
+                var entry = OCAddition()
+                entry.layer = UnsafePointer(name)
+                entry.parent = parents[line.id] ?? 0
+                if let curve = CurveEdit(in:scene,id:line.id)?.native {
+                    entry.kind = curve.arc == 0 ? 1 : 2
+                    entry.a = curve.center
+                    entry.radius = curve.radius
+                    entry.start = curve.start
+                    entry.end = curve.end
+                } else {
+                    guard line.kind == "LINE" else { throw unsupported }
+                    entry.a = OCPoint(x:line.a.x,y:line.a.y,z:line.a.z)
+                    entry.b = OCPoint(x:line.b.x,y:line.b.y,z:line.b.z)
+                }
+                entries.append(entry)
+            }
+            var first: UInt32 = 0
+            patched = try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:curves,
+                                              additions:entries,first:&first)
+            for (index,line) in additions.enumerated() {
+                handles[line.id] = UInt64(first) + UInt64(index)
+            }
         } else {
             let updated = changed.isEmpty && curves.isEmpty ? original : try DXFPatch.update(original,lines:changed,curves:curves)
             var geometry = shapes

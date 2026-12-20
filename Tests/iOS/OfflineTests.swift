@@ -250,6 +250,25 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:item.url),original)
     }
 
+    func testR2000AppendAndReopen() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let edits = [try Edit(id:0x3b,command:"COPY @1,2"),
+                     Edit(create:try Primitive("CIRCLE 10,20 5",layer:"Walls")),
+                     Edit(create:try Primitive("ARC 10,20 9 15 120",layer:"Walls"))]
+        let scene = try d.replay(History(done:edits))
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let reread = try Drawing.load(temp)
+        XCTAssertEqual(reread.lines.first { $0.id == 0x4a }?.a,.init(31,2,0))
+        XCTAssertEqual(reread.circles[0x4b]?.radius,5)
+        XCTAssertEqual(reread.arcs[0x4c]?.radius,9)
+        XCTAssertEqual(reread.labels,d.labels)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testR2000PatchBoundaries() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let original = try Data(contentsOf:url)
@@ -270,7 +289,7 @@ final class OfflineTests: XCTestCase {
         let reread = try Drawing.load(temp)
         XCTAssertEqual(reread.lines.first { $0.id == 0x3b }?.a,.init(150,0,0))
         XCTAssertEqual(reread.lines.first { $0.id == 0x3e }?.b,.init(120,90,0))
-        for command in ["COPY @1,2","ERASE"] {
+        for command in ["ERASE"] {
             let invalid = try d.replay(History(done:[try Edit(id:0x3b,command:command)]))
             do {
                 _ = try await Library.shared.export(item,scene:invalid,target:"dwg")
