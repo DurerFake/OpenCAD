@@ -15,6 +15,10 @@ $env:Path = "$(Resolve-Path $Libre);$env:Path"
 New-Item -Force -ItemType Directory .build | Out-Null
 & $Zig cc "-I$inc" -IBridge -c Formats/Reader.c -o .build/reader.o
 Confirm-OpenCADStep
+& $Zig c++ -O2 -fno-exceptions -std=c++17 -IBridge Core/Spatial.cpp Tests/spatial.cpp -o .build/spatial.exe
+Confirm-OpenCADStep
+& .build/spatial.exe
+Confirm-OpenCADStep
 & $Zig cc -IBridge -c Core/Geometry.cpp -o .build/geometry.o
 Confirm-OpenCADStep
 & $Zig cc -IBridge -c Core/ConicIntersections.cpp -o .build/conics.o

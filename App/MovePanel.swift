@@ -83,7 +83,10 @@ extension Camera {
     func pickLine(_ point: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>, mode: PickMode = .line) -> Segment? {
         var best: Segment?
         var distance: CGFloat = 18
-        for line in d.lines where d.visible(line.layer,block:line.block,hidden:hidden) && line.a.z == line.b.z {
+        let window = pickWindow(point,in:d,size:size,reach:18)
+        for index in PickIndex.query(d.lineIndex,window,count:d.lines.count) {
+            let line = d.lines[index]
+            guard d.visible(line.layer,block:line.block,hidden:hidden), line.a.z == line.b.z else { continue }
             switch mode {
             case .curve:
                 guard line.block == nil, line.kind == "CIRCLE" || line.kind == "ARC",

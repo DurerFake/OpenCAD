@@ -818,6 +818,74 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(matches,[.init(5,0,0)])
     }
 
+    func testIndexedPickingMatchesFullScan() throws {
+        let d = Drawing()
+        let size = CGSize(width:390,height:740)
+        let origin = SIMD3<Double>(100000000,200000000,0)
+        for i in 0..<400 {
+            let base = origin + SIMD3(Double(i%20)*100,Double(i/20)*100,Double(i%3))
+            let id = UInt64(10*i+1)
+            let a = base + SIMD3(8,0,0)
+            let b = base + SIMD3(8,12,0)
+            d.lines.append(Segment(id:id,layer:"A",kind:"LINE",a:a,b:b))
+            d.lines.append(Segment(id:id+1,layer:"B",kind:"LINE",a:a,b:b))
+            d.lines.append(Segment(id:id+2,layer:"B",kind:"LINE",a:base+SIMD3(0,6,0),b:base+SIMD3(16,6,0)))
+            let p = SIMD2(base.x,base.y)
+            let path = Polyline(id:id+3,layer:"P",z:base.z,vertices:[
+                PolyVertex(point:p+SIMD2(20,0),bulge:1),PolyVertex(point:p+SIMD2(40,0)),
+                PolyVertex(point:p+SIMD2(40,20))])
+            d.polylines[path.id] = path
+            d.lines += try path.geometry().edges
+            d.faces.append(Face(layer:"cover",a:base+SIMD3(0,-6,5),b:base+SIMD3(16,-6,5),
+                                c:base+SIMD3(8,10,5)))
+        }
+        d.fit()
+        XCTAssertNotNil(d.lineIndex)
+        XCTAssertNotNil(d.vertexIndex)
+        XCTAssertNotNil(d.faceIndex)
+        XCTAssertNotNil(d.curveIndex)
+        let reference = Drawing()
+        reference.lines = d.lines
+        reference.faces = d.faces
+        reference.curves = d.curves
+        reference.polylines = d.polylines
+        reference.center = d.center
+        reference.extent = d.extent
+        let camera = Camera(zoom:80)
+        let tap = camera.screen(origin+SIMD3(8,0,0),in:d,size:size)
+        let window = camera.pickWindow(tap,in:d,size:size,reach:24)
+        let hits = PickIndex.query(d.lineIndex,window,count:d.lines.count)
+        XCTAssertLessThan(hits.count,d.lines.count/10)
+        XCTAssertEqual(camera.pickLine(tap,in:d,size:size,hidden:[])?.id,1)
+        XCTAssertEqual(camera.pickLine(tap,in:d,size:size,hidden:["A"])?.id,2)
+        XCTAssertNil(camera.nearest(tap,in:d,size:size,hidden:[]))
+        XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:["cover"]),origin+SIMD3(8,0,0))
+        let probes: [(SnapKind,SIMD3<Double>)] = [
+            (.endpoint,.init(8,0,0)),(.intersection,.init(8,6,0)),(.midpoint,.init(40,10,0)),
+            (.center,.init(30,0,0)),(.quadrant,.init(30,-10,0)),(.endpoint,.init(20,0,0))]
+        for view in [camera,Camera(zoom:90,offset:.init(width:15,height:-70),yaw:-0.8,pitch:0.6)] {
+            for i in [0,189,399] {
+                let base = origin + SIMD3(Double(i%20)*100,Double(i/20)*100,Double(i%3))
+                for (snap,delta) in probes {
+                    let target = base+delta
+                    let touch = view.screen(target,in:d,size:size)
+                    let actual = view.nearest(touch,in:d,size:size,hidden:["cover"],snap:snap)
+                    let expected = view.nearest(touch,in:reference,size:size,hidden:["cover"],snap:snap)
+                    XCTAssertEqual(actual,expected)
+                    XCTAssertEqual(try XCTUnwrap(actual),target)
+                }
+                let edge = view.screen(base+SIMD3(30,-10,0),in:d,size:size)
+                XCTAssertEqual(view.curve(at:edge,in:d,size:size,hidden:[])?.id,UInt64(i*10+4))
+            }
+        }
+        d.lines[0] = d.lines[1]
+        XCTAssertNil(d.lineIndex)
+        XCTAssertEqual(camera.pickLine(tap,in:d,size:size,hidden:[])?.id,2)
+        d.fit()
+        XCTAssertNotNil(d.lineIndex)
+        XCTAssertEqual(camera.pickLine(tap,in:d,size:size,hidden:[])?.id,2)
+    }
+
     func testVisibleSnapsAndSlopedArea() throws {
         let d = Drawing()
         let size = CGSize(width:390,height:600)

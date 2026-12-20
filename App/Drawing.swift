@@ -42,12 +42,19 @@ final class Drawing {
     private var activeRGB: UInt32?
     private var activeLayer = "0"
     var base: [Segment] = []
-    var curves = [CircularFeature]()
+    var lineIndex, faceIndex, curveIndex, vertexIndex: PickIndex?
+    var vertexGroups = [VertexGroup]()
+    var curves = [CircularFeature]() { didSet { curveIndex = nil } }
     var circles = [UInt64:CADCircle]()
     var arcs = [UInt64:CADArc]()
     var baseArcs = [UInt64:CADArc]()
     var baseCircles = [UInt64:CADCircle]()
-    var polylines: [UInt64:Polyline] = [:]
+    var polylines: [UInt64:Polyline] = [:] {
+        didSet {
+            vertexIndex = nil
+            if !vertexGroups.isEmpty { vertexGroups.removeAll() }
+        }
+    }
     var basePolylines: [UInt64:Polyline] = [:]
     var ribbons: [Face] = []
     var importedHatches = [Hatch]()
@@ -64,9 +71,9 @@ final class Drawing {
     var dimensions = [UInt64:DimensionStyle]()
     var patterns: [UInt64:LinePattern] = [:]
     var owners: [UInt64:UInt64] = [:]
-    var lines: [Segment] = []
+    var lines: [Segment] = [] { didSet { lineIndex = nil; curveIndex = nil } }
     var labels: [CADLabel] = []
-    var faces: [Face] = []
+    var faces: [Face] = [] { didSet { faceIndex = nil } }
     var omissions: [String: Int] = [:]
     var warning: Int32 = 0
     var layers: [String] = []
@@ -198,6 +205,7 @@ final class Drawing {
     }
     func fit() {
         indexCurves()
+        buildPickIndices()
         let d = self
         let initial = d.lines.first?.a ?? d.labels.first?.position ?? d.faces.first?.a
         if let start = initial ?? hatches.first?.bounds.first {

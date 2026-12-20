@@ -104,7 +104,10 @@ extension Camera {
             guard p.x*p.x+p.y*p.y < reach*reach else { return nil }
             return edge.a+(edge.b-edge.a)*t
         }
-        for feature in d.curves where d.visible(feature.layer,block:feature.block,hidden:hidden) {
+        let window = pickWindow(tap,in:d,size:size,reach:24)
+        for index in PickIndex.query(d.curveIndex,window,count:d.curves.count) {
+            let feature = d.curves[index]
+            guard d.visible(feature.layer,block:feature.block,hidden:hidden) else { continue }
             switch snap {
             case .center: add(feature.center)
             case .quadrant: feature.quadrants { add($0) }
@@ -137,8 +140,10 @@ extension Camera {
         }
         if snap == .intersection {
             let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","POLYLINE_2D"]
-            for line in d.lines where kinds.contains(line.kind) && line.a.z == line.b.z &&
-                d.visible(line.layer,block:line.block,hidden:hidden) && closest(line) != nil {
+            for index in PickIndex.query(d.lineIndex,window,count:d.lines.count) {
+                let line = d.lines[index]
+                guard kinds.contains(line.kind), line.a.z == line.b.z,
+                      d.visible(line.layer,block:line.block,hidden:hidden), closest(line) != nil else { continue }
                 nearby.append(.segment(line.a,line.b))
             }
             // Bound the quadratic pair pass on very dense drawings.
@@ -149,8 +154,10 @@ extension Camera {
         }
         if snap == .endpoint || snap == .midpoint {
             let kinds: Set<String> = ["LINE","BLOCK_LINE","LWPOLYLINE","3DFACE","_3DFACE","MESH","POLYLINE_3D","POLYLINE_2D","SOLID"]
-            for shape in d.polylines.values where !hidden.contains(shape.layer) {
-                for (i,v) in shape.vertices.enumerated() {
+            func vertices(_ shape: Polyline,_ range: Range<Int>) {
+                guard !hidden.contains(shape.layer) else { return }
+                for i in range {
+                    let v = shape.vertices[i]
                     if snap == .endpoint { add(Point(v.point.x,v.point.y,shape.z)) }
                     else if i < shape.edgeCount && abs(v.bulge) < 1e-12 {
                         let p = v.point*0.5 + shape.vertices[(i+1)%shape.vertices.count].point*0.5
@@ -158,14 +165,26 @@ extension Camera {
                     }
                 }
             }
-            for line in d.lines where kinds.contains(line.kind) && d.polylines[line.id] == nil &&
-                    d.visible(line.layer,block:line.block,hidden:hidden) {
+            if d.vertexIndex == nil {
+                for shape in d.polylines.values { vertices(shape,shape.vertices.indices) }
+            } else {
+                for index in PickIndex.query(d.vertexIndex,window,count:d.vertexGroups.count) {
+                    let group = d.vertexGroups[index]
+                    if let shape = d.polylines[group.id] { vertices(shape,group.range) }
+                }
+            }
+            for index in PickIndex.query(d.lineIndex,window,count:d.lines.count) {
+                let line = d.lines[index]
+                guard kinds.contains(line.kind), d.polylines[line.id] == nil,
+                      d.visible(line.layer,block:line.block,hidden:hidden) else { continue }
                 if snap == .endpoint { add(line.a); add(line.b) }
                 else { add(line.a*0.5 + line.b*0.5) }
             }
         }
         var triangles = [(Point,Point,Point,Double)]()
-        for face in d.faces where d.visible(face.layer,block:face.block,hidden:hidden) {
+        for index in PickIndex.query(d.faceIndex,window,count:d.faces.count) {
+            let face = d.faces[index]
+            guard d.visible(face.layer,block:face.block,hidden:hidden) else { continue }
             let a = project(face.a), b = project(face.b), c = project(face.c)
             guard min(a.x,b.x,c.x) <= 24, max(a.x,b.x,c.x) >= -24,
                   min(a.y,b.y,c.y) <= 24, max(a.y,b.y,c.y) >= -24 else { continue }

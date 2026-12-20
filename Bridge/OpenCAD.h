@@ -72,6 +72,15 @@ int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextV
 typedef struct { OCPoint center, u, v; } OCEllipse;
 int oc_segment_ellipse(OCPoint a, OCPoint b, OCEllipse ellipse, OCPoint *out);
 int oc_ellipse_intersections(OCEllipse first, OCEllipse second, OCPoint *out);
+// Orthographic picking. Bounds are consumed only during construction.
+// Results are source indices in display-list order. A negative count
+// requests a full scan, including when the output buffer is too small.
+typedef struct { OCPoint low,high; } OCBox;
+typedef struct { OCPoint center,right,up; double extent,scale,x,y,reach; } OCPickWindow;
+typedef struct OCSpatial OCSpatial;
+OCSpatial *oc_index_build(const OCBox *bounds,int count);
+void oc_index_free(OCSpatial *index);
+int oc_index_query(const OCSpatial *index,OCPickWindow window,int *output,int capacity);
 double oc_distance(OCPoint a, OCPoint b);
 double oc_angle(OCPoint a, OCPoint vertex, OCPoint b);
 double oc_area(const OCPoint *points, int count);
