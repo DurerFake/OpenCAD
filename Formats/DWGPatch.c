@@ -412,10 +412,101 @@ static int compare_layer(const void *a,const void *b){
     return strcmp(((const LayerEntry*)a)->name,((const LayerEntry*)b)->name);
 }
 
+static void emit_double(uint8_t *p,size_t *pos,double x){
+    uint64_t value=raw(x);
+    for(unsigned i=0;i<8;i++) emit(p,pos,8,(unsigned)(value>>(8*i)));
+}
+static void emit_bd(uint8_t *p,size_t *pos,double x){
+    if(x==0 || x==1) emit(p,pos,2,x==0?2:1);
+    else {
+        emit(p,pos,2,0);
+        emit_double(p,pos,x);
+    }
+}
+static void emit_count(uint8_t *p,size_t *pos,unsigned value){
+    emit(p,pos,2,value<256?1:0);
+    for(unsigned j=0;j<(value<256?1u:4u);j++) emit(p,pos,8,value>>(8*j));
+}
+// Encode the actual vertices, not their preview tessellation. Preserve the
+// linetype generation flag on existing records. Widths use start/end pairs.
+static int path_data(uint8_t *p,size_t *pos,const OCAddition *a,unsigned flags){
+    const OCVertexData *v=a->vertices;
+    unsigned n=a->vertex_count;
+    if(!v || n<2 || n>20000 || !isfinite(a->a.z)) return 0;
+    if(a->closed) flags|=512;
+    if(a->a.z) flags|=8;
+    for(unsigned i=0;i<n;i++){
+        if(!isfinite(v[i].x) || !isfinite(v[i].y) || !isfinite(v[i].bulge) ||
+           !isfinite(v[i].start) || !isfinite(v[i].end) || v[i].start<0 || v[i].end<0) return 0;
+        if(i || a->closed){
+            unsigned j=i?i-1:n-1;
+            if(v[i].x==v[j].x && v[i].y==v[j].y) return 0;
+        }
+        if(v[i].bulge) flags|=16;
+        if(v[i].start || v[i].end) flags|=32;
+    }
+    emit(p,pos,2,0);
+    emit(p,pos,8,flags);
+    emit(p,pos,8,flags>>8);
+    if(flags&8) emit_bd(p,pos,a->a.z);
+    emit_count(p,pos,n);
+    if(flags&16) emit_count(p,pos,n);
+    if(flags&32) emit_count(p,pos,n);
+    for(unsigned i=0;i<n;i++){
+        double coords[]={v[i].x,v[i].y};
+        for(unsigned j=0;j<2;j++){
+            if(i){
+                double prior=j?v[i-1].y:v[i-1].x;
+                emit(p,pos,2,prior==coords[j]?0:3);
+                if(prior==coords[j]) continue;
+            }
+            emit_double(p,pos,coords[j]);
+        }
+    }
+    if(flags&16) for(unsigned i=0;i<n;i++) emit_bd(p,pos,v[i].bulge);
+    if(flags&32) for(unsigned i=0;i<n;i++){
+        emit_bd(p,pos,v[i].start);
+        emit_bd(p,pos,v[i].end);
+    }
+    return 1;
+}
+
+static int compare_path(const void *a,const void *b){
+    uint64_t x=((const OCAddition*)a)->target,y=((const OCAddition*)b)->target;
+    return (x>y)-(x<y);
+}
+// Preserve common properties, the original object ID and the complete
+// handle stream. Its bit alignment may change as vertices are inserted.
+static int replace_path(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
+    if(o->fixedtype!=DWG_TYPE_LWPOLYLINE || o->size<12 || o->bitsize>o->size*8 ||
+       o->bitsize!=o->hdlpos || o->common_size+10>=o->bitsize || bits(old,0,10)!=0x14d) return 0;
+    Dwg_Object_Entity *e=o->tio.entity;
+    if(!e || e->num_reactors || e->num_eed || e->entmode!=2 ||
+       (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
+    Dwg_Entity_LWPOLYLINE *path=e->tio.LWPOLYLINE;
+    if(!path || (path->flag&~(512|256|32|16|8|4)) || path->thickness ||
+       path->elevation!=a->a.z || (path->const_width && path->num_widths)) return 0;
+    size_t pos=10+o->common_size;
+    uint8_t *p=record+2;
+    if(!path_data(p,&pos,a,path->flag&256)) return 0;
+    size_t tail=(o->size*8-o->bitsize)/8;
+    size_t size=(pos+7)/8+tail;
+    if(size>=32768) return 0;
+    for(unsigned j=0;j<4;j++) put(p,10+8*j,8,(unsigned)(pos>>(8*j)));
+    for(size_t i=0;i<tail;i++) put(p,pos+8*i,8,bits(old,o->bitsize+8*i,8));
+    for(size_t i=pos+tail*8;i<size*8;i++) put(p,i,1,1);
+    record[0]=(uint8_t)size;
+    record[1]=(uint8_t)(size>>8);
+    write_crc(record,size+2,0);
+    o->bitsize=(unsigned)pos;
+    o->size=(unsigned)size;
+    return 1;
+}
+
 // A full ARC with four-byte handles fits in 96 bytes including CRC.
 static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const OCAddition *a,
                          unsigned id,unsigned prev,unsigned next,unsigned layer){
-    if(a->a.z || !isfinite(a->a.x+a->a.y)) return 0;
+    if((a->kind!=3 && a->a.z) || !isfinite(a->a.x+a->a.y)) return 0;
     if(a->parent){
         Dwg_Object *o=dwg_resolve_handle(d,a->parent);
         size_t flags=50+8*handle_bytes((unsigned)a->parent);
@@ -427,15 +518,17 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
            o->tio.entity->tio.LINE->extrusion.x || o->tio.entity->tio.LINE->extrusion.y ||
            o->tio.entity->tio.LINE->extrusion.z!=1) return 0;
     }
-    memset(record,255,96);
+    memset(record,255,96+42*a->vertex_count);
     uint8_t *p=record+2;
     size_t pos=0;
-    emit(p,&pos,10,0x113-a->kind);
+    emit(p,&pos,10,a->kind==3?0x14d:0x113-a->kind);
     pos+=32;
     emit_handle(p,&pos,0,id);
     emit(p,&pos,8,0x94); // no EED/preview, model space, no reactors, explicit links
     emit(p,&pos,18,0x3421d); // ByLayer, scale 1, visible
-    if(!a->kind){
+    if(a->kind==3){
+        if(!path_data(p,&pos,a,0)) return 0;
+    } else if(!a->kind){
         if(a->b.z || !isfinite(a->b.x+a->b.y) || (a->a.x==a->b.x && a->a.y==a->b.y)) return 0;
         emit(p,&pos,1,1);
         axis(p,&pos,a->a.x,a->b.x,3);
@@ -458,8 +551,9 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
     emit_handle(p,&pos,4,next);
     emit_handle(p,&pos,5,layer);
     size_t n=(pos+7)/8;
+    if(n>=32768) return 0;
     record[0]=(uint8_t)n;
-    record[1]=0;
+    record[1]=(uint8_t)(n>>8);
     write_crc(record,n+2,0);
     return n+4;
 }
@@ -480,6 +574,19 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=1;i<count;i++) if(updates[i-1].handle>=updates[i].handle) return 1;
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
 
+    const OCAddition *paths=added;
+    size_t path_count=0,vertex_total=0;
+    for(size_t i=0;i<num;i++){
+        if(added[i].target){
+            if(i!=path_count || added[i].kind!=3 || (i && added[i-1].target>=added[i].target)) return 1;
+            path_count++;
+        }
+        if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
+        vertex_total+=added[i].vertex_count;
+    }
+    if(vertex_total>2000000) return 1;
+    if(path_count) added+=path_count;
+    num-=path_count;
     // Only the contiguous six-section layout without a secondary directory,
     // object free space, or unknown trailing data can be relocated here.
     if(read32(bytes+21)!=6 || record_crc(bytes,79)!=bytes[79]+256*bytes[80]) return 5;
@@ -539,7 +646,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     }
     qsort(records,total,sizeof *records,compare_record);
     if(write_map(index,records,total)!=sz[2] || memcmp(bytes+map,index,sz[2])) goto done;
-    candidate=malloc(size+48*(count+curve_count)+96*num+12);
+    candidate=malloc(size+48*(count+curve_count)+96*(num+path_count)+42*vertex_total+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
@@ -554,7 +661,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         write32(candidate+35,addr[1]+header_growth);
     }
     const size_t new_start=start+header_growth;
-    size_t cursor=start,pos=new_start,found=0;
+    size_t cursor=start,pos=new_start,found=0,paths_found=0;
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=records[i].object;
         size_t record_size=o->size+4;
@@ -568,9 +675,15 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         OCCurveUpdate ck={.handle=o->handle.value};
         const OCCurveUpdate *curve=curve_count?bsearch(&ck,curves,curve_count,sizeof *curves,compare_curve):NULL;
         const OCLineUpdate *line=count?bsearch(&key,updates,count,sizeof *updates,compare_update):NULL;
-        if(curve || line){
+        OCAddition pk={.target=o->handle.value};
+        const OCAddition *shape=path_count?bsearch(&pk,paths,path_count,sizeof *paths,compare_path):NULL;
+        Dwg_Object local=*o;
+        if(shape){
+            if(!records[i].model || curve || line ||
+               !replace_path(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
+            paths_found++;
+        } else if(curve || line){
             if(!records[i].model || (curve && line) || ++found>count+curve_count) goto done;
-            Dwg_Object local=*o;
             local.address=2;
             if(curve){
                 if(!patch_curve(candidate+pos,record_size,&local,curve,&growth)) goto done;
@@ -578,12 +691,12 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         }
         if(num && o==model && !replace_last(candidate+pos+2,model,seed+(unsigned)num-1,&growth)) goto done;
         if(num && o==last){
-            if(!link_next(candidate+pos+2,o,&growth,seed)) goto done;
+            if(!link_next(candidate+pos+2,&local,&growth,seed)) goto done;
         }
         cursor+=record_size;
-        pos+=record_size+growth;
+        pos+=local.size+4+growth;
     }
-    if(found!=count+curve_count || cursor!=map-2 || pos<=cursor) goto done;
+    if(found!=count+curve_count || cursor!=map-2 || paths_found!=path_count || (!path_count && pos<=cursor)) goto done;
     for(unsigned i=0;i<num;i++){
         unsigned id=seed+i;
         records[total+i].handle=id;

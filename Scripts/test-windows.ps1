@@ -51,7 +51,10 @@ $appended = Join-Path .build ("appended-" + [Guid]::NewGuid().ToString() + ".dwg
 & .build/patch.exe Fixtures/Studio.dwg $candidate .build/Dimensions.dwg $expanded $appended
 Confirm-OpenCADStep
 if ((Get-FileHash Fixtures/Studio.dwg).Hash -ne $originalHash) { throw "Source DWG changed" }
-& .build/read.exe $candidate $expanded $appended
+$paths = Join-Path .build ("paths-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --paths Fixtures/Studio.dwg $paths
+Confirm-OpenCADStep
+& .build/read.exe $candidate $expanded $appended $paths
 Confirm-OpenCADStep
 $batchArgs = @()
 $extra = @()
@@ -59,6 +62,8 @@ if ($Compare) {
     dotnet build Research/Compare -c Release
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+    & dotnet $extra[1] --verify-paths Fixtures/Studio.dwg $paths
+    Confirm-OpenCADStep
     & dotnet $extra[1] --verify-lines Fixtures/Studio.dwg $candidate
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-append Fixtures/Studio.dwg $appended

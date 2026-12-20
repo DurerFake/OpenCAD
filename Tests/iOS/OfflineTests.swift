@@ -250,6 +250,36 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:item.url),original)
     }
 
+    func testR2000PolylineRoundTrip() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let (item,d) = try await Library.shared.importFile(url)
+        var path = try Polyline.parse("PLINE 10,20,0.5 30,20,-0.25 30,40",layer:"Walls")
+        path.z = 5
+        path.vertices[0].start = 1
+        path.vertices[0].end = 2
+        path.vertices[1].start = 2
+        let rect = Edit(create:try Primitive("RECTANG 1,2 4,6",layer:"Walls"))
+        let scene = try d.replay(History(done:[rect,Edit(poly:PolyChange(remove:[],add:[path]))]))
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let (again,check) = try await Library.shared.importFile(temp)
+        XCTAssertEqual(check.polylines[0x4a]?.closed,true)
+        path.id = 0x4b
+        XCTAssertEqual(check.polylines[path.id],path)
+        path.vertices = [PolyVertex(point:.zero),PolyVertex(point:.init(1,2))]
+        let change = Edit(poly:PolyChange(remove:[path.id],add:[path]))
+        let line = Edit(create:try Primitive("LINE 1,2 10,20",layer:"Walls"))
+        let second = try check.replay(History(done:[change,line]))
+        let saved = try await Library.shared.export(again,scene:second,target:"dwg")
+        try saved.bytes.write(to:temp)
+        let final = try Drawing.load(temp)
+        XCTAssertEqual(final.polylines[path.id],path)
+        XCTAssertEqual(final.lines.last?.id,0x4c)
+        XCTAssertEqual(final.labels,d.labels)
+    }
+
     func testR2000ArrayAcrossHandleBoundary() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let (item,d) = try await Library.shared.importFile(url)
@@ -561,10 +591,14 @@ final class OfflineTests: XCTestCase {
                 linked = linked.replacingOccurrences(of:"  0\nEOF",with:"330\n3A\n  0\nEOF")
                 XCTAssertThrowsError(try DXFPolyline.patch(Data(linked.utf8),shapes:[p.id:p]))
             } else {
-                do {
-                    _ = try await Library.shared.export(item,scene:loaded,target:ext)
-                    XCTFail("Unverified DWG rewrite")
-                } catch is CADFailure {}
+                let output = try await Library.shared.export(item,scene:loaded,target:ext)
+                let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+                defer { try? FileManager.default.removeItem(at:temp) }
+                try output.bytes.write(to:temp)
+                let check = try Drawing.load(temp)
+                XCTAssertEqual(check.polylines[source.id],p)
+                XCTAssertEqual(check.ribbons,loaded.ribbons)
+                XCTAssertEqual(check.labels,d.labels)
             }
         }
     }

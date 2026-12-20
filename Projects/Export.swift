@@ -199,7 +199,6 @@ extension Library {
                 continue
             }
             if let poly = edit.poly {
-                guard ext == "dxf" else { throw unsupported }
                 for id in poly.remove {
                     if scene.basePolylines[id] != nil {
                         guard let shape = scene.polylines[id], poly.add.contains(where:{ $0.id == id }) else {
@@ -264,20 +263,48 @@ extension Library {
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
-            guard shapes.isEmpty, newPaths.isEmpty, scene.omissions.isEmpty, additions.count <= 10000 else {
-                throw CADFailure(reason:"DWG 写回仅支持无缺失预览的部分直线、圆和圆弧编辑。")
+            guard scene.omissions.isEmpty, additions.count + shapes.count <= 10000 else {
+                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线合计不超过 10,000 个。")
+            }
+            var buffers = [UnsafeMutablePointer<OCVertexData>]()
+            defer { for buffer in buffers { buffer.deallocate() } }
+            var vertexTotal = 0
+            func pathEntry(_ path: Polyline) throws -> OCAddition {
+                let count = path.vertices.count
+                vertexTotal += count
+                guard (2...20000).contains(count), vertexTotal <= 2000000 else {
+                    throw CADFailure(reason:"多段线顶点数超出 DWG 写入范围，已保留本地修改。")
+                }
+                let buffer = UnsafeMutablePointer<OCVertexData>.allocate(capacity:count)
+                buffers.append(buffer)
+                for (i,v) in path.vertices.enumerated() {
+                    buffer.advanced(by:i).initialize(to:OCVertexData(x:v.point.x,y:v.point.y,bulge:v.bulge,
+                                                                   start:v.start,end:v.end))
+                }
+                var entry = OCAddition()
+                entry.kind = 3
+                entry.a = OCPoint(x:0,y:0,z:path.z)
+                entry.vertices = UnsafePointer(buffer)
+                entry.vertex_count = UInt32(count)
+                entry.closed = path.closed ? 1 : 0
+                return entry
             }
             var names = [UnsafeMutablePointer<CChar>]()
             defer { for name in names { free(name) } }
             var entries = [OCAddition]()
+            for shape in shapes.values.sorted(by:{ $0.id < $1.id }) {
+                var entry = try pathEntry(shape)
+                entry.target = shape.id
+                entries.append(entry)
+            }
             for line in additions {
                 guard line.block == nil, line.rgb == nil, !line.layer.utf8.contains(0),
                       let name = strdup(line.layer) else { throw unsupported }
                 names.append(name)
                 var entry = OCAddition()
-                entry.layer = UnsafePointer(name)
-                entry.parent = parents[line.id] ?? 0
-                if let curve = CurveEdit(in:scene,id:line.id)?.native {
+                if let path = newPaths[line.id] {
+                    entry = try pathEntry(path)
+                } else if let curve = CurveEdit(in:scene,id:line.id)?.native {
                     entry.kind = curve.arc == 0 ? 1 : 2
                     entry.a = curve.center
                     entry.radius = curve.radius
@@ -288,6 +315,8 @@ extension Library {
                     entry.a = OCPoint(x:line.a.x,y:line.a.y,z:line.a.z)
                     entry.b = OCPoint(x:line.b.x,y:line.b.y,z:line.b.z)
                 }
+                entry.layer = UnsafePointer(name)
+                entry.parent = parents[line.id] ?? 0
                 entries.append(entry)
             }
             var first: UInt32 = 0

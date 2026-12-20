@@ -5,6 +5,35 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if (args.Length == 3 && args[0] == "--verify-paths")
+{
+    var before = DwgReader.Read(args[1]).Entities.ToDictionary(e => e.Handle);
+    var after = DwgReader.Read(args[2]).Entities.ToDictionary(e => e.Handle);
+    if (after.Count != before.Count + 1) throw new InvalidDataException("Incorrect path count");
+    foreach (var (id, old) in before)
+    {
+        var e = after[id];
+        if (e.GetType() != old.GetType() || e.Layer.Name != old.Layer.Name)
+            throw new InvalidDataException($"Changed original entity {id:X}");
+    }
+    foreach (ulong id in new ulong[] { 0x3a, 0x4a })
+    {
+        bool closed = id == 0x3a;
+        if (after[id] is not LwPolyline p || p.Layer.Name != "Walls" || p.IsClosed != closed ||
+            p.Elevation != (closed ? 0 : 5) || p.Vertices.Count != (closed ? 4 : 3))
+            throw new InvalidDataException($"Unexpected polyline {id:X}");
+        var expected = new[] { (10,20,0.5,1,2), (30,20,-0.25,2,0), (30,40,0.0,0,0), (10,40,0.0,0,0) };
+        for (int i = 0; i < p.Vertices.Count; i++)
+        {
+            var (x,y,b,start,end) = expected[i];
+            var v = p.Vertices[i];
+            if (v.Location.X != x || v.Location.Y != y || v.Bulge != b || v.StartWidth != start || v.EndWidth != end)
+                throw new InvalidDataException($"Incorrect polyline vertex {id:X}/{i}");
+        }
+    }
+    Console.WriteLine("ACadSharp verified open and closed paths, coordinates, elevations, bulges, widths");
+    return;
+}
 if (args.Length == 6 && args[0] == "--verify-batch")
 {
     var before = DwgReader.Read(args[1]).Entities.ToDictionary(e => e.Handle);

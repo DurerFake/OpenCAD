@@ -9,12 +9,16 @@ typedef struct { uint64_t handle; OCPoint a,b; } OCLineUpdate;
 typedef struct { uint64_t handle; OCPoint center; double radius, start, end; int arc; } OCCurveUpdate;
 int oc_patch_geometry(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *lines,
                       size_t count, const OCCurveUpdate *curves, size_t curve_count);
+typedef struct { double x,y,bulge,start,end; } OCVertexData;
 typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE
     OCPoint a,b;
     double radius,start,end;
+    const OCVertexData *vertices;
+    unsigned vertex_count,closed;
+    uint64_t target; // Nonzero for existing paths, sorted before all new objects.
 } OCAddition;
 // Both append and repack return storage owned by the caller. Release with free().
 int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,

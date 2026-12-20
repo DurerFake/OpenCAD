@@ -18,6 +18,50 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc==4 && !strcmp(argv[1],"--paths")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCVertexData vertices[]={{10,20,0.5,1,2},{30,20,-0.25,2,0},{30,40},{10,40}};
+        OCAddition shapes[]={
+            {.kind=3,.vertices=vertices,.vertex_count=4,.closed=1,.target=0x3a},
+            {.kind=3,.vertices=vertices,.vertex_count=3,.a={0,0,5},.layer="Walls"}
+        };
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,shapes,2,&seed,&output,&length);
+        printf("Path status %d, %zu bytes\n",status,length);
+        fflush(stdout);
+        assert(!status && seed==0x4a);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        // Shorten the last path and link a new entity after its shifted handle stream.
+        OCAddition again[]={
+            {.kind=3,.vertices=vertices+2,.vertex_count=2,.a={0,0,5},.target=0x4a},
+            {.layer="Walls",.a={0,0,0},.b={3,4,0}}
+        };
+        uint8_t *second=NULL;
+        size_t updated=0;
+        assert(!oc_append_dwg(argv[3],output,length,NULL,0,NULL,0,again,1,&seed,&second,&updated));
+        assert(updated<length);
+        free(second);
+        assert(!oc_append_dwg(argv[3],output,length,NULL,0,NULL,0,again,2,&seed,&second,&updated));
+        assert(seed==0x4b);
+        free(second);
+        again[0].a.z=0;
+        assert(oc_append_dwg(argv[3],output,length,NULL,0,NULL,0,again,1,&seed,&second,&updated));
+        assert(!second && !updated);
+        shapes[0].target=0x3b;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,shapes,1,&seed,&second,&updated));
+        shapes[0].target=0x3a;
+        vertices[0].end=-1;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,shapes,1,&seed,&second,&updated));
+        vertices[0].end=NAN;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,shapes,1,&seed,&second,&updated));
+        assert(!second && !updated);
+        free(input);
+        free(output);
+        return 0;
+    }
     if(argc==6 && !strcmp(argv[1],"--batch")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
