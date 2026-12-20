@@ -61,7 +61,7 @@ struct PaperFill {
                 if (distance < 0) != (next < 0) {
                     let t = distance/(distance-next)
                     let cut = previous + (point-previous)*t
-                    guard cut.x.isFinite, cut.y.isFinite, cut.w.isFinite else { throw Hatch.invalid }
+                    guard cut.x.isFinite, cut.y.isFinite, cut.z.isFinite, cut.w.isFinite else { throw Hatch.invalid }
                     output.append(cut)
                 }
                 if next >= 0 { output.append(point) }
@@ -72,6 +72,56 @@ struct PaperFill {
             start = end
         }
         return polygon
+    }
+
+    private func clippedTriangle(_ projected: [P],budget: inout Int,
+                                 emit: ([P]) throws -> Void) throws {
+        let clipped = try clip(projected,to:rectangle,budget:&budget)
+        guard clipped.count >= 3 else { return }
+        if pieces.isEmpty {
+            try emit(clipped)
+        } else if case .ellipse(let center,_,_) = mask.boundary,
+                  clipped.allSatisfy({ mask.contains(center+(V($0.x,$0.y)-center)/cos(Double.pi/256)) }) {
+            try emit(clipped)
+        } else {
+            for piece in pieces {
+                try emit(clip(clipped,to:piece,budget:&budget))
+            }
+        }
+    }
+
+    func surfaces(from model: Drawing,to page: Drawing,hidden: Set<String>,budget: inout Int) throws {
+        let light = simd_normalize(viewport.right*0.35-viewport.up*0.45+viewport.normal)
+        func vertex(_ p: SIMD3<Double>) throws -> P {
+            let xy = viewport.project(p), z = viewport.depth(p)
+            guard xy.x.isFinite, xy.y.isFinite, z.isFinite else { throw Hatch.invalid }
+            return P(xy.x,xy.y,z,0)
+        }
+        func position(_ p: P) -> SIMD3<Double> { .init(p.x,p.y,p.z) }
+        for ribbon in [false,true] {
+            let faces = ribbon ? model.ribbons : model.faces
+            for (i,face) in faces.enumerated() {
+                if i % 1024 == 0 { try Task.checkCancellation() }
+                guard model.visible(face.layer,block:face.block,hidden:hidden) else { continue }
+                let n = simd_cross(face.b-face.a,face.c-face.a)
+                let length = simd_length(n)
+                guard length.isFinite, length > 0, simd_dot(n,viewport.normal) != 0 else { continue }
+                let intensity = abs(simd_dot(n/length,light))
+                let rgb = face.rgb ?? model.layerInfo[face.layer]?.rgb
+                let vertices = try [vertex(face.a),vertex(face.b),vertex(face.c)]
+                try clippedTriangle(vertices,budget:&budget) { polygon in
+                    guard polygon.count > 2 else { return }
+                    let a = position(polygon[0])
+                    for j in 2..<polygon.count {
+                        let b = position(polygon[j-1]), c = position(polygon[j])
+                        if (b.x-a.x)*(c.y-a.y) == (c.x-a.x)*(b.y-a.y) { continue }
+                        guard page.faces.count+page.ribbons.count < 1000000 else { throw Hatch.dense }
+                        let copy = Face(layer:face.layer,a:a,b:b,c:c,rgb:rgb,paperLight:intensity)
+                        if ribbon { page.ribbons.append(copy) } else { page.faces.append(copy) }
+                    }
+                }
+            }
+        }
     }
 
     func project(_ fill: Hatch,budget: inout Int,limit: Int) throws -> Hatch? {
@@ -105,21 +155,11 @@ struct PaperFill {
         for i in stride(from:0,to:fill.triangles.count,by:3) {
             if i % 3072 == 0 { try Task.checkCancellation() }
             let projected = fill.triangles[i..<(i+3)].map { p -> P in
-                let q = viewport.project(.init(p.x,p.y,p.z))
-                return P(q.x,q.y,0,p.w)
+                let point = SIMD3(p.x,p.y,p.z)
+                let q = viewport.project(point)
+                return P(q.x,q.y,viewport.depth(point),p.w)
             }
-            let clipped = try clip(projected,to:rectangle,budget:&budget)
-            guard clipped.count >= 3 else { continue }
-            if pieces.isEmpty {
-                try emit(clipped)
-            } else if case .ellipse(let center,_,_) = mask.boundary,
-                      clipped.allSatisfy({ mask.contains(center+(V($0.x,$0.y)-center)/cos(Double.pi/256)) }) {
-                try emit(clipped)
-            } else {
-                for piece in pieces {
-                    try emit(clip(clipped,to:piece,budget:&budget))
-                }
-            }
+            try clippedTriangle(projected,budget:&budget,emit:emit)
         }
         for i in stride(from:0,to:fill.strokes.count,by:2) {
             if i % 4096 == 0 { try Task.checkCancellation() }
@@ -134,7 +174,10 @@ struct PaperFill {
             }
         }
         guard result.vertexCount > 0 else { return nil }
-        result.bounds = [.init(low.x,low.y,0),.init(high.x,high.y,0)]
+        var z0 = Double.infinity, z1 = -Double.infinity
+        for p in result.triangles { z0 = min(z0,p.z); z1 = max(z1,p.z) }
+        for p in result.strokes { z0 = min(z0,p.z); z1 = max(z1,p.z) }
+        result.bounds = [.init(low.x,low.y,z0),.init(high.x,high.y,z1)]
         return result
     }
 }

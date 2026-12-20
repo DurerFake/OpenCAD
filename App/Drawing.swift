@@ -45,6 +45,7 @@ struct Face: Equatable {
     let a,b,c: SIMD3<Double>
     var block: Int?
     var rgb: UInt32?
+    var paperLight: Double?
 }
 
 final class Drawing {
@@ -254,7 +255,8 @@ final class Drawing {
             buildPickIndices()
         }
         let d = self
-        let initial = d.lines.first?.a ?? d.labels.first?.position ?? d.faces.first?.a
+        let surface = d.faces.first?.a ?? d.ribbons.first?.a
+        let initial = d.lines.first?.a ?? d.labels.first?.position ?? surface
         if let start = initial ?? hatches.first?.bounds.first {
             var low = start, high = start
             for hatch in hatches {
@@ -268,7 +270,7 @@ final class Drawing {
                     high[i] = max(high[i],line.a[i],line.b[i])
                 }
             }
-            for face in faces {
+            for face in [faces,ribbons].joined() {
                 for i in 0..<3 {
                     low[i] = min(low[i],face.a[i],face.b[i],face.c[i])
                     high[i] = max(high[i],face.a[i],face.b[i],face.c[i])

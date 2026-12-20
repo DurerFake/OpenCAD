@@ -15,7 +15,7 @@ enum StandardView: String, CaseIterable {
 extension Camera {
     // Use the visible projected bounds without changing the model-space origin.
     func fitted(_ d: Drawing,hidden: Set<String>,size: CGSize) -> Camera {
-        var result = Camera(yaw:yaw,pitch:pitch)
+        var result = Camera(yaw:yaw,pitch:pitch,wireframe:wireframe)
         guard size.width > 0, size.height > 0 else { return result }
         var minX = Double.infinity, minY = Double.infinity
         var maxX = -Double.infinity, maxY = -Double.infinity

@@ -26,6 +26,11 @@ struct PaperPanel: View {
             HStack {
                 Button("返回模型") { dismiss() }
                 Spacer()
+                if let page, !page.faces.isEmpty {
+                    Button { camera.wireframe.toggle() } label: {
+                        Image(systemName:camera.wireframe ? "cube" : "cube.fill")
+                    }.accessibilityLabel(camera.wireframe ? "切换到着色" : "切换到线框")
+                }
                 Menu {
                     ForEach(model.layouts) { tab in
                         Button(tab.name) { layout = tab }
@@ -44,14 +49,14 @@ struct PaperPanel: View {
                             .onEnded { camera = adjusted($0.translation,1) })
                         .simultaneousGesture(MagnificationGesture().updating($magnification) { v,state,_ in state = v }
                             .onEnded { camera = adjusted(.zero,$0) })
-                        .onAppear { camera = Camera().fitted(page,hidden:hidden,size:proxy.size) }
-                        .onChange(of:proxy.size) { camera = Camera().fitted(page,hidden:hidden,size:$0) }
+                        .onAppear { camera = Camera(wireframe:camera.wireframe).fitted(page,hidden:hidden,size:proxy.size) }
+                        .onChange(of:proxy.size) { camera = Camera(wireframe:camera.wireframe).fitted(page,hidden:hidden,size:$0) }
                         .overlay(alignment:.bottomTrailing) {
-                            Button("全图") { camera = Camera().fitted(page,hidden:hidden,size:proxy.size) }
+                            Button("全图") { camera = Camera(wireframe:camera.wireframe).fitted(page,hidden:hidden,size:proxy.size) }
                                 .buttonStyle(.borderedProminent).padding()
                         }
                         .overlay {
-                            if page.lines.isEmpty && page.labels.isEmpty && page.faces.isEmpty && page.hatches.isEmpty {
+                            if page.lines.isEmpty && page.labels.isEmpty && page.faces.isEmpty && page.ribbons.isEmpty && page.hatches.isEmpty {
                                 Text("此布局没有可预览内容").padding().background(.regularMaterial)
                             }
                         }
@@ -74,7 +79,7 @@ struct PaperPanel: View {
                 ProgressView("正在读取布局")
                 Spacer()
             }
-            Text("只读布局 · 正交视口显示线框和填充，俯视时显示文字")
+            Text("只读布局 · 正交视口支持面片、线宽与填充，俯视时显示文字")
                 .font(.caption).foregroundStyle(.secondary).padding()
         }
         .task(id:layout.id) {

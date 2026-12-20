@@ -191,7 +191,7 @@ extension Camera {
             if snap == .endpoint { add(face.a); add(face.b); add(face.c) }
             let u = b-a, v = c-a
             let det = u.x*v.y-u.y*v.x
-            if abs(det) > 1e-12 { triangles.append((a,u,v,det)) }
+            if !wireframe && abs(det) > 1e-12 { triangles.append((a,u,v,det)) }
         }
         let ordered = candidates.values.sorted {
             $0.distance == $1.distance ? $0.view.z > $1.view.z : $0.distance < $1.distance

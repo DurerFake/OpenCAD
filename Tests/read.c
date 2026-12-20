@@ -72,6 +72,10 @@ static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
 static unsigned vertices,closedVertices;
 static void vertex(void *ctx,uint64_t id,const char *layer,unsigned index,int closed,OCPoint point,double bulge,double start,double end){
     ++vertices;
+    if(strstr((const char *)ctx,"Surfaces.")){
+        assert(!closed && point.z==2 && !strcmp(layer,"Band"));
+        if(!index) assert(start==1 && end==8);
+    }
     if(closed) ++closedVertices;
     if(strstr((const char *)ctx,"Studio.") || strstr((const char *)ctx,"Plan.dxf"))
         assert(index+1==vertices && closed && bulge==0 && start==0 && end==0);
@@ -181,6 +185,7 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==13 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
+        if(strstr(argv[i],"Surfaces.")) assert(faces==4 && vertices==2 && !unsupported && code==0);
         if(strstr(argv[i],"Tiles.")) assert(fills==6 && segments==3 && !unsupported && code==0);
         if(strstr(argv[i],"Profiles.")) assert(fills==4 && !unsupported && code==0);
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);

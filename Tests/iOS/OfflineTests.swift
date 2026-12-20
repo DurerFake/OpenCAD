@@ -134,6 +134,82 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testClippedSurfaceDepthAndWidths() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Surfaces",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let layout = try XCTUnwrap(d.layouts.first)
+            XCTAssertEqual(d.faces.count,4)
+            XCTAssertEqual(d.ribbons.count,2)
+            let page = try await Library.shared.sheet(layout,item:item,model:d,hidden:[])
+            XCTAssertTrue(page.omissions.isEmpty,"\(page.omissions)")
+            XCTAssertEqual(page.windows.count,3)
+            let areas = [400*Double.pi,1120.0,200*Double.pi]
+            for (i,window) in page.windows.enumerated() {
+                let vp = try XCTUnwrap(PaperProjection(window.value,model:d))
+                let mask = try XCTUnwrap(PaperMask(vp,handle:window.value.boundary,page:page))
+                func inWindow(_ f: Face) -> Bool { abs(f.a.x-vp.center.x) <= 20.00001 }
+                let ramp = page.faces.filter { $0.layer == "Ramp" && inWindow($0) }
+                let raised = page.faces.filter { $0.layer == "Pad" && inWindow($0) }
+                let band = page.ribbons.filter(inWindow)
+                XCTAssertFalse(raised.isEmpty)
+                XCTAssertFalse(band.isEmpty)
+                let rear = try XCTUnwrap(page.lines.first { $0.layer == "Rear" && abs($0.a.x-vp.center.x) <= 20.00001 })
+                var area = 0.0
+                for f in ramp {
+                    let ab = f.b-f.a, ac = f.c-f.a
+                    area += abs(ab.x*ac.y-ab.y*ac.x)/2
+                    let middle = (f.a+f.b+f.c)/3
+                    XCTAssertTrue(mask.contains(.init(middle.x,middle.y)))
+                    XCTAssertNotNil(f.paperLight)
+                    for p in [f.a,f.b,f.c] {
+                        let x = p.x-vp.center.x
+                        XCTAssertEqual(p.z,vp.depth(.init(x,p.y-vp.center.y,x/4)),accuracy:1e-8)
+                        XCTAssertGreaterThan(p.z,rear.a.z)
+                        XCTAssertLessThan(p.z,0)
+                    }
+                }
+                XCTAssertEqual(area,areas[i],accuracy:0.15)
+                for f in raised {
+                    XCTAssertEqual(f.a.z,vp.depth(.init(0,0,9)),accuracy:1e-8)
+                    XCTAssertGreaterThan(f.a.z,vp.depth(.init(0,0,7.5)))
+                }
+                for f in band {
+                    for p in [f.a,f.b,f.c] {
+                        XCTAssertEqual(p.z,vp.depth(.init(0,0,2)),accuracy:1e-8)
+                        let width = 1+7*(p.x-vp.center.x+30)/60
+                        XCTAssertLessThanOrEqual(abs(p.y-vp.center.y+6),width/2+1e-8)
+                    }
+                }
+            }
+            let hidden = try await Library.shared.sheet(layout,item:item,model:d,hidden:["Pad","Band"])
+            XCTAssertFalse(hidden.faces.contains { $0.layer == "Pad" })
+            XCTAssertTrue(hidden.ribbons.isEmpty)
+            XCTAssertFalse(hidden.faces.isEmpty)
+            XCTAssertEqual(d.faces.count,4)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
+    func testSideSurfaceProjectionAndFreezing() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Views",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let layout = try XCTUnwrap(d.layouts.first { $0.name == "Details" })
+        d.faces = [Face(layer:"Pipe",a:.init(2,1,0),b:.init(4,1,0),c:.init(2,1,4)),
+                   Face(layer:"Notes",a:.init(2,3,0),b:.init(4,3,0),c:.init(2,3,4))]
+        d.fit()
+        let result = try await Library.shared.sheet(layout,item:item,model:d,hidden:[])
+        XCTAssertEqual(result.faces.count,2)
+        let a = try XCTUnwrap(result.faces.first { $0.layer == "Pipe" })
+        let b = try XCTUnwrap(result.faces.first { $0.layer == "Notes" })
+        XCTAssertEqual(b.a.x-a.a.x,60,accuracy:1e-8)
+        XCTAssertGreaterThan(a.a.z,b.a.z)
+        XCTAssertEqual(a.c.y-a.a.y,8,accuracy:1e-8)
+        let plan = try XCTUnwrap(d.layouts.first { $0.name == "Plan" })
+        let top = try await Library.shared.sheet(plan,item:item,model:d,hidden:[])
+        XCTAssertTrue(top.faces.isEmpty)
+    }
+
     func testProjectedHatchClippingAndGradient() async throws {
         for ext in ["dxf","dwg"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"PaperFills",withExtension:ext))
@@ -1450,6 +1526,9 @@ final class OfflineTests: XCTestCase {
         let tap = camera.screen(.zero,in:d,size:size)
         XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:[]),front.a)
         XCTAssertNil(camera.nearest(tap,in:d,size:size,hidden:["front"]))
+        let wire = Camera(wireframe:true)
+        XCTAssertTrue(wire.fitted(d,hidden:[],size:size).wireframe)
+        XCTAssertEqual(wire.nearest(tap,in:d,size:size,hidden:["front"]),rear.a)
         XCTAssertEqual(camera.nearest(tap,in:d,size:size,hidden:["front","cover"]),rear.a)
         let corner = camera.screen(d.faces[0].a,in:d,size:size)
         XCTAssertEqual(camera.nearest(corner,in:d,size:size,hidden:[]),d.faces[0].a)

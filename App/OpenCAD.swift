@@ -57,6 +57,7 @@ struct Home: View {
                         sample("Profiles","dxf","圆弧、椭圆与样条填充","circle.hexagongrid")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")
+                        sample("Surfaces","dxf","斜面、变宽线与视口遮挡","cube.transparent")
                         sample("PaperFills","dxf","视口填充与渐变裁剪","rectangle.inset.filled")
                         sample("Clips","dxf","圆形、凹多边形与椭圆视口","circle.dashed")
                         sample("Views","dxf","旋转视口与分层侧视图","square.stack.3d.up")
@@ -200,7 +201,7 @@ struct Viewer: View {
             do {
                 drawing = try await Library.shared.save(history,item:item,source:drawing)
                 ruler = Measurement()
-                camera = Camera().fitted(drawing,hidden:hidden,size:canvasSize)
+                camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize)
                 pick(nil)
             } catch { failure = error.localizedDescription }
         }
@@ -315,7 +316,7 @@ struct Viewer: View {
               Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
                 .onAppear {
                     canvasSize = proxy.size
-                    camera = Camera().fitted(drawing,hidden:hidden,size:proxy.size)
+                    camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:proxy.size)
                 }
                 .onChange(of:proxy.size) { size in
                     let old = min(canvasSize.width,canvasSize.height)
@@ -398,12 +399,18 @@ struct Viewer: View {
                 Spacer()
                 Button { orbit = true } label: { Label("旋转",systemImage:"rotate.3d") }.tint(orbit ? .mint : .gray)
                 Spacer()
-                Button { camera = Camera().fitted(drawing,hidden:hidden,size:canvasSize); orbit = false } label: { Label("全图",systemImage:"viewfinder") }
+                Button { camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize); orbit = false } label: { Label("全图",systemImage:"viewfinder") }
                 Spacer()
                 Menu {
+                    if !drawing.faces.isEmpty {
+                        Toggle("线框显示",isOn:$camera.wireframe)
+                        Divider()
+                    }
                     ForEach(StandardView.allCases,id:\.self) { view in
                         Button(view.rawValue) {
-                            camera = view.camera.fitted(drawing,hidden:hidden,size:canvasSize)
+                            var next = view.camera
+                            next.wireframe = camera.wireframe
+                            camera = next.fitted(drawing,hidden:hidden,size:canvasSize)
                             orbit = false
                         }
                     }
@@ -426,7 +433,7 @@ struct Viewer: View {
         .task {
             do {
                 hidden = try await Library.shared.hiddenLayers(for:item,fallback:drawing.originalHidden)
-                camera = Camera().fitted(drawing,hidden:hidden,size:canvasSize)
+                camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize)
             } catch { failure = "无法读取图层设置，已使用原图状态。" }
             layersReady = true
             do {

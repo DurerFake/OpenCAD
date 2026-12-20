@@ -7,6 +7,7 @@ struct Camera {
     var offset = CGSize.zero
     var yaw = 0.0
     var pitch = 0.0
+    var wireframe = false
 }
 
 struct Viewport: UIViewRepresentable {
@@ -27,8 +28,9 @@ struct Viewport: UIViewRepresentable {
     }
     func updateUIView(_ view: MTKView, context: Context) {
         let r = context.coordinator
+        let modeChanged = r.camera.wireframe != camera.wireframe
         r.camera = camera
-        if r.source !== drawing || r.hidden != hidden {
+        if r.source !== drawing || r.hidden != hidden || modeChanged {
             r.source = drawing
             r.hidden = hidden
             var points: [SIMD4<Float>] = []
@@ -54,11 +56,12 @@ struct Viewport: UIViewRepresentable {
                     points.append(.init(Float(q.x),Float(q.y),Float(q.z),h.colorTag(p.w)))
                 }
             }
-            for face in [drawing.faces,drawing.ribbons].joined() where drawing.visible(face.layer,block:face.block,hidden:hidden) {
+            let surfaces = camera.wireframe ? [] : drawing.faces
+            for face in [surfaces,drawing.ribbons].joined() where drawing.visible(face.layer,block:face.block,hidden:hidden) {
                 let n = simd_cross(face.b-face.a,face.c-face.a)
                 let len = simd_length(n)
                 guard len > 0, len.isFinite else { continue }
-                let light = abs(simd_dot(n/len,simd_normalize(SIMD3<Double>(0.35,-0.45,1))))
+                let light = face.paperLight ?? abs(simd_dot(n/len,simd_normalize(SIMD3<Double>(0.35,-0.45,1))))
                 let rgb = face.rgb ?? drawing.layerInfo[face.layer]?.rgb ?? 0x53acc9
                 let tint = rgb == 0 ? UInt32(0xffffff) : rgb
                 var tag: UInt32 = 0xc1000000
