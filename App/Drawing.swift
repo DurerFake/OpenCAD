@@ -9,6 +9,7 @@ struct CADLabel: Equatable {
     let angle: Double
     var block: Int?
     var attachment: Int = 7
+    var paperClip: [SIMD2<Double>]?
     var rgb: UInt32?
 }
 
@@ -80,11 +81,16 @@ final class Drawing {
     var center = SIMD3<Double>.zero
     var extent = 1.0
 
-    static func load(_ url: URL) throws -> Drawing {
+    var layouts = [PaperLayout]()
+    var windows = [OCSheetWindow]()
+    var layoutID: UInt64 = 0
+
+    static func load(_ url: URL,layout: UInt64 = 0) throws -> Drawing {
         let d = Drawing()
         let ptr = Unmanaged.passUnretained(d).toOpaque()
         let dx = url.pathExtension.lowercased().hasPrefix("dxf")
-        d.warning = oc_read_blocks(url.path, dx ? 1 : 0, ptr, { raw, id, type, layer, p, q in
+        d.layoutID = layout
+        d.warning = oc_read_space(url.path, dx ? 1 : 0, ptr, { raw, id, type, layer, p, q in
             guard let raw, let type, let layer else { return }
             let result = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8: layer) ?? "未知图层"
@@ -176,8 +182,22 @@ final class Drawing {
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             d.pendingConic = Conic(center:.init(center.x,center.y,center.z),u:.init(u.x,u.y,0),
                                    v:.init(v.x,v.y,0),start:start,sweep:sweep,edges:Int(edges))
+        }, layout, { raw,id,bytes,wide,order in
+            guard let raw else { return }
+            let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            let name = bytes.flatMap { p -> String? in
+                if wide != 0 { return String(decodingCString:p.assumingMemoryBound(to:UInt16.self),as:UTF16.self) }
+                return String(validatingUTF8:p.assumingMemoryBound(to:CChar.self))
+            }
+            scene.layouts.append(PaperLayout(id:id,name:name ?? "布局 #"+String(id,radix:16),order:order))
+        }, { raw,window in
+            guard let raw,let window else { return }
+            let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            scene.windows.append(window.pointee)
         })
+        d.layouts.sort { ($0.order,$0.id) < ($1.order,$1.id) }
         guard d.warning >= 0 else {
+            if layout != 0 { throw CADFailure(reason:"无法读取此布局或超出预览容量。") }
             throw CADFailure(reason: d.warning == -3 ? "图纸超过当前预览容量。" : "无法读取模型空间，请检查图纸格式。")
         }
         d.baseLayerInfo = d.layerInfo

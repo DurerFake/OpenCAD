@@ -4,6 +4,43 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testLayoutIsolationAndClipping() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Sheets",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        XCTAssertEqual(d.layouts.map { $0.name },["Plan","Details"])
+        XCTAssertTrue(d.labels.isEmpty)
+        XCTAssertTrue(d.windows.isEmpty)
+        let horizontal = try XCTUnwrap(d.lines.first { $0.kind == "LINE" && $0.a.y == $0.b.y })
+        let edited = try d.replay(History(done:[try Edit(id:horizontal.id,command:"MOVE @0,3")]))
+        XCTAssertEqual(edited.layouts,d.layouts)
+        for (index,layout) in d.layouts.enumerated() {
+            let page = try await Library.shared.sheet(layout,item:item,model:edited,hidden:[])
+            XCTAssertEqual(page.labels.map { $0.text },[layout.name])
+            XCTAssertEqual(page.windows.count,1)
+            XCTAssertTrue(page.omissions.isEmpty)
+            let projected = page.lines.filter { $0.kind == "VIEWPORT_EDGE" }
+            let edge = try XCTUnwrap(projected.first { $0.id == horizontal.id })
+            let y = 40.0 + 3.0*Double(index+1)
+            XCTAssertEqual(edge.a.x,20,accuracy:1e-9)
+            XCTAssertEqual(edge.b.x,100,accuracy:1e-9)
+            XCTAssertEqual(edge.a.y,y,accuracy:1e-9)
+            XCTAssertEqual(edge.b.y,y,accuracy:1e-9)
+            for line in projected {
+                for p in [line.a,line.b] {
+                    XCTAssertTrue((19.999...100.001).contains(p.x) && (19.999...60.001).contains(p.y))
+                }
+            }
+            let hidden = try await Library.shared.sheet(layout,item:item,model:edited,hidden:["0"])
+            XCTAssertFalse(hidden.lines.contains { $0.kind == "VIEWPORT_EDGE" })
+            do {
+                _ = try await Library.shared.export(item,scene:page,target:"dxf")
+                XCTFail("Paper preview must not become the export source")
+            } catch is CADFailure {}
+        }
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        XCTAssertThrowsError(try Drawing.load(url,layout:UInt64.max))
+    }
+
     func testVisibleFitAndLabelFocus() throws {
         let d = Drawing()
         d.lines = [

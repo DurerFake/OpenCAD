@@ -66,6 +66,13 @@ typedef void (*OCArcVisitor)(void *, uint64_t, OCPoint center, double radius, do
 typedef void (*OCConicVisitor)(void *, uint64_t, OCPoint center, OCPoint u, OCPoint v,
                                double start, double sweep, unsigned edges);
 int oc_read_blocks(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor, OCConicVisitor);
+typedef void (*OCLayoutVisitor)(void *,uint64_t,const void *,int,unsigned);
+typedef struct {
+    OCPoint center,target;
+    double width,height,view_x,view_y,view_height,twist;
+} OCSheetWindow;
+typedef void (*OCWindowVisitor)(void *,const OCSheetWindow *);
+int oc_read_space(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor, OCConicVisitor, uint64_t, OCLayoutVisitor, OCWindowVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 // XY ellipses are center + u*cos(t) + v*sin(t), including reflected bases.
 // Output capacity must be 2 for a segment and 4 for two ellipses.

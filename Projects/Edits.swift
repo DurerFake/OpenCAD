@@ -184,6 +184,8 @@ struct History: Codable {
 extension Drawing {
     func replay(_ next: History) throws -> Drawing {
         let d = Drawing()
+        d.layouts = layouts
+        d.layoutID = layoutID
         d.base = base
         d.arcs = baseArcs
         d.baseArcs = baseArcs

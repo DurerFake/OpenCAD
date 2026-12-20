@@ -52,6 +52,7 @@ struct Home: View {
                         sample("Mesh","dxf","三维网格","cube")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")
+                        sample("Sheets","dxf","多布局与视口","rectangle.stack")
                         sample("Layers","dxf","图层、锁定与对象颜色","square.3.layers.3d")
                     }
                 }
@@ -142,6 +143,7 @@ struct Viewer: View {
     @State private var camera = Camera()
     @State private var canvasSize = CGSize.zero
     @State private var hidden = Set<String>()
+    @State private var paper: PaperLayout?
     @State private var layersReady = false
     init(item: Project,drawing: Drawing) {
         self.item = item
@@ -278,6 +280,15 @@ struct Viewer: View {
                 Button { close() } label: { Image(systemName:"chevron.backward").frame(width:44,height:44) }
                 Text(item.name).lineLimit(1).truncationMode(.middle).font(.headline)
                 Spacer()
+                if !drawing.layouts.isEmpty {
+                    Menu {
+                        ForEach(drawing.layouts) { layout in
+                            Button(layout.name) { paper = layout }
+                        }
+                    } label: {
+                        Image(systemName:"rectangle.stack").frame(width:38,height:44)
+                    }.accessibilityLabel("查看布局")
+                }
                 Button("图层与报告") { panel = true }
                 Menu {
                     Button("导出 DWG 副本") { prepareExport("dwg") }
@@ -414,6 +425,9 @@ struct Viewer: View {
             } catch { failure = "批注读取失败，已保护原记录。" }
         }
         .disabled(saving)
+        .fullScreenCover(item:$paper) { layout in
+            PaperPanel(item:item,model:drawing,hidden:hidden,layout:layout)
+        }
         .sheet(item:$secondLine,onDismiss:{ pick(nil) }) { line in
             if let firstLine {
                 PairPanel(first:firstLine,second:line) { edit in

@@ -34,6 +34,9 @@ typedef struct {
     OCCircleVisitor circle;
     OCArcVisitor curve;
     OCConicVisitor conic;
+    OCWindowVisitor window;
+    unsigned viewport_number;
+    int dxf;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -171,6 +174,23 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
 static void geometry(Sink *s, Dwg_Object *o) {
     Dwg_Object_Entity *e=o->tio.entity;
     switch(o->fixedtype) {
+    case DWG_TYPE_VIEWPORT: {
+        Dwg_Entity_VIEWPORT *v=e->tio.VIEWPORT;
+        if(!s->window || s->depth || !v) break;
+        // Group 69 identifies the overall paper view only in DXF. Modern
+        // DWG stores the overall viewport first in each layout block.
+        s->viewport_number++;
+        if(s->dxf ? v->id==1 : s->viewport_number==1) return;
+        if((s->dxf && !v->on_off) || (v->status_flag&0x20000)) return;
+        if(v->num_frozen_layers || (v->status_flag&0x10007) ||
+           (v->clip_boundary && v->clip_boundary->absolute_ref) ||
+           v->VIEWDIR.x!=0 || v->VIEWDIR.y!=0 || v->VIEWDIR.z<=0 ||
+           !(v->width>0 && v->height>0 && v->VIEWSIZE>0)) break;
+        OCSheetWindow w={POINT(v->center),POINT(v->view_target),v->width,v->height,
+                         v->VIEWCTR.x,v->VIEWCTR.y,v->VIEWSIZE,v->VIEWTWIST};
+        s->window(s->context,&w);
+        return;
+    }
     case DWG_TYPE_POINT:
         if(s->dimension && !strcmp(s->layer,"Defpoints")) return;
         break;
@@ -406,6 +426,9 @@ int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextV
 }
 static void layer_table(Sink *,Dwg_Data *);
 int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve, OCConicVisitor conic) {
+    return oc_read_space(path,isDXF,context,visit,label,face,instance,vertex,fill,style,circle,curve,conic,0,NULL,NULL);
+}
+int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve, OCConicVisitor conic,uint64_t layout_id,OCLayoutVisitor layout,OCWindowVisitor window) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
@@ -417,9 +440,24 @@ int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, 
     s.conic=conic;
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
-        if(!model) err=-2;
-        if(model && style) layer_table(&s,d);
-        if(model) traverse(&s,model,NULL);
+        Dwg_Object *space=layout_id?NULL:model;
+        if(layout || layout_id) for(unsigned i=0;i<d->num_objects;i++){
+            Dwg_Object *o=&d->object[i];
+            if(o->fixedtype!=DWG_TYPE_LAYOUT || !o->tio.object || !o->handle.value) continue;
+            Dwg_Object_LAYOUT *l=o->tio.object->tio.LAYOUT;
+            if(!l || !l->block_header) continue;
+            Dwg_Object *block=l->block_header->obj;
+            if(!block) block=dwg_resolve_handle(d,l->block_header->absolute_ref);
+            if(!block || block==model || block->fixedtype!=DWG_TYPE_BLOCK_HEADER ||
+               !block->tio.object || !block->tio.object->tio.BLOCK_HEADER) continue;
+            if(layout) layout(context,o->handle.value,l->layout_name,s.wide,l->tab_order);
+            if(layout_id==o->handle.value) space=block;
+        }
+        if(!space) err=-2;
+        s.dxf=isDXF;
+        s.window=layout_id?window:NULL;
+        if(space && style) layer_table(&s,d);
+        if(space) traverse(&s,space,NULL);
         if(!s.remaining) err=-3;
     } else err=-1;
     dwg_free(d);
@@ -499,6 +537,7 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
                 method!=0xc2 && !(method==0 && (e->color.flag&0x80));
             if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(e->invisible?8:0)|(by_layer?16:0));
             if(!e->invisible) geometry(&s,o);
+            else if(o->fixedtype==DWG_TYPE_VIEWPORT && !s.depth) s.viewport_number++;
             free(owned);
         }
         sink->remaining=s.remaining;

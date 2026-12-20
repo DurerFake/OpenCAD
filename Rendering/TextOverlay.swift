@@ -13,6 +13,11 @@ struct TextOverlay: View {
                 let match = !query.isEmpty && label.text.localizedCaseInsensitiveContains(query)
                 let height = min(128,max(match ? 14 : 4,label.height*scale))
                 var local = context
+                if let clip = label.paperClip, clip.count == 2 {
+                    let a = camera.screen(.init(clip[0].x,clip[0].y,0),in:drawing,size:size)
+                    let b = camera.screen(.init(clip[1].x,clip[1].y,0),in:drawing,size:size)
+                    local.clip(to:Path(CGRect(x:a.x,y:b.y,width:b.x-a.x,height:a.y-b.y)))
+                }
                 local.translateBy(x:p.x,y:p.y)
                 local.rotate(by:.radians(-label.angle-camera.yaw))
                 let color = LayerInfo.color(label.rgb ?? drawing.layerInfo[label.layer]?.rgb ?? 0xffffff)

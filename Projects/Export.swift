@@ -147,6 +147,7 @@ enum DWGLinePatch {
 
 extension Library {
     func export(_ project: Project, scene: Drawing, target: String) throws -> CADCopy {
+        guard scene.layoutID == 0 else { throw CADFailure(reason:"布局仅供查看。请回到模型空间导出。") }
         let ext = project.url.pathExtension.lowercased()
         let original = try Data(contentsOf:project.url)
         guard (ext == "dxfb" ? "dxf" : ext) == target else {
@@ -372,6 +373,7 @@ extension Library {
         }
         guard check.warning == 0, check.omissions == scene.omissions,
               check.invisibleCount == scene.invisibleCount else { throw mismatch("解析报告") }
+        guard check.layouts == scene.layouts else { throw mismatch("布局列表") }
         guard check.labels == scene.labels else { throw mismatch("文字") }
         guard check.faces == scene.faces else { throw mismatch("面片") }
         guard check.layers == scene.layers else { throw mismatch("图层列表") }

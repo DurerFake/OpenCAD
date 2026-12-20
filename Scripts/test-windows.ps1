@@ -19,6 +19,12 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & .build/spatial.exe
 Confirm-OpenCADStep
+& "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Sheets.dwg Fixtures/Sheets.dxf
+Confirm-OpenCADStep
+& $Zig cc -IBridge Tests/layout.c .build/reader.o $lib -o .build/layout.exe
+Confirm-OpenCADStep
+& .build/layout.exe Fixtures/Sheets.dxf .build/Sheets.dwg
+Confirm-OpenCADStep
 & $Zig cc -IBridge -c Core/Geometry.cpp -o .build/geometry.o
 Confirm-OpenCADStep
 & $Zig cc -IBridge -c Core/ConicIntersections.cpp -o .build/conics.o
