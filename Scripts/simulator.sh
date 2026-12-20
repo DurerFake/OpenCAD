@@ -12,6 +12,8 @@ xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination "platform=iOS
   ARCHS="$(uname -m)" -parallel-testing-enabled NO -only-testing:OpenCADTests test
 
 if [[ "${OPENCAD_VERIFY_DXF:-}" == 1 ]]; then
+  # xcodebuild shuts down devices it started. Boot only for the CI audit.
+  xcrun simctl bootstatus "$device" -b
   container=$(xcrun simctl get_app_container "$device" org.opencad.viewer data)
   python3 -m venv .build/dxf-check
   .build/dxf-check/bin/python -m pip install --quiet --only-binary=:all: ezdxf==1.4.5

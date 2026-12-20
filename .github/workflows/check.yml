@@ -32,7 +32,7 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - run: bash Scripts/check-build.sh 'generic/platform=iOS Simulator'
       - run: bash Scripts/check-build.sh 'generic/platform=iOS'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: bash Scripts/check-build.sh test
