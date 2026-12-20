@@ -1113,6 +1113,109 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testGroupedArrayGeometryAndIdentity() throws {
+        let a = Segment(id:1,layer:"A",kind:"LINE",a:.init(2,0,5),b:.init(3,0,5))
+        let b = Segment(id:2,layer:"B",kind:"LINE",a:a.b,b:.init(3,1,5),rgb:0x2288cc)
+        var spec = LinePattern(mode:.polar)
+        spec.additional = [2]
+        let initial = try spec.prepared(previous:nil)
+        let circle = try initial.copies(of:[a,b])
+        XCTAssertEqual(circle.count,6)
+        XCTAssertEqual(circle[0].b,circle[1].a)
+        XCTAssertEqual(circle[1].b.x,-1,accuracy:1e-9)
+        XCTAssertEqual(circle[1].b.y,3,accuracy:1e-9)
+        XCTAssertEqual(circle[1].layer,"B")
+        XCTAssertEqual(circle[1].rgb,b.rgb)
+        spec.rotate = false
+        let fixed = try spec.prepared(previous:initial).copies(of:[a,b])
+        XCTAssertEqual(fixed[0].b,fixed[1].a)
+        XCTAssertEqual(fixed[1].b.x,1,accuracy:1e-9)
+        XCTAssertEqual(fixed[1].b.y,3,accuracy:1e-9)
+        spec.mode = .path
+        spec.rotate = true
+        let path = try spec.prepared(previous:initial).copies(of:[a,b])
+        XCTAssertEqual(path[4].b,path[5].a)
+        XCTAssertEqual(path[5].b.x,101,accuracy:1e-9)
+        XCTAssertEqual(path[5].b.y,51,accuracy:1e-9)
+        spec.additional = [3,2]
+        let expanded = try spec.prepared(previous:initial)
+        for i in 0..<3 {
+            XCTAssertEqual(expanded.ids[i*3],initial.ids[i*2])
+            XCTAssertEqual(expanded.ids[i*3+2],initial.ids[i*2+1])
+        }
+        spec.additional = [2,2]
+        XCTAssertThrowsError(try spec.prepared(previous:initial))
+        spec.additional = [1]
+        XCTAssertThrowsError(try spec.prepared(previous:nil).copies(of:[a,a]))
+        let legacy = try LinePattern().prepared(previous:nil)
+        let data = try JSONEncoder().encode(legacy)
+        XCTAssertFalse(String(decoding:data,as:UTF8.self).contains("additional"))
+        XCTAssertEqual(try JSONDecoder().decode(LinePattern.self,from:data).copies(of:a).count,7)
+    }
+
+    func testArrayWindowSelectionAndLocks() throws {
+        let d = Drawing()
+        let first = Segment(id:1,layer:"A",kind:"LINE",a:.zero,b:.init(1,1,0))
+        let other = Segment(id:2,layer:"B",kind:"LINE",a:.zero,b:.init(2,1,0))
+        let raised = Segment(id:3,layer:"B",kind:"LINE",a:.init(0,0,1),b:.init(2,1,1))
+        let crossing = Segment(id:4,layer:"A",kind:"LINE",a:.zero,b:.init(9,1,0))
+        d.lines = [first,other,raised,crossing]
+        d.fit()
+        let camera = Camera()
+        let size = CGSize(width:400,height:600)
+        let rect = CGRect(origin:camera.screen(.init(-0.1,2,0),in:d,size:size),size:CGSize(width:120,height:100))
+        XCTAssertEqual(camera.sources(in:rect,drawing:d,primary:first,hidden:[],size:size).map { $0.id },[1,2])
+        XCTAssertEqual(camera.sources(in:rect,drawing:d,primary:first,hidden:["B"],size:size).map { $0.id },[1])
+        d.layerInfo["B"] = LayerInfo(rgb:0xffffff,off:false,frozen:false,locked:true)
+        XCTAssertFalse(d.arraySource(other,primary:first,hidden:[]))
+        var spec = LinePattern()
+        spec.additional = [2]
+        let edit = Edit(source:1,pattern:try spec.prepared(previous:nil))
+        XCTAssertThrowsError(try d.checkLayers(edit))
+    }
+
+    func testGroupedArraySaveDetachAndExport() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let walls = try XCTUnwrap(d.lines.first { $0.kind == "LINE" && $0.layer == "Walls" })
+            let grid = try XCTUnwrap(d.lines.first { $0.kind == "LINE" && $0.layer == "Grid" })
+            var group = LinePattern(count:3,rows:1)
+            group.additional = [grid.id]
+            group = try group.prepared(previous:nil)
+            var state = History(done:[Edit(source:walls.id,pattern:group),try Edit(id:grid.id,command:"MOVE @0,2")])
+            _ = try await Library.shared.save(state,item:item,source:d)
+            let saved = try await Library.shared.open(item)
+            XCTAssertEqual(saved.arrayRoots[grid.id],walls.id)
+            XCTAssertEqual(saved.owners[group.ids[3]],walls.id)
+            let copies = Array(saved.lines.suffix(4))
+            XCTAssertEqual(copies.map { $0.layer },["Walls","Grid","Walls","Grid"])
+            XCTAssertEqual(copies[1].a,grid.a+SIMD3(10,2,0))
+            XCTAssertEqual(copies[2].a,walls.a+SIMD3(20,0,0))
+            var conflict = state
+            conflict.done.append(Edit(source:grid.id,pattern:try LinePattern().prepared(previous:nil)))
+            XCTAssertThrowsError(try d.replay(conflict))
+            var erased = state
+            erased.done.append(try Edit(id:grid.id,command:"ERASE"))
+            XCTAssertThrowsError(try d.replay(erased))
+            group.linked = false
+            state.done.append(Edit(source:walls.id,pattern:group))
+            state.done.append(try Edit(id:group.ids[1],command:"MOVE @5,0"))
+            let detached = try d.replay(state)
+            XCTAssertTrue(detached.arrayRoots.isEmpty && detached.owners.isEmpty)
+            let output = try await Library.shared.export(item,scene:detached,target:ext)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:file) }
+            try output.bytes.write(to:file)
+            let reread = try Drawing.load(file)
+            let final = Array(reread.lines.suffix(4))
+            XCTAssertEqual(final.map { $0.layer },copies.map { $0.layer })
+            XCTAssertEqual(final[1].a,grid.a+SIMD3(15,2,0))
+            XCTAssertEqual(final[3].a,grid.a+SIMD3(20,2,0))
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
     func testPatternGeometry() throws {
         let line = Segment(id:1,layer:"A",kind:"LINE",a:.init(2,0,5),b:.init(3,0,5))
         var p = LinePattern(mode:.polar)

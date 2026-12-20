@@ -18,6 +18,10 @@ struct LinePattern: Codable {
     // Vertices relative to the source start. The first vertex is implicit.
     var vertices = [SIMD2<Double>(100,0), SIMD2<Double>(100,50)]
     var ids: [UInt64] = []
+    // Optional so histories saved before grouped arrays still decode.
+    var additional: [UInt64]?
+    var members: [UInt64] { additional ?? [] }
+    func sources(_ primary: UInt64) -> [UInt64] { [primary] + members }
 
     func total() throws -> Int {
         let height = mode == .grid ? rows : 1
@@ -30,17 +34,43 @@ struct LinePattern: Codable {
 
     func prepared(previous: LinePattern?) throws -> LinePattern {
         let n = try total()
+        guard members.count < 10000, (members.count+1)*(n-1) <= 10000,
+              Set(members).count == members.count, !members.contains(0) else {
+            throw CADFailure(reason:"请检查重复源对象，阵列副本总数不能超过 10,000 条。")
+        }
         var next = self
-        next.ids = Array((previous?.ids ?? []).prefix(n-1))
-        while next.ids.count < n-1 { next.ids.append(UInt64.random(in:(1 << 63)...UInt64.max)) }
+        next.ids = []
+        // Preserve identity by position and source even after reordering.
+        var oldColumns: [UInt64:Int] = [0:0]
+        for (i,id) in (previous?.members ?? []).enumerated() { oldColumns[id] = i+1 }
+        let oldWidth = (previous?.members.count ?? 0)+1
+        let columns = ([UInt64(0)]+members).map { oldColumns[$0] }
+        for slot in 0..<(n-1) {
+            for column in columns {
+                if let previous, let column, previous.ids.indices.contains(slot*oldWidth+column) {
+                    next.ids.append(previous.ids[slot*oldWidth+column])
+                } else {
+                    next.ids.append(UInt64.random(in:(1 << 63)...UInt64.max))
+                }
+            }
+        }
         return next
     }
 
-    func copies(of line: Segment) throws -> [Segment] {
+    func copies(of line: Segment) throws -> [Segment] { try copies(of:[line]) }
+
+    func copies(of lines: [Segment]) throws -> [Segment] {
         let n = try total()
         let invalid = CADFailure(reason:"请检查阵列间距、中心、角度或路径坐标。")
-        guard ids.count == n-1, Set(ids).count == ids.count, !ids.contains(line.id),
-              line.id != 0, line.kind == "LINE", line.a.z == line.b.z, line.a != line.b else { throw invalid }
+        let sourceIDs = Set(lines.map { $0.id })
+        guard let line = lines.first, lines.count <= 10000,
+              lines.map({ $0.id }) == sources(line.id), sourceIDs.count == lines.count,
+              !sourceIDs.contains(0), ids.count == (n-1)*lines.count, ids.count <= 10000,
+              Set(ids).count == ids.count, sourceIDs.isDisjoint(with:ids), !ids.contains(0),
+              lines.allSatisfy({ $0.kind == "LINE" && $0.block == nil && $0.a != $0.b &&
+                  $0.a.z == line.a.z && $0.b.z == line.a.z && $0.a.z.isFinite }) else {
+            throw CADFailure(reason:"阵列需要同一标高的独立二维直线，且图元编号不能重复。")
+        }
         typealias XY = SIMD2<Double>
         let start = XY(line.a.x,line.a.y)
         var points = [XY.zero]
@@ -86,12 +116,20 @@ struct LinePattern: Codable {
             let c = cos(angle), s = sin(angle)
             func turn(_ v: XY) -> XY { XY(v.x*c-v.y*s,v.x*s+v.y*c) }
             let origin = angle == 0 ? start + offset : pivot + turn(start-pivot) + offset
-            let vector = XY(line.b.x-line.a.x,line.b.y-line.a.y)
-            let end = origin + (rotate ? turn(vector) : vector)
-            guard origin.x.isFinite, origin.y.isFinite, end.x.isFinite, end.y.isFinite,
-                  origin != end else { throw invalid }
-            result.append(Segment(id:ids[i-1],layer:line.layer,kind:"LINE",
-                                  a:.init(origin.x,origin.y,line.a.z),b:.init(end.x,end.y,line.b.z),rgb:line.rgb))
+            // One rigid transform for every endpoint in the group. Shared
+            // endpoints must remain exactly coincident after rotation.
+            func transform(_ p: SIMD3<Double>) -> XY {
+                let xy = XY(p.x,p.y)
+                if angle == 0 { return xy+offset }
+                return rotate ? pivot+turn(xy-pivot)+offset : xy+(origin-start)
+            }
+            for (column,member) in lines.enumerated() {
+                let a = transform(member.a), b = transform(member.b)
+                guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, a != b else { throw invalid }
+                let id = ids[(i-1)*lines.count+column]
+                result.append(Segment(id:id,layer:member.layer,kind:"LINE",
+                                      a:.init(a.x,a.y,member.a.z),b:.init(b.x,b.y,member.b.z),rgb:member.rgb))
+            }
         }
         return result
     }
@@ -101,16 +139,28 @@ extension Drawing {
     // Linked copies are materialized after replay, so changes to the source
     // update every member. Switching to ordinary copies freezes them at this edit.
     func materialize(_ pattern: LinePattern, source: UInt64) throws {
-        let matches = lines.filter { $0.id == source }
-        guard matches.count == 1, let line = matches.first else {
-            throw CADFailure(reason:"找不到唯一的阵列源直线。请先解除关联，再删除源对象。")
-        }
+        let sources = pattern.sources(source)
+        let wanted = Set(sources)
+        var matches = [UInt64:Segment]()
         let ids = Set(pattern.ids)
-        guard !lines.contains(where:{ ids.contains($0.id) }) else {
-            throw CADFailure(reason:"阵列图元编号冲突。")
+        guard lines.count+pattern.ids.count <= 1000000 else { throw CADFailure(reason:"阵列超出图纸预览容量。") }
+        for line in lines {
+            if ids.contains(line.id) { throw CADFailure(reason:"阵列图元编号冲突。") }
+            if wanted.contains(line.id) {
+                guard matches[line.id] == nil, owners[line.id] == nil,
+                      !pattern.linked || arrayRoots[line.id] == nil else {
+                    throw CADFailure(reason:"阵列源重复或已属于另一组关联阵列。")
+                }
+                matches[line.id] = line
+            }
         }
-        lines.append(contentsOf:try pattern.copies(of:line))
+        let group = sources.compactMap { matches[$0] }
+        guard group.count == sources.count else {
+            throw CADFailure(reason:"阵列源直线缺失。请先解除关联，再删除源对象。")
+        }
+        lines.append(contentsOf:try pattern.copies(of:group))
         if pattern.linked {
+            for id in sources { arrayRoots[id] = source }
             for id in ids { owners[id] = source }
         }
     }

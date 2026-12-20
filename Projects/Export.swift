@@ -218,7 +218,8 @@ extension Library {
             }
             if let pattern = edit.pattern {
                 if !pattern.linked {
-                    for id in pattern.ids { copy(id,from:edit.id) }
+                    let sources = pattern.sources(edit.id)
+                    for (i,id) in pattern.ids.enumerated() { copy(id,from:sources[i % sources.count]) }
                 }
                 continue
             }

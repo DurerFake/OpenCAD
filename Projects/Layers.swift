@@ -71,7 +71,11 @@ extension Drawing {
         }
         if let hatch = edit.hatch, let source = importedHatches.first(where:{ $0.original?.id == hatch.boundary }),
            !editable(source.layer) { throw failure }
-        let ids = edit.pair.map { [$0.first,$0.second] } ?? [edit.id]
+        var ids = Set(edit.pair.map { [$0.first,$0.second] } ?? [edit.id])
+        if let pattern = edit.pattern {
+            ids.formUnion(pattern.members)
+            ids.formUnion(patterns[edit.id]?.members ?? [])
+        }
         if lines.contains(where:{ ids.contains($0.id) && !editable($0.layer,block:$0.block) }) { throw failure }
     }
 }

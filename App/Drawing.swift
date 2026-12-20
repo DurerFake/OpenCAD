@@ -72,6 +72,7 @@ final class Drawing {
     var dimensions = [UInt64:DimensionStyle]()
     var patterns: [UInt64:LinePattern] = [:]
     var owners: [UInt64:UInt64] = [:]
+    var arrayRoots = [UInt64:UInt64]()
     var lines: [Segment] = [] { didSet { lineIndex = nil; curveIndex = nil } }
     var labels: [CADLabel] = []
     var faces: [Face] = [] { didSet { faceIndex = nil } }

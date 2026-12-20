@@ -349,7 +349,7 @@ struct Viewer: View {
                         } else if picking == .block {
                             blockSource = picked
                         } else if picking == .array {
-                            let source = drawing.owners[picked.id] ?? picked.id
+                            let source = drawing.owners[picked.id] ?? drawing.arrayRoots[picked.id] ?? picked.id
                             patternSource = drawing.lines.first { $0.id == source }
                         } else if drawing.owners[picked.id] != nil {
                             failure = "这是关联阵列成员。请编辑源直线，或通过“创建或修改阵列”解除关联。"
@@ -513,7 +513,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$patternSource,onDismiss:{ pick(nil) }) { line in
-            PatternPanel(source:line,previous:drawing.patterns[line.id]) { edit in
+            PatternPanel(source:line,previous:drawing.patterns[line.id],drawing:drawing,hidden:hidden,camera:camera) { edit in
                 var state = drawing.history
                 state.done.append(edit)
                 state.redo.removeAll()
