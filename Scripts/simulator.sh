@@ -10,3 +10,10 @@ print(phones[0]["udid"])')
 echo "Testing on simulator $device"
 xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination "platform=iOS Simulator,id=$device" \
   ARCHS="$(uname -m)" -parallel-testing-enabled NO -only-testing:OpenCADTests test
+
+if [[ "${OPENCAD_VERIFY_DXF:-}" == 1 ]]; then
+  container=$(xcrun simctl get_app_container "$device" org.opencad.viewer data)
+  python3 -m venv .build/dxf-check
+  .build/dxf-check/bin/python -m pip install --quiet --only-binary=:all: ezdxf==1.4.5
+  .build/dxf-check/bin/python Tests/verify_hatches.py "$container/Library/Caches/HatchProbes"
+fi

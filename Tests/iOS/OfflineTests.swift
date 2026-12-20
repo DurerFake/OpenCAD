@@ -671,6 +671,34 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try style.geometry(line))
     }
 
+    private func storeHatchProbe(_ bytes: Data,_ name: String) throws {
+        let root = try FileManager.default.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let folder = root.appendingPathComponent("HatchProbes",isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        try bytes.write(to:folder.appendingPathComponent(name+".dxf"),options:.atomic)
+    }
+
+    func testDXFHatchRejectsLossyChanges() throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
+        let d = try Drawing.load(url)
+        let source = try String(contentsOf:url,encoding:.utf8).replacingOccurrences(of:"\r\n",with:"\n")
+        let key = try XCTUnwrap(d.hatches.first?.original?.id)
+        var spec = try XCTUnwrap(d.hatches.first?.original?.spec)
+        spec.style = .gradient
+        let scene = try d.replay(History(done:[Edit(hatch:HatchChange(boundary:key,spec:spec))]))
+        func patch(_ value: String) throws -> Data {
+            try DXFHatch.patch(Data(value.utf8),scene:scene,handles:[:])
+        }
+        XCTAssertThrowsError(try patch(source.replacingOccurrences(of:"AC1021",with:"AC1015")))
+        let extra = source.replacingOccurrences(of:" 98\n0\n",with:" 98\n0\n1001\nVENDOR\n1000\nopaque\n")
+        XCTAssertNotEqual(extra,source)
+        XCTAssertThrowsError(try patch(extra))
+        let crlf = source.replacingOccurrences(of:"\n",with:"\r\n")
+        let output = String(decoding:try patch(crlf),as:UTF8.self)
+        XCTAssertFalse(output.replacingOccurrences(of:"\r\n",with:"").contains("\n"))
+        XCTAssertTrue(output.contains("470\r\nLINEAR\r\n  0\r\nHATCH"))
+    }
+
     func testDXFHatchStyles() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
         let (project,d) = try await Library.shared.importFile(url)
@@ -685,6 +713,7 @@ final class OfflineTests: XCTestCase {
             let second = Edit(hatch:HatchChange(boundary:ring.id,spec:spec))
             let scene = try d.replay(History(done:[first,second]))
             let copy = try await Library.shared.export(project,scene:scene,target:"dxf")
+            try storeHatchProbe(copy.bytes,String(describing:style))
             try copy.bytes.write(to:temp)
             let check = try Drawing.load(temp)
             let h = try XCTUnwrap(check.hatches.first { $0.layer == "Ring" })
@@ -769,6 +798,7 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try loaded.replay(invalid))
         let output = try await Library.shared.export(item,scene:loaded,target:"dxf")
         let text = String(decoding:output.bytes,as:UTF8.self)
+        try storeHatchProbe(output.bytes,"linked")
         let prior = try String(contentsOf:url,encoding:.utf8)
         XCTAssertEqual(text.components(separatedBy:"{ACAD_REACTORS").count,
                        prior.components(separatedBy:"{ACAD_REACTORS").count+3)
