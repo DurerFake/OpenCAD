@@ -53,8 +53,7 @@ Confirm-OpenCADStep
 if ((Get-FileHash Fixtures/Studio.dwg).Hash -ne $originalHash) { throw "Source DWG changed" }
 & .build/read.exe $candidate $expanded $appended
 Confirm-OpenCADStep
-& $Python Tests/pages.py $Libre .build/patch.exe .build/read.exe
-Confirm-OpenCADStep
+$batchArgs = @()
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release
@@ -67,6 +66,9 @@ if ($Compare) {
     & dotnet $extra[1] --verify-growth Fixtures/Studio.dwg $expanded
     Confirm-OpenCADStep
 }
+if ($Compare) { $batchArgs = @($extra[1]) }
+& $Python Tests/pages.py $Libre .build/patch.exe .build/read.exe @batchArgs
+Confirm-OpenCADStep
 & $Python Research/probe.py --bin $Libre --move .build/move.exe @extra | Set-Content -Encoding utf8 .build/results.json
 Confirm-OpenCADStep
 $rows = Get-Content .build/results.json -Raw | ConvertFrom-Json

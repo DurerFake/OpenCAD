@@ -18,6 +18,27 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc==6 && !strcmp(argv[1],"--batch")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0,count=atoi(argv[4]);
+        assert(count && count<=10000);
+        OCAddition *batch=calloc(count,sizeof *batch);
+        assert(batch);
+        for(unsigned i=0;i<count;i++)
+            batch[i]=(OCAddition){.layer=argv[5],.a={i,-10,0},.b={i,-20,0}};
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,batch,count,&seed,&output,&length);
+        printf("Batch status %d, %u lines from %x\n",status,count,seed);
+        fflush(stdout);
+        assert(!status && output);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        free(batch);
+        free(input);
+        free(output);
+        return 0;
+    }
     if(argc>=5 && !strcmp(argv[1],"--pages")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
@@ -122,6 +143,16 @@ int main(int argc,char **argv){
     assert(seed==0x4d && updated_length>length);
     free(updated);
     free(grown);
+    const size_t invalid_header[]={113,208,633,5887+79,5887+83};
+    memcpy(copy,original,n);
+    for(size_t j=0;j<sizeof invalid_header/sizeof invalid_header[0];j++){
+        copy[invalid_header[j]]^=1;
+        assert(oc_append_dwg(argv[1],copy,n,NULL,0,NULL,0,added,3,&seed,&grown,&length));
+        assert(!grown && !length);
+        copy[invalid_header[j]]^=1;
+    }
+    assert(oc_append_dwg(argv[1],original,n,NULL,0,NULL,0,added,10001,&seed,&grown,&length));
+    assert(!grown && !length);
     added[1].layer="Missing";
     assert(oc_append_dwg(argv[1],original,n,NULL,0,NULL,0,added,3,&seed,&grown,&length));
     assert(!grown && !length);

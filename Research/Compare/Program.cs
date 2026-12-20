@@ -5,6 +5,30 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if (args.Length == 6 && args[0] == "--verify-batch")
+{
+    var before = DwgReader.Read(args[1]).Entities.ToDictionary(e => e.Handle);
+    var after = DwgReader.Read(args[2]).Entities.ToDictionary(e => e.Handle);
+    int count = int.Parse(args[3]);
+    ulong seed = ulong.Parse(args[5]);
+    if (after.Count != before.Count + count) throw new InvalidDataException("Incorrect batch count");
+    foreach (var (id, old) in before)
+    {
+        var e = after[id];
+        if (e.GetType() != old.GetType() || e.Layer.Name != old.Layer.Name ||
+            (old is Line a && e is Line b && (!a.StartPoint.Equals(b.StartPoint) || !a.EndPoint.Equals(b.EndPoint))))
+            throw new InvalidDataException($"Changed original entity {id:X}");
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if (after[seed + (ulong)i] is not Line e || e.Layer.Name != args[4] ||
+            e.StartPoint.X != i || e.EndPoint.X != i || e.StartPoint.Y != -10 || e.EndPoint.Y != -20 ||
+            e.StartPoint.Z != 0 || e.EndPoint.Z != 0)
+            throw new InvalidDataException($"Wrong new entity at {i}");
+    }
+    Console.WriteLine($"ACadSharp verified {count} additions from {seed:X} and {before.Count} original objects");
+    return;
+}
 if (args.Length == 3 && (args[0] == "--verify-append" || args[0] == "--verify-lines" || args[0] == "--verify-growth"))
 {
     bool append = args[0] == "--verify-append";

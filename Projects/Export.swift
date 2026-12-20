@@ -264,7 +264,7 @@ extension Library {
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
-            guard shapes.isEmpty, newPaths.isEmpty, scene.omissions.isEmpty, additions.count <= 253 else {
+            guard shapes.isEmpty, newPaths.isEmpty, scene.omissions.isEmpty, additions.count <= 10000 else {
                 throw CADFailure(reason:"DWG 写回仅支持无缺失预览的部分直线、圆和圆弧编辑。")
             }
             var names = [UnsafeMutablePointer<CChar>]()

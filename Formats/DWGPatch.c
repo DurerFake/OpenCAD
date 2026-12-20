@@ -310,88 +310,118 @@ static size_t write_map(uint8_t *p,const Record *records,size_t count){
     return pos+4;
 }
 
-// Narrow R2000 profile: one-byte absolute handles and an explicit chain
-// terminator. Reject ambiguous seed locations and unexpected block layouts.
-static int prepare_append(uint8_t *out,size_t n,const uint8_t *aux,Dwg_Data *d,
-                          size_t count,unsigned *seed){
-    if(n<40 || read32(out+16)!=n-38 ||
-       record_crc(out+16,n-34)!=out[n-18]+256*out[n-17]) return 0;
-    Dwg_Object_Ref *h=d->header_vars.HANDSEED;
-    if(!h || h->handleref.code || h->handleref.size!=1 || !h->absolute_ref ||
-       h->absolute_ref>254 || h->absolute_ref+count>=255 ||
-       read32(aux+79)!=h->absolute_ref+1 || read32(aux+83)) return 0;
-    *seed=(unsigned)h->absolute_ref;
-    size_t match=0;
-    for(size_t i=160;i+16<=(n-18)*8;i++){
-        if(bits(out,i,16)!=(256u+*seed)) continue;
-        if(match) return 0;
-        match=i;
-    }
-    if(!match) return 0;
-    put(out,match+8,8,*seed+(unsigned)count);
-    write_crc(out+16,n-34,0);
-    return 1;
-}
-static int replace_last(uint8_t *p,const Dwg_Object *model,unsigned last){
-    const Dwg_Object_BLOCK_HEADER *b=model->tio.object->tio.BLOCK_HEADER;
-    if(!b->first_entity || !b->last_entity || !b->endblk_entity ||
-       b->first_entity->absolute_ref>255 || b->last_entity->absolute_ref>255 ||
-       b->endblk_entity->absolute_ref>255) return 0;
-    size_t match=0;
-    for(size_t i=model->bitsize;i+48<=model->size*8;i+=8){
-        if(bits(p,i,16)!=0x4100+b->first_entity->absolute_ref ||
-           bits(p,i+16,16)!=0x4100+b->last_entity->absolute_ref ||
-           bits(p,i+32,16)!=0x3100+b->endblk_entity->absolute_ref) continue;
-        if(match) return 0;
-        match=i;
-    }
-    if(!match) return 0;
-    put(p,match+24,8,last);
-    write_crc(p-2,model->size+2,0);
-    return 1;
-}
-static int link_next(uint8_t *p,const Dwg_Object *o,size_t growth,unsigned seed){
-    const Dwg_Object_Entity *e=o->tio.entity;
-    size_t n=o->size+growth,i=o->bitsize+8*growth;
-    if(!e || e->entmode!=2 || e->num_reactors || e->nolinks || !e->prev_entity ||
-       !e->next_entity || e->next_entity->absolute_ref || !e->layer ||
-       i+40>n*8 || n>=32767 || bits(p,i,8)!=0x30) return 0;
-    unsigned prev=bits(p,i+8,8);
-    if(prev!=0x80 && prev!=0x40 && prev!=0x41) return 0;
-    i+=prev==0x41?24:16;
-    if(i+24>n*8 || bits(p,i,8)!=0x40 || bits(p,i+8,16)!=0x5100+e->layer->absolute_ref) return 0;
-    // Insert one byte before the layer, retaining any trailing style handles.
-    memmove(p+i/8+1,p+i/8,n-i/8);
-    put(p,i,16,0x4100+seed);
-    p[-2]=(uint8_t)(n+1);
-    p[-1]=(uint8_t)((n+1)>>8);
-    write_crc(p-2,n+3,0);
-    return 1;
+// Handle payloads are big-endian even when embedded between unaligned bits.
+static unsigned handle_bytes(unsigned v){
+    return (v>0xffffff)?4:(v>65535)?3:(v>255)?2:v?1:0;
 }
 static void emit(uint8_t *p,size_t *pos,unsigned width,unsigned value){
     put(p,*pos,width,value);
     *pos+=width;
 }
-// The caller provides 96 bytes. A full ARC needs at most 72 bytes including
-// size, explicit previous/next links, layer, padding and CRC.
-static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const OCAddition *a,
-                         unsigned id,unsigned prev,unsigned next){
-    unsigned layer=0;
-    if(!a->layer || !*a->layer || a->a.z || !isfinite(a->a.x+a->a.y)) return 0;
-    for(unsigned j=0;j<d->num_objects;j++){
-        Dwg_Object *o=&d->object[j];
-        if(o->fixedtype!=DWG_TYPE_LAYER) continue;
-        const char *name=o->tio.object->tio.LAYER->name;
-        if(name && !strcmp(name,a->layer)){
-            if(layer || o->handle.value>255) return 0;
-            layer=(unsigned)o->handle.value;
-        }
+static void emit_handle(uint8_t *p,size_t *pos,unsigned code,unsigned v){
+    unsigned n=handle_bytes(v);
+    emit(p,pos,8,16*code+n);
+    emit(p,pos,8*n,v);
+}
+static int match_handle(const uint8_t *p,size_t *pos,size_t end,unsigned code,uint64_t v){
+    if(v>UINT32_MAX) return 0;
+    unsigned n=handle_bytes((unsigned)v);
+    if(*pos+8+8*n>end || bits(p,*pos,8)!=16*code+n || bits(p,*pos+8,8*n)!=v) return 0;
+    *pos+=8+8*n;
+    return 1;
+}
+// Move the byte containing the start of the old handle as well. Rewriting
+// the entire handle below restores the shared leading/trailing partial bytes.
+static int widen_reference(uint8_t *p,size_t n,size_t at,unsigned old,unsigned value,
+                           unsigned code,size_t *growth){
+    if(value<old || at/8>=n) return 0;
+    size_t extra=handle_bytes(value)-handle_bytes(old);
+    if(n+extra>=32768) return 0;
+    memmove(p+at/8+extra,p+at/8,n-at/8);
+    emit_handle(p,&at,code,value);
+    n+=extra;
+    p[-2]=(uint8_t)n;
+    p[-1]=(uint8_t)(n>>8);
+    write_crc(p-2,n+2,0);
+    *growth+=extra;
+    return 1;
+}
+static int prepare_append(uint8_t *out,size_t n,const uint8_t *aux,Dwg_Data *d,
+                          size_t count,unsigned *seed,size_t *growth){
+    if(n<40 || n>1048576 || read32(out+16)!=n-38 ||
+       record_crc(out+16,n-34)!=out[n-18]+256*out[n-17]) return 0;
+    Dwg_Object_Ref *h=d->header_vars.HANDSEED;
+    if(!h || h->handleref.code || !h->absolute_ref || h->absolute_ref>=UINT32_MAX-count ||
+       h->handleref.size!=handle_bytes((unsigned)h->absolute_ref) ||
+       read32(aux+79)!=h->absolute_ref+1 || read32(aux+83)) return 0;
+    *seed=(unsigned)h->absolute_ref;
+    for(unsigned j=0;j<d->num_object_refs;j++){
+        Dwg_Object_Ref *r=d->object_ref[j];
+        if(r && r!=h && r->absolute_ref>=*seed && r->absolute_ref<*seed+count) return 0;
     }
-    if(!layer) return 0;
+    size_t match=0;
+    for(size_t i=160;i+16<=(n-18)*8;i++){
+        size_t at=i;
+        if(!match_handle(out,&at,(n-18)*8,0,*seed)) continue;
+        if(match) return 0;
+        match=i;
+    }
+    if(!match) return 0;
+    unsigned next=*seed+(unsigned)count;
+    *growth=handle_bytes(next)-handle_bytes(*seed);
+    memmove(out+match/8+*growth,out+match/8,n-match/8);
+    emit_handle(out,&match,0,next);
+    n+=*growth;
+    write32(out+16,n-38);
+    write_crc(out+16,n-34,0);
+    return 1;
+}
+static int replace_last(uint8_t *p,const Dwg_Object *model,unsigned last,size_t *growth){
+    const Dwg_Object_BLOCK_HEADER *b=model->tio.object->tio.BLOCK_HEADER;
+    if(!b->first_entity || !b->last_entity || !b->endblk_entity) return 0;
+    size_t match=0,end=model->size*8;
+    for(size_t i=model->bitsize;i+48<=end;i+=8){
+        size_t at=i;
+        if(!match_handle(p,&at,end,4,b->first_entity->absolute_ref)) continue;
+        size_t target=at;
+        if(!match_handle(p,&at,end,4,b->last_entity->absolute_ref) ||
+           !match_handle(p,&at,end,3,b->endblk_entity->absolute_ref)) continue;
+        if(match) return 0;
+        match=target;
+    }
+    return match && widen_reference(p,model->size,match,(unsigned)b->last_entity->absolute_ref,last,4,growth);
+}
+static int link_next(uint8_t *p,const Dwg_Object *o,size_t *growth,unsigned seed){
+    const Dwg_Object_Entity *e=o->tio.entity;
+    size_t n=o->size+*growth,i=o->bitsize+8*(*growth);
+    if(!e || e->entmode!=2 || e->num_reactors || e->nolinks || !e->prev_entity ||
+       !e->next_entity || e->next_entity->absolute_ref || !e->layer ||
+       !match_handle(p,&i,n*8,3,0) || i+8>n*8) return 0;
+    if(bits(p,i,8)==0x80) i+=8;
+    else if(!match_handle(p,&i,n*8,4,e->prev_entity->absolute_ref)) return 0;
+    size_t target=i;
+    if(!match_handle(p,&i,n*8,4,0) || !match_handle(p,&i,n*8,5,e->layer->absolute_ref)) return 0;
+    return widen_reference(p,n,target,0,seed,4,growth);
+}
+typedef struct {
+    const char *name;
+    unsigned handle;
+} LayerEntry;
+
+static int compare_layer(const void *a,const void *b){
+    return strcmp(((const LayerEntry*)a)->name,((const LayerEntry*)b)->name);
+}
+
+// A full ARC with four-byte handles fits in 96 bytes including CRC.
+static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const OCAddition *a,
+                         unsigned id,unsigned prev,unsigned next,unsigned layer){
+    if(a->a.z || !isfinite(a->a.x+a->a.y)) return 0;
     if(a->parent){
         Dwg_Object *o=dwg_resolve_handle(d,a->parent);
-        if(!o || o->fixedtype!=DWG_TYPE_LINE || a->kind || o->common_size!=74 ||
-           o->size<11 || bits(source+o->address,58,7)!=0x4a || bits(source+o->address,66,18)!=0x3421d ||
+        size_t flags=50+8*handle_bytes((unsigned)a->parent);
+        if(!o || o->fixedtype!=DWG_TYPE_LINE || a->kind || o->common_size!=flags+16 ||
+           o->size*8<flags+26 || bits(source+o->address,flags,7)!=0x4a ||
+           bits(source+o->address,flags+8,18)!=0x3421d ||
            !o->tio.entity->layer || o->tio.entity->layer->absolute_ref!=layer ||
            !o->tio.entity->tio.LINE->z_is_zero || o->tio.entity->tio.LINE->thickness ||
            o->tio.entity->tio.LINE->extrusion.x || o->tio.entity->tio.LINE->extrusion.y ||
@@ -402,7 +432,7 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
     size_t pos=0;
     emit(p,&pos,10,0x113-a->kind);
     pos+=32;
-    emit(p,&pos,16,0x100+id);
+    emit_handle(p,&pos,0,id);
     emit(p,&pos,8,0x94); // no EED/preview, model space, no reactors, explicit links
     emit(p,&pos,18,0x3421d); // ByLayer, scale 1, visible
     if(!a->kind){
@@ -424,10 +454,9 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
     }
     for(unsigned j=0;j<4;j++) put(p,10+8*j,8,(unsigned)(pos>>(8*j)));
     emit(p,&pos,8,0x30);
-    emit(p,&pos,16,0x4100+prev);
-    if(next) emit(p,&pos,16,0x4100+next);
-    else emit(p,&pos,8,0x40);
-    emit(p,&pos,16,0x5100+layer);
+    emit_handle(p,&pos,4,prev);
+    emit_handle(p,&pos,4,next);
+    emit_handle(p,&pos,5,layer);
     size_t n=(pos+7)/8;
     record[0]=(uint8_t)n;
     record[1]=0;
@@ -446,7 +475,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     *output=NULL;
     *length=0;
     if(!path || !bytes || size<128 || size>0x3fffffff || memcmp(bytes,"AC1015",6) ||
-       (!count && !curve_count && !num) || num>253 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
+       (!count && !curve_count && !num) || num>10000 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
        (count && (!updates || !updates[0].handle)) || (curve_count && (!curves || !curves[0].handle))) return 1;
     for(size_t i=1;i<count;i++) if(updates[i-1].handle>=updates[i].handle) return 1;
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
@@ -469,6 +498,8 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
        record_crc(bytes+start,map-start-2)!=bytes[map-2]+256*bytes[map-1]) return 5;
     Dwg_Data *d=calloc(1,sizeof *d);
     Record *records=NULL;
+    LayerEntry *layers=NULL;
+    size_t layer_count=0;
     uint8_t *index=NULL,*candidate=NULL;
     int result=5;
     if(!d) return 1;
@@ -478,15 +509,26 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     size_t total=d->num_objects;
     records=calloc(total+num,sizeof *records);
     index=malloc(20*(total+num)+8);
-    if(!records || !index) goto done;
+    if(num) layers=calloc(total,sizeof *layers);
+    if(!records || !index || (num && !layers)) goto done;
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
            o->fixedtype==DWG_TYPE_HATCH || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
         if(o->address<2 || o->size>=32768 || o->address>=map) goto done;
+        if(num && o->fixedtype==DWG_TYPE_LAYER){
+            const char *name=o->tio.object->tio.LAYER->name;
+            if(!name || !*name || !o->handle.value || o->handle.value>UINT32_MAX) goto done;
+            layers[layer_count++]=(LayerEntry){name,(unsigned)o->handle.value};
+        }
         records[i].object=o;
         records[i].handle=o->handle.value;
         records[i].offset=o->address-2;
+    }
+    if(num){
+        qsort(layers,layer_count,sizeof *layers,compare_layer);
+        for(size_t i=1;i<layer_count;i++)
+            if(!compare_layer(layers+i-1,layers+i)) goto done;
     }
     Dwg_Object *last=NULL;
     size_t visited=0;
@@ -497,15 +539,22 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     }
     qsort(records,total,sizeof *records,compare_record);
     if(write_map(index,records,total)!=sz[2] || memcmp(bytes+map,index,sz[2])) goto done;
-    candidate=malloc(size+48*(count+curve_count)+96*num+1);
+    candidate=malloc(size+48*(count+curve_count)+96*num+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
+    size_t header_growth=0;
     unsigned seed=0;
     if(num && (!last || !model->tio.object->tio.BLOCK_HEADER->last_entity ||
        model->tio.object->tio.BLOCK_HEADER->last_entity->absolute_ref!=last->handle.value ||
-       !prepare_append(candidate+addr[0],sz[0],bytes+addr[5],d,num,&seed) ||
+       !prepare_append(candidate+addr[0],sz[0],bytes+addr[5],d,num,&seed,&header_growth) ||
        records[total-1].handle>=seed)) goto done;
-    size_t cursor=start,pos=start,found=0;
+    if(header_growth){
+        memcpy(candidate+addr[1]+header_growth,bytes+addr[1],start-addr[1]);
+        write32(candidate+30,sz[0]+header_growth);
+        write32(candidate+35,addr[1]+header_growth);
+    }
+    const size_t new_start=start+header_growth;
+    size_t cursor=start,pos=new_start,found=0;
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=records[i].object;
         size_t record_size=o->size+4;
@@ -527,10 +576,9 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
                 if(!patch_curve(candidate+pos,record_size,&local,curve,&growth)) goto done;
             } else if(o->fixedtype!=DWG_TYPE_LINE || !patch(candidate+pos,record_size,&local,line,&growth)) goto done;
         }
-        if(num && o==model && !replace_last(candidate+pos+2,model,seed+(unsigned)num-1)) goto done;
+        if(num && o==model && !replace_last(candidate+pos+2,model,seed+(unsigned)num-1,&growth)) goto done;
         if(num && o==last){
-            if(!link_next(candidate+pos+2,o,growth,seed)) goto done;
-            growth++;
+            if(!link_next(candidate+pos+2,o,&growth,seed)) goto done;
         }
         cursor+=record_size;
         pos+=record_size+growth;
@@ -540,13 +588,17 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
         unsigned id=seed+i;
         records[total+i].handle=id;
         records[total+i].offset=pos;
+        LayerEntry key={.name=added[i].layer};
+        if(!key.name) goto done;
+        const LayerEntry *layer=bsearch(&key,layers,layer_count,sizeof *layers,compare_layer);
+        if(!layer) goto done;
         size_t added_size=encode_new(candidate+pos,d,bytes,added+i,id,
-                                     i?id-1:(unsigned)last->handle.value,i+1<num?id+1:0);
+                                     i?id-1:(unsigned)last->handle.value,i+1<num?id+1:0,layer->handle);
         if(!added_size) goto done;
         pos+=added_size;
     }
     total+=num;
-    write_crc(candidate+start,pos-start,0);
+    write_crc(candidate+new_start,pos-new_start,0);
     pos+=2;
     size_t new_size=write_map(index,records,total);
     if(!new_size) goto done;
@@ -572,6 +624,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
 done:
     free(candidate);
     free(index);
+    free(layers);
     free(records);
     dwg_free(d);
     free(d);

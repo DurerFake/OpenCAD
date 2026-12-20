@@ -250,6 +250,32 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:item.url),original)
     }
 
+    func testR2000ArrayAcrossHandleBoundary() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let (item,d) = try await Library.shared.importFile(url)
+        var pattern = LinePattern()
+        pattern.linked = false
+        pattern.count = 20
+        pattern.rows = 20
+        let edit = Edit(source:0x3b,pattern:try pattern.prepared(previous:nil))
+        let scene = try d.replay(History(done:[edit]))
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let (again,reread) = try await Library.shared.importFile(temp)
+        XCTAssertEqual(reread.lines.count,d.lines.count+399)
+        XCTAssertEqual(reread.lines.last?.id,0x1d8)
+        XCTAssertEqual(reread.lines.last?.a,.init(220,190,0))
+        let second = try reread.replay(History(done:[try Edit(id:0x100,command:"COPY @1,2")]))
+        let next = try await Library.shared.export(again,scene:second,target:"dwg")
+        try next.bytes.write(to:temp)
+        let final = try Drawing.load(temp)
+        XCTAssertEqual(final.lines.last?.id,0x1d9)
+        XCTAssertEqual(final.lines.last?.layer,"Walls")
+        XCTAssertEqual(final.labels,d.labels)
+    }
+
     func testR2000AppendAndReopen() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let (item,d) = try await Library.shared.importFile(url)
