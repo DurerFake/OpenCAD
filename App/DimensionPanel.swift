@@ -3,12 +3,17 @@ import SwiftUI
 struct DimensionPanel: View {
     let line: Segment
     let curve: CurveEdit?
-    let existing: DimensionStyle?
+    let existing: [Int:DimensionStyle]
+    let newSlot: Int
+    let initial: DimensionStyle
+    @State private var selection: Int
+    @State private var command = ""
+    @State private var commandError: String?
     let commit: (DimensionChange) -> Void
     @State private var style: DimensionStyle
     @Environment(\.dismiss) private var dismiss
 
-    init(line: Segment,curve: CurveEdit?,existing: DimensionStyle?,commit: @escaping (DimensionChange) -> Void) {
+    init(line: Segment,curve: CurveEdit?,existing: [Int:DimensionStyle],commit: @escaping (DimensionChange) -> Void) {
         self.line = line
         self.curve = curve
         self.existing = existing
@@ -23,7 +28,23 @@ struct DimensionPanel: View {
             let sweep = curve.angles.map { CADArc.normalized($0.y-$0.x) } ?? (2 * Double.pi)
             initial.position = min(1,CADArc.normalized(angle-start)/sweep)
         }
-        _style = State(initialValue:existing ?? initial)
+        let slot = (0...existing.count).first { existing[$0] == nil } ?? existing.count
+        newSlot = slot
+        let selected = existing.keys.min() ?? slot
+        let used = Set(existing.values.map { $0.axis })
+        if let unused = DimensionAxis.choices(for:line.kind).first(where:{ axis in
+            if axis == .horizontal && line.a.x == line.b.x { return false }
+            if axis == .vertical && line.a.y == line.b.y { return false }
+            return !used.contains(axis)
+        }) {
+            initial.axis = unused
+        }
+        if let farthest = existing.values.map({ abs($0.offset) }).max() {
+            initial.offset = farthest + initial.height*3
+        }
+        self.initial = initial
+        _selection = State(initialValue:selected)
+        _style = State(initialValue:existing[selected] ?? initial)
     }
 
     private func field(_ title: String,_ number: Binding<Double>) -> some View {
@@ -45,14 +66,59 @@ struct DimensionPanel: View {
         } else { d.lines = [line] }
         d.lines += result.edges
         d.labels = [result.label]
+        for (slot,other) in existing.sorted(by:{ $0.key < $1.key }) where slot != selection {
+            let sibling = try other.geometry(line,curve:curve)
+            d.lines += sibling.edges
+            d.labels.append(sibling.label)
+        }
         d.fit()
         return d
+    }
+
+    private var dimensionPicker: some View {
+        Picker("当前标注",selection:$selection) {
+            ForEach(existing.keys.sorted(),id:\.self) { slot in
+                if let value = existing[slot] {
+                    Text("#\(slot) · \(value.axis.rawValue) · 偏移 \(value.offset.formatted())").tag(slot)
+                }
+            }
+            Text("新增标注").tag(newSlot)
+        }
+        .onChange(of:selection) { slot in
+            style = existing[slot] ?? initial
+            command = ""
+            commandError = nil
+        }
+    }
+
+    private func applyCommand() {
+        do {
+            let next = try style.applying(command,kind:line.kind)
+            _ = try next.geometry(line,curve:curve)
+            style = next
+            commandError = nil
+        } catch { commandError = error.localizedDescription }
+    }
+
+    private var commandEntry: some View {
+        DisclosureGroup("命令行") {
+            TextField(style.axis.command + " 10 2 1",text:$command)
+                .autocorrectionDisabled().textInputAutocapitalization(.characters)
+                .onSubmit { applyCommand() }
+            Text(DimensionAxis.choices(for:line.kind).map { $0.command }.joined(separator:" · "))
+                .font(.caption.monospaced())
+            Text("命令后输入偏移，可追加字高、小数位数。应用后请核对预览并保存。").font(.caption)
+            Button("应用到预览") { applyCommand() }
+            if let commandError { Text(commandError).foregroundStyle(.orange) }
+        }
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("图层 \(line.layer) · \(line.kind) #\(line.id)") {
+                    if !existing.isEmpty { dimensionPicker }
+                    commandEntry
                     Picker("标注类型",selection:$style.axis) {
                         ForEach(DimensionAxis.choices(for:line.kind),id:\.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
@@ -79,11 +145,11 @@ struct DimensionPanel: View {
                     case .failure(let error):
                         Text(error.localizedDescription).foregroundStyle(.orange)
                     }
-                    if existing != nil {
-                        Button("删除本地标注",role:.destructive) { save(nil) }
+                    if existing[selection] != nil {
+                        Button("删除当前标注",role:.destructive) { save(nil) }
                     }
                 }
-                Text("尺寸随源对象自动更新。每个对象可保留一处本地尺寸，暂不支持导出。").font(.footnote)
+                Text("预览包含此对象的全部尺寸。保存后可再次点选源对象新增标注。尺寸随源对象自动更新，暂不支持导出。").font(.footnote)
             }
             .navigationTitle("尺寸标注").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { dismiss() } }
@@ -91,7 +157,7 @@ struct DimensionPanel: View {
     }
 
     private func save(_ value: DimensionStyle?) {
-        commit(DimensionChange(line:line.id,style:value))
+        commit(DimensionChange(line:line.id,style:value,slot:selection))
         dismiss()
     }
 }

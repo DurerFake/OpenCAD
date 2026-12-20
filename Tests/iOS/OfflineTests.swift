@@ -832,7 +832,7 @@ final class OfflineTests: XCTestCase {
             _ = try await Library.shared.save(history,item:item,source:before)
             let loaded = try await Library.shared.open(item)
             XCTAssertEqual(loaded.labels.suffix(2).map { $0.text },["90.0°","R8.0 mm"])
-            XCTAssertEqual(loaded.dimensions[circle.id],radial)
+            XCTAssertEqual(loaded.dimensions[circle.id]?[0],radial)
             let edge = try XCTUnwrap(loaded.lines.first { $0.id == circle.id && $0.kind == "LOCAL_DIMENSION" })
             XCTAssertEqual(edge.a,circle.center)
             XCTAssertEqual(edge.b.y,80,accuracy:1e-9)
@@ -862,6 +862,83 @@ final class OfflineTests: XCTestCase {
             XCTAssertThrowsError(try d.replay(invalid))
             history.done += [mark(circle.id,nil),mark(arc.id,nil)]
             XCTAssertEqual(try loaded.replay(history).labels,d.labels)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
+    func testDimensionCommandsAndLegacySlots() throws {
+        let legacy = Data(#"{"line":17,"style":{"axis":"对齐","offset":2,"height":1,"precision":2,"prefix":"","suffix":" mm"}}"#.utf8)
+        let first = try JSONDecoder().decode(DimensionChange.self,from:legacy)
+        XCTAssertNil(first.slot)
+        let base = try XCTUnwrap(first.style)
+        let source = Drawing()
+        source.base = [Segment(id:17,layer:"A",kind:"LINE",a:.zero,b:.init(3,4,0))]
+        let horizontal = try base.applying(" dimlinear   h  -3  1.5  1 ",kind:"LINE")
+        let vertical = try base.applying("DIMLINEAR V 4",kind:"LINE")
+        var history = History(done:[Edit(dimension:first),
+            Edit(dimension:.init(line:17,style:vertical,slot:2)),
+            Edit(dimension:.init(line:17,style:horizontal,slot:1))])
+        let scene = try source.replay(history)
+        XCTAssertEqual(scene.labels.map { $0.text },["5.00 mm","3.0 mm","4.00 mm"])
+        XCTAssertEqual(scene.lines.count,22)
+        history.done.append(Edit(dimension:.init(line:17,style:nil)))
+        let restored = try scene.replay(history)
+        XCTAssertEqual(restored.labels.map { $0.text },["3.0 mm","4.00 mm"])
+        history.done.append(Edit(dimension:.init(line:17,style:base,slot:-1)))
+        XCTAssertThrowsError(try scene.replay(history))
+        for invalid in ["","DIMLINEAR 2","DIMLINEAR H 0","DIMARC 3","DIMALIGNED nan",
+                        "DIMALIGNED 3 -1","DIMALIGNED 3 1 9","DIMALIGNED 3 2 0 2"] {
+            XCTAssertThrowsError(try base.applying(invalid,kind:"LINE"))
+        }
+        for kind in ["LINE","CIRCLE","ARC"] {
+            for axis in DimensionAxis.choices(for:kind) {
+                let result = try base.applying(axis.command+" 4",kind:kind)
+                XCTAssertEqual(result.axis,axis)
+                XCTAssertEqual(result.suffix,base.suffix)
+            }
+        }
+    }
+
+    func testMultipleDimensionsOnOneArc() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            var arc = try XCTUnwrap(CurveEdit(in:d,id:0x3f))
+            let base = DimensionStyle(offset:3,height:1,precision:2)
+            func mark(_ slot: Int,_ command: String?) throws -> Edit {
+                let style = try command.map { try base.applying($0,kind:"ARC") }
+                return Edit(dimension:DimensionChange(line:arc.id,style:style,slot:slot))
+            }
+            var history = History(done:[try mark(0,"DIMRADIUS 2"),try mark(1,"DIMARC 4"),
+                                        try mark(2,"DIMANGULAR 7 1 0")])
+            arc.radius = 10
+            arc.angles = .init(0,Double.pi/2)
+            history.done.append(Edit(curve:arc))
+            let all = try await Library.shared.save(history,item:item,source:d)
+            XCTAssertEqual(all.labels.suffix(3).map { $0.text },["R10.00","⌒15.71","90°"])
+            history.done.append(try mark(1,nil))
+            let reduced = try await Library.shared.save(history,item:item,source:all)
+            let reopened = try await Library.shared.open(item)
+            XCTAssertEqual(reopened.labels,reduced.labels)
+            XCTAssertEqual(reopened.labels.suffix(2).map { $0.text },["R10.00","90°"])
+            XCTAssertNil(reopened.dimensions[arc.id]?[1])
+            var undo = history
+            undo.redo.append(undo.done.removeLast())
+            XCTAssertEqual(try reopened.replay(undo).labels,all.labels)
+            history.done.append(try mark(0,"DIMDIAMETER 3"))
+            history.done.append(try mark(1,"DIMARC 6 1 1"))
+            let replaced = try reopened.replay(history)
+            XCTAssertEqual(replaced.labels.suffix(3).map { $0.text },["⌀20.00","⌒15.7","90°"])
+            history.done += [try mark(0,nil),try mark(1,nil)]
+            let one = try replaced.replay(history)
+            do {
+                _ = try await Library.shared.export(item,scene:one,target:ext)
+                XCTFail("A remaining dimension must not be discarded")
+            } catch is CADFailure {}
+            history.done.append(try mark(2,nil))
+            let empty = try one.replay(history)
+            XCTAssertTrue(empty.dimensions.isEmpty)
+            XCTAssertEqual(empty.labels,d.labels)
             XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
         }
     }

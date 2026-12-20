@@ -489,7 +489,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$dimensionSource,onDismiss:{ pick(nil) }) { line in
-            DimensionPanel(line:line,curve:CurveEdit(in:drawing,id:line.id),existing:drawing.dimensions[line.id]) { change in
+            DimensionPanel(line:line,curve:CurveEdit(in:drawing,id:line.id),existing:drawing.dimensions[line.id] ?? [:]) { change in
                 var state = drawing.history
                 state.done.append(Edit(dimension:change))
                 state.redo.removeAll()

@@ -229,7 +229,7 @@ extension Drawing {
             } else if let change = edit.properties {
                 try d.applyProperties(change)
             } else if let dimension = edit.dimension {
-                d.dimensions[dimension.line] = dimension.style
+                try d.applyDimension(dimension)
             } else if let hatch = edit.hatch {
                 d.hatchSpecs[hatch.boundary] = hatch.spec
             } else if let poly = edit.poly {

@@ -16,6 +16,47 @@ enum DimensionAxis: String, Codable, CaseIterable {
 struct DimensionChange: Codable {
     let line: UInt64
     let style: DimensionStyle?
+    // Pre-multiple-dimension histories have no slot. They own slot zero.
+    var slot: Int?
+}
+
+extension DimensionAxis {
+    var command: String {
+        switch self {
+        case .aligned: return "DIMALIGNED"
+        case .horizontal: return "DIMLINEAR H"
+        case .vertical: return "DIMLINEAR V"
+        case .radius: return "DIMRADIUS"
+        case .diameter: return "DIMDIAMETER"
+        case .arcLength: return "DIMARC"
+        case .angle: return "DIMANGULAR"
+        }
+    }
+}
+
+extension DimensionStyle {
+    func applying(_ command: String,kind: String) throws -> Self {
+        let tokens = command.uppercased().split(whereSeparator:{ $0.isWhitespace })
+        let invalid = CADFailure(reason:"请按所选对象的命令输入偏移，可追加字高和 0 到 8 位的小数精度。")
+        guard let choice = DimensionAxis.choices(for:kind).first(where:{
+            tokens.starts(with:$0.command.split(separator:" "))
+        }) else { throw invalid }
+        let args = Array(tokens.dropFirst(choice.command.split(separator:" ").count))
+        guard (1...3).contains(args.count), let distance = Double(args[0]),
+              distance.isFinite, distance != 0 else { throw invalid }
+        var result = self
+        result.axis = choice
+        result.offset = distance
+        if args.count >= 2 {
+            guard let size = Double(args[1]), size.isFinite, size > 0 else { throw invalid }
+            result.height = size
+        }
+        if args.count == 3 {
+            guard let digits = Int(args[2]), (0...8).contains(digits) else { throw invalid }
+            result.precision = digits
+        }
+        return result
+    }
 }
 
 struct DimensionStyle: Codable, Equatable {
@@ -160,6 +201,13 @@ extension DimensionStyle {
 }
 
 extension Drawing {
+    func applyDimension(_ change: DimensionChange) throws {
+        let key = change.line, slot = change.slot ?? 0
+        guard key != 0, slot >= 0 else { throw CADFailure(reason:"标注编号无效。") }
+        dimensions[key,default:[:]][slot] = change.style
+        if dimensions[key]?.isEmpty == true { dimensions.removeValue(forKey:key) }
+    }
+
     func rebuildDimensions() throws {
         guard !dimensions.isEmpty else { return }
         var sources = [UInt64:Segment]()
@@ -173,12 +221,18 @@ extension Drawing {
             } else { sources[line.id] = line }
         }
         for key in dimensions.keys.sorted() {
-            guard let line = sources[key], let style = dimensions[key] else {
+            guard let line = sources[key], let group = dimensions[key] else {
                 throw CADFailure(reason:"操作会移除尺寸标注的源对象，请先删除关联标注。")
             }
-            let result = try style.geometry(line,curve:CurveEdit(in:self,id:key))
-            lines += result.edges
-            labels.append(result.label)
+            let curve = CurveEdit(in:self,id:key)
+            for (_,style) in group.sorted(by:{ $0.key < $1.key }) {
+                let result = try style.geometry(line,curve:curve)
+                guard lines.count+result.edges.count <= 1000000 else {
+                    throw CADFailure(reason:"尺寸标注超出图纸预览容量。")
+                }
+                lines += result.edges
+                labels.append(result.label)
+            }
         }
     }
 }

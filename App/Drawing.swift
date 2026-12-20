@@ -84,7 +84,7 @@ final class Drawing {
     var blocks: [BlockInstance] = []
     private var activeBlock: Int?
     var history = History()
-    var dimensions = [UInt64:DimensionStyle]()
+    var dimensions = [UInt64:[Int:DimensionStyle]]()
     var patterns: [UInt64:LinePattern] = [:]
     var owners: [UInt64:UInt64] = [:]
     var arrayRoots = [UInt64:UInt64]()
