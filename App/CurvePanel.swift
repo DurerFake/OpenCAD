@@ -4,7 +4,11 @@ struct CurvePanel: View {
     let source: CurveEdit
     let commit: (CurveEdit) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var x = "", y = "", radius = "", start = "", end = ""
+    @State private var x = ""
+    @State private var y = ""
+    @State private var radius = ""
+    @State private var start = ""
+    @State private var end = ""
 
     private var change: CurveEdit? {
         guard let a = Double(x), let b = Double(y), let r = Double(radius) else { return nil }
