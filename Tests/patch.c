@@ -19,7 +19,7 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
-    if(argc==4 && !strcmp(argv[1],"--attributes")){
+    if(argc==4 && (!strcmp(argv[1],"--attributes") || !strcmp(argv[1],"--unicode"))){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
         unsigned seed=0;
@@ -30,6 +30,14 @@ int main(int argc,char **argv){
         assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,changes,2,&seed,&output,&length));
         assert(!output && !length);
         changes[0].parent=0x3e;
+        if(!strcmp(argv[1],"--unicode")){
+            changes[0].value="\\U+6CF5\\U+7EC4-A1";
+            changes[1].value="\\U+9600-2";
+            if(input[19]==39){
+                changes[0].value="\xb1\xc3\xd7\xe9-A1";
+                changes[1].value="\xb7\xa7-2";
+            }
+        }
         int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,changes,2,&seed,&output,&length);
         printf("Attribute status %d, %zu bytes\n",status,length);
         fflush(stdout);

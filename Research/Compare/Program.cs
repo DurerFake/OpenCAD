@@ -5,11 +5,19 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-if (args.Length == 3 && args[0] == "--verify-attributes")
+if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verify-unicode"))
 {
     var before = DwgReader.Read(args[1]);
     var after = DwgReader.Read(args[2]);
     var expected = new Dictionary<ulong, string> { [0x40]="PUMP-A-1001", [0x48]="B2" };
+    if (args[0] == "--verify-unicode")
+    {
+        // ACadSharp exposes CAD escape sequences literally for Western code pages.
+        var page = File.ReadAllBytes(args[1])[19];
+        if (page != File.ReadAllBytes(args[2])[19]) throw new InvalidDataException("Code page changed");
+        expected[0x40] = page == 39 ? "泵组-A1" : @"\U+6CF5\U+7EC4-A1";
+        expected[0x48] = page == 39 ? "阀-2" : @"\U+9600-2";
+    }
     var seen = 0;
     foreach (var insert in after.Entities.OfType<Insert>().Concat(after.Entities.OfType<Insert>()
                  .SelectMany(i => i.Block.Entities.OfType<Insert>())))

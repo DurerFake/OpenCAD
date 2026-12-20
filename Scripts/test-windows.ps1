@@ -104,12 +104,22 @@ Confirm-OpenCADStep
 $attributes = Join-Path .build ("attribute-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --attributes Fixtures/Attributes.dwg $attributes
 Confirm-OpenCADStep
+$unicodeGB = Join-Path .build ("gb-" + [Guid]::NewGuid().ToString() + ".dwg")
+$unicodeEsc = Join-Path .build ("esc-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --unicode Fixtures/AttributesGB.dwg $unicodeGB
+Confirm-OpenCADStep
+& .build/patch.exe --unicode Fixtures/Attributes.dwg $unicodeEsc
+Confirm-OpenCADStep
 $batchArgs = @()
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+    & dotnet $extra[1] --verify-unicode Fixtures/AttributesGB.dwg $unicodeGB
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-unicode Fixtures/Attributes.dwg $unicodeEsc
+    Confirm-OpenCADStep
     & dotnet $extra[1] --verify-attributes Fixtures/Attributes.dwg $attributes
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-private Fixtures/Nested.dwg $privateLine

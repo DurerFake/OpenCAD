@@ -538,7 +538,12 @@ static int replace_attribute(uint8_t *record,const uint8_t *old,Dwg_Object *o,co
        (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
     size_t n=strlen(r->text_value),length=strlen(a->value);
     if(!n || n>255 || !length || length>255) return 0;
-    for(size_t j=0;j<length;j++) if((unsigned char)a->value[j]<32 || (unsigned char)a->value[j]>126) return 0;
+    unsigned cp=o->parent->header.codepage;
+    for(size_t j=0;j<length;j++){
+        unsigned char ch=(unsigned char)a->value[j];
+        if(ch<32 || ch==127) return 0;
+        if(ch>127 && cp!=39 && cp!=41 && cp!=24) return 0;
+    }
     size_t pos=10+o->common_size;
     unsigned flags=bits(old,pos,8);
     if(flags!=r->dataflags) return 0;

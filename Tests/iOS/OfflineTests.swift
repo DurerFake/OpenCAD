@@ -4,6 +4,56 @@ import simd
 @testable import OpenCAD
 
 final class OfflineTests: XCTestCase {
+    func testLegacyTextCodec() throws {
+        let big5 = Data([0xa4,0xa4,0xa4,0xe5])
+        XCTAssertEqual(CADText.decode(big5,page:41),"中文")
+        XCTAssertEqual(try CADText.legacy("中文",page:41),big5)
+        XCTAssertEqual(CADText.expand(#"\U+D83D\U+DE80"#),"🚀")
+        let literal = #"\\U+6CF5 \U+XX90 \U+D800"#
+        XCTAssertEqual(CADText.expand(literal),literal)
+        XCTAssertThrowsError(try CADText.legacy(String(repeating:"泵",count:37),page:30))
+    }
+
+    func testChineseAttributeEncodingAndReopen() async throws {
+        let raw = Data([0xb1,0xc3,0xd7,0xe9])
+        for (name,ext) in [("AttributesGB","dwg"),("AttributesGB","dxf"),("Attributes","dwg"),("Attributes","dxf")] {
+            let gb = name == "AttributesGB"
+            let generated = gb && ext == "dxf"
+            let source = try XCTUnwrap(Bundle(for:Self.self).url(forResource:generated ? "Attributes" : name,withExtension:ext))
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:temp) }
+            var original = try Data(contentsOf:source)
+            if generated {
+                let header = try XCTUnwrap(original.range(of:Data("ANSI_1252".utf8)))
+                original.replaceSubrange(header,with:Data("ANSI_936".utf8))
+                let field = try XCTUnwrap(original.range(of:Data("P-101".utf8)))
+                original.replaceSubrange(field,with:raw)
+            }
+            try original.write(to:temp)
+            let (item,d) = try await Library.shared.importFile(temp)
+            XCTAssertEqual(d.labels.first { $0.attributeID == 0x40 }?.text,gb ? "泵组" : "P-101")
+            let a = AttributeChange(id:0x40,owner:0x3e,tag:"ID",value:"泵组-A1")
+            let b = AttributeChange(id:0x48,owner:0x46,tag:"ID",value:"阀-2")
+            _ = try await Library.shared.save(History(done:[Edit(attribute:a),Edit(attribute:b)]),item:item,source:d)
+            let restored = try await Library.shared.open(item)
+            XCTAssertTrue(restored.labels.contains { $0.matches("泵组") })
+            let output = try await Library.shared.export(item,scene:restored,target:ext)
+            if ext == "dxf" {
+                XCTAssertNotNil(output.bytes.range(of:gb ? raw : Data(#"\U+6CF5\U+7EC4-A1"#.utf8)))
+            }
+            try output.bytes.write(to:temp)
+            let (again,check) = try await Library.shared.importFile(temp)
+            XCTAssertEqual(check.labels,restored.labels)
+            XCTAssertEqual(check.invisibleCount,3)
+            let edit = AttributeChange(id:a.id,owner:a.owner,tag:"ID",value:"水泵")
+            let changed = try check.replay(History(done:[Edit(attribute:edit)]))
+            let second = try await Library.shared.export(again,scene:changed,target:ext)
+            try second.bytes.write(to:temp)
+            XCTAssertEqual(try Drawing.load(temp).labels,changed.labels)
+            XCTAssertEqual(try Data(contentsOf:item.url),original)
+        }
+    }
+
     func testAttributeEditHistoryAndExport() async throws {
         for ext in ["dwg","dxf"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Attributes",withExtension:ext))

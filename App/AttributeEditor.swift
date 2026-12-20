@@ -32,7 +32,7 @@ struct AttributeEditor: View {
                     if !valid {
                         Text("请输入 1 至 255 字节的单行文字，去掉首尾空白、反斜杠和 CAD 控制码。")
                     }
-                    Text("修改自动保存在本机，可撤销。旧版 DXF 和 R2000 DWG 仅支持 ASCII 值写回。")
+                    Text("修改自动保存在本机，可撤销。旧版图纸沿用原代码页或使用 Unicode 转义。编码后超过 255 字节将保留本机修改并阻止导出。")
                 }.font(.footnote)
             }
             .navigationTitle("编辑图块属性").navigationBarTitleDisplayMode(.inline)

@@ -45,6 +45,7 @@ typedef struct {
     Attribute *attributes;
     size_t attribute_count;
     const void *tag;
+    int codepage;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -106,7 +107,7 @@ static void emit_text(Sink *s,const void *text,OCPoint p,double height,double an
     OCPoint x=world(s,(OCPoint){p.x+cos(angle),p.y+sin(angle),p.z});
     OCPoint y=world(s,(OCPoint){p.x-sin(angle),p.y+cos(angle),p.z});
     s->label(s->context,s->id,s->layer,text,s->wide,start,
-             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment,s->tag);
+             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment,s->tag,s->codepage);
 }
 static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
     if(!s->face || !s->remaining) return;
@@ -565,6 +566,7 @@ int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, O
     int err=isDXF?dxf_read_file(path,d):dwg_read_file(path,d);
     Sink s={context,visit,0,NULL,NULL,1000000,label,
             d->header.from_version>=R_2007 && !(d->opts&DWG_OPTS_IN),face,instance,vertex,fill,style,0xffffff,0xffffff};
+    s.codepage=d->header.from_version<R_2007?d->header.codepage:0;
     s.circle=circle;
     s.curve=curve;
     s.conic=conic;

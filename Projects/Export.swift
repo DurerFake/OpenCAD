@@ -362,9 +362,13 @@ extension Library {
                 entries.append(entry)
             }
             for change in attributes.values {
-                guard change.value.utf8.allSatisfy({ $0 < 128 }), let text = strdup(change.value) else {
-                    throw CADFailure(reason:"R2000 DWG 目前仅支持 ASCII 属性值写回，其他文字仍保存在本机。")
-                }
+                guard original.count > 20 else { throw unsupported }
+                let page = Int(original[19]) + Int(original[20])*256
+                var encoded = try CADText.legacy(change.value,page:page)
+                encoded.append(0)
+                guard let text = encoded.withUnsafeBytes({ raw in
+                    strdup(raw.bindMemory(to:CChar.self).baseAddress!)
+                }) else { throw unsupported }
                 names.append(text)
                 var entry = OCAddition()
                 entry.kind = 6

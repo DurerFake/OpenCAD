@@ -117,13 +117,14 @@ final class Drawing {
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
                                         a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock,rgb:result.activeRGB,conic:curve))
-        }, { raw, id, layer, bytes, wide, origin, height, angle, attachment, attributeTag in
+        }, { raw, id, layer, bytes, wide, origin, height, angle, attachment, attributeTag, codepage in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
             func decode(_ p: UnsafeRawPointer) -> String? {
-                if wide != 0 { return String(decodingCString:p.assumingMemoryBound(to:UInt16.self),as:UTF16.self) }
-                return String(validatingUTF8:p.assumingMemoryBound(to:CChar.self))
+                if wide != 0 { return CADText.expand(String(decodingCString:p.assumingMemoryBound(to:UInt16.self),as:UTF16.self)) }
+                let count = strlen(p.assumingMemoryBound(to:CChar.self))
+                return CADText.decode(Data(bytes:p,count:count),page:Int(codepage))
             }
             let tag = attributeTag.flatMap(decode)
             guard let value = decode(bytes), attributeTag == nil || tag != nil, (origin.x + origin.y + origin.z + height + angle).isFinite else {

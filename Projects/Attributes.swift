@@ -47,19 +47,20 @@ struct AttributeChange: Codable {
             String(decoding:data[r],as:UTF8.self).trimmingCharacters(in:.whitespaces)
         }
         var section = "", kind = "", version = "", variable = ""
+        var page = -1
         var parent: UInt64?, id: UInt64?, tag: String?, value: Range<Int>?
         var flags: Int?, opaque = false, single = false
         var found = Set<UInt64>()
-        var edits = [(Range<Int>,String)]()
+        var edits = [(Range<Int>,Data)]()
         func finish() throws {
             if kind == "INSERT" { parent = id }
             else if kind != "ATTRIB" { parent = nil }
             guard let id, let change = changes[id] else { return }
             guard kind == "ATTRIB", section == "BLOCKS" || section == "ENTITIES",
                   parent == change.owner, single, !opaque, tag == change.tag,
-                  let flags, flags & 3 == 0, let value, found.insert(id).inserted,
-                  version >= "AC1021" || change.value.utf8.allSatisfy({ $0 < 128 }) else { throw invalid }
-            edits.append((value,change.value))
+                  let flags, flags & 3 == 0, let value, found.insert(id).inserted else { throw invalid }
+            let encoded = version >= "AC1021" ? Data(change.value.utf8) : try CADText.legacy(change.value,page:page)
+            edits.append((value,encoded))
         }
         while cursor < data.endIndex {
             guard let code = Int(text(try read())) else { throw invalid }
@@ -76,6 +77,7 @@ struct AttributeChange: Codable {
             if section == "HEADER" {
                 if code == 9 { variable = v }
                 if variable == "$ACADVER", code == 1 { version = v }
+                if variable == "$DWGCODEPAGE", code == 3 { page = CADText.page(v) }
                 continue
             }
             if code == 5 {
@@ -89,7 +91,7 @@ struct AttributeChange: Codable {
                 value = range
             case 2:
                 if tag != nil { opaque = true }
-                tag = v
+                tag = CADText.decode(Data(data[range]),page:version >= "AC1021" ? 0 : page)
             case 70:
                 if flags != nil { opaque = true }
                 flags = Int(v)
@@ -106,7 +108,7 @@ struct AttributeChange: Codable {
         cursor = data.startIndex
         for (range,replacement) in edits {
             result.append(data[cursor..<range.lowerBound])
-            result.append(contentsOf:replacement.utf8)
+            result.append(replacement)
             cursor = range.upperBound
         }
         result.append(data[cursor...])

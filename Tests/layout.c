@@ -23,7 +23,7 @@ static void edge(void *ctx,uint64_t id,const char *kind,const char *layer,const 
     if(!strcmp(kind,"LINE")){ c->lines++; c->y=a->y; }
 }
 static void title(void *ctx,uint64_t id,const char *layer,const void *bytes,int wide,
-                  OCPoint p,double h,double angle,unsigned anchor,const void *tag){
+                  OCPoint p,double h,double angle,unsigned anchor,const void *tag,int codepage){
     Check *c=ctx;
     assert(!wide);
     if(c->multiple==2){ c->titles++; return; }
