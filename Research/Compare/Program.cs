@@ -19,6 +19,18 @@ if (args.Length == 3 && args[0] == "--verify-lines")
         var entity = after[id];
         if (old.GetType() != entity.GetType() || old.Layer.Name != entity.Layer.Name)
             throw new InvalidDataException("Entity type or layer changed");
+        if (old is Circle original && entity is Circle circle)
+        {
+            var center = original.Center;
+            double radius = original.Radius;
+            if (id == 0x3f) { center.X = 32; center.Y = 62; radius = 20; checks++; }
+            if (id == 0x40) { center.X = 76; center.Y = 72; radius = 8; checks++; }
+            if (!circle.Center.Equals(center) || circle.Radius != radius)
+                throw new InvalidDataException($"Incorrect curve geometry for {id:X}");
+            if (original is Arc oldArc && circle is Arc arc &&
+                (arc.StartAngle != oldArc.StartAngle || arc.EndAngle != (id == 0x3f ? Math.PI / 3 : oldArc.EndAngle)))
+                throw new InvalidDataException($"Incorrect arc angles for {id:X}");
+        }
         if (old is not Line source || entity is not Line line) continue;
         var a = source.StartPoint;
         var b = source.EndPoint;
@@ -27,7 +39,7 @@ if (args.Length == 3 && args[0] == "--verify-lines")
         if (!a.Equals(line.StartPoint) || !b.Equals(line.EndPoint))
             throw new InvalidDataException($"Incorrect LINE endpoints for {id:X}");
     }
-    if (checks != 2) throw new InvalidDataException("Missing fixture lines");
+    if (checks != 4) throw new InvalidDataException("Missing fixture entities");
     Console.WriteLine($"ACadSharp verified {checks} edits, {after.Count} model-space entities");
     return;
 }

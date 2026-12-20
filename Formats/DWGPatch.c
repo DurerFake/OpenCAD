@@ -97,13 +97,87 @@ static int patch(uint8_t *data,size_t size,const Dwg_Object *o,const OCLineUpdat
     p[n+1]=(uint8_t)(crc>>8);
     return 1;
 }
+// A bit-double stores 0 and 1 as short tags, other values as raw doubles.
+// Reallocate the available raw slots only within this object's geometry.
+static int patch_curve(uint8_t *data,size_t size,const Dwg_Object *o,const OCCurveUpdate *change){
+    int arc=change->arc;
+    if(o->fixedtype!=(arc?DWG_TYPE_ARC:DWG_TYPE_CIRCLE)) return 0;
+    Dwg_Object_Entity *e=o->tio.entity;
+    if(!e || e->num_reactors || e->num_eed || (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
+    const size_t addr=o->address,n=o->size,begin=10+o->common_size;
+    if(addr<2 || addr>size || n<8 || n>=32768 || size-addr<n+2 ||
+       o->bitsize>n*8 || o->bitsize!=o->hdlpos || begin>=o->bitsize) return 0;
+    uint8_t *p=data+addr;
+    if((size_t)(p[-2]+256*p[-1])!=n || record_crc(p-2,n+2)!=p[n]+256*p[n+1] ||
+       bits(p,0,10)!=(arc?0x111:0x112)) return 0;
+    const Dwg_Entity_ARC *a=arc?e->tio.ARC:NULL;
+    const Dwg_Entity_CIRCLE *c=arc?NULL:e->tio.CIRCLE;
+    if(!a && !c) return 0;
+    if(arc ? (a->thickness || a->extrusion.x || a->extrusion.y || a->extrusion.z!=1)
+           : (c->thickness || c->extrusion.x || c->extrusion.y || c->extrusion.z!=1)) return 0;
+    double prior[]={arc?a->center.x:c->center.x,arc?a->center.y:c->center.y,
+                    arc?a->center.z:c->center.z,arc?a->radius:c->radius,
+                    arc?a->start_angle:0,arc?a->end_angle:0};
+    double next[]={change->center.x,change->center.y,change->center.z,change->radius,change->start,change->end};
+    if(next[2]!=prior[2] || !(next[3]>0) || (arc && (next[4]==next[5] || next[4]<0 || next[5]<0 ||
+        next[4]>=2*acos(-1.) || next[5]>=2*acos(-1.)))) return 0;
+    unsigned fields=arc?6:4,slots=0,required=0;
+    size_t pos=begin;
+    for(unsigned i=0;i<fields;i++){
+        if(!isfinite(next[i]) || pos+2>o->bitsize) return 0;
+        unsigned tag=bits(p,pos,2);
+        pos+=2;
+        if(tag==0){
+            if(pos+64>o->bitsize) return 0;
+            for(unsigned j=0;j<8;j++,pos+=8)
+                if(bits(p,pos,8)!=((raw(prior[i])>>(8*j))&255)) return 0;
+            slots++;
+        } else if(tag==3 || prior[i]!=(tag==1?1.:0.)) return 0;
+        if(next[i]!=0 && next[i]!=1) required++;
+        if(i==3){
+            if(pos+2>o->bitsize || bits(p,pos,2)!=3) return 0;
+            pos+=2;
+        }
+    }
+    if(pos!=o->bitsize || required>slots) return 0;
+    unsigned spare=slots-required;
+    pos=begin;
+    for(unsigned i=0;i<fields;i++){
+        int short_value=next[i]==0 || next[i]==1;
+        if(short_value && !spare){
+            put(p,pos,2,next[i]==0?2:1);
+            pos+=2;
+        } else {
+            if(short_value) --spare;
+            put(p,pos,2,0);
+            pos+=2;
+            for(unsigned j=0;j<8;j++,pos+=8) put(p,pos,8,(unsigned)(raw(next[i])>>(8*j)));
+        }
+        if(i==3){ put(p,pos,2,3); pos+=2; }
+    }
+    if(pos!=o->bitsize) return 0;
+    uint16_t crc=record_crc(p-2,n+2);
+    p[n]=(uint8_t)crc;
+    p[n+1]=(uint8_t)(crc>>8);
+    return 1;
+}
+static int compare_curve(const void *a,const void *b){
+    uint64_t x=((const OCCurveUpdate*)a)->handle,y=((const OCCurveUpdate*)b)->handle;
+    return (x>y)-(x<y);
+}
 static int compare_update(const void *a,const void *b){
     uint64_t x=((const OCLineUpdate*)a)->handle,y=((const OCLineUpdate*)b)->handle;
     return (x>y)-(x<y);
 }
 int oc_patch_dwg(const char *path,uint8_t *bytes,size_t size,const OCLineUpdate *updates,size_t count){
-    if(!path || !bytes || size<6 || memcmp(bytes,"AC1015",6) || !updates ||
-       !count || count>100000 || !updates[0].handle) return 1;
+    return oc_patch_geometry(path,bytes,size,updates,count,NULL,0);
+}
+int oc_patch_geometry(const char *path,uint8_t *bytes,size_t size,const OCLineUpdate *updates,size_t count,
+                      const OCCurveUpdate *curves,size_t curve_count){
+    if(!path || !bytes || size<6 || memcmp(bytes,"AC1015",6) || (!count && !curve_count) ||
+       count>100000 || curve_count>100000 || (count && (!updates || !updates[0].handle)) ||
+       (curve_count && (!curves || !curves[0].handle))) return 1;
+    for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
     for(size_t i=1;i<count;i++) if(updates[i-1].handle>=updates[i].handle) return 1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return 1;
@@ -122,12 +196,19 @@ int oc_patch_dwg(const char *path,uint8_t *bytes,size_t size,const OCLineUpdate 
     for(Dwg_Object *o=get_first_owned_entity(model);o;o=get_next_owned_entity(model,o)){
         if(++visited>d->num_objects) goto finish;
         OCLineUpdate key={.handle=o->handle.value};
-        const OCLineUpdate *update=bsearch(&key,updates,count,sizeof *updates,compare_update);
+        OCCurveUpdate ck={.handle=o->handle.value};
+        const OCCurveUpdate *curve=curve_count?bsearch(&ck,curves,curve_count,sizeof *curves,compare_curve):NULL;
+        const OCLineUpdate *update=count?bsearch(&key,updates,count,sizeof *updates,compare_update):NULL;
+        if(curve){
+            if(update || !patch_curve(bytes,size,o,curve)) goto finish;
+            found++;
+            continue;
+        }
         if(!update) continue;
         if(o->fixedtype!=DWG_TYPE_LINE || !patch(bytes,size,o,update)) goto finish;
         found++;
     }
-    if(found==count) result=0;
+    if(found==count+curve_count) result=0;
 finish:
     dwg_free(d);
     free(d);

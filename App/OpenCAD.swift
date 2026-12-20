@@ -116,6 +116,7 @@ struct Viewer: View {
     @Environment(\.dismiss) private var close
     let item: Project
     @State var drawing: Drawing
+    @State private var curveSource: CurveEdit?
     @State private var propertyTarget: PropertyTarget?
     @State private var selected: Segment?
     @State private var patternSource: Segment?
@@ -224,6 +225,7 @@ struct Viewer: View {
                 Menu("编辑") {
                     Button("图层管理") { propertyTarget = PropertyTarget(line:nil) }
                     Button("对象属性") { pick(.properties) }
+                    Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("直线尺寸标注") { pick(.dimension) }
@@ -321,7 +323,9 @@ struct Viewer: View {
                             failure = "所选对象或所属图块位于锁定图层，可查看和测量。"
                             return
                         }
-                        if picking == .properties {
+                        if picking == .curve {
+                            curveSource = CurveEdit(in:drawing,id:picked.id)
+                        } else if picking == .properties {
                             propertyTarget = PropertyTarget(line:picked)
                         } else if picking == .dimension {
                             dimensionSource = picked
@@ -424,6 +428,14 @@ struct Viewer: View {
             exportCopy = nil
             if case let .failure(error) = result { failure = error.localizedDescription }
         }
+        .sheet(item:$curveSource,onDismiss:{ pick(nil) }) { source in
+            CurvePanel(source:source) { change in
+                var history = drawing.history
+                history.done.append(Edit(curve:change))
+                history.redo.removeAll()
+                save(history)
+            }
+        }
         .sheet(item:$propertyTarget,onDismiss:{ pick(nil) }) { target in
             PropertiesPanel(drawing:drawing,line:target.line) { change in
                 var state = drawing.history
@@ -510,7 +522,7 @@ struct Viewer: View {
                     Section("模型空间 · 图纸预览") {
                         Text("文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
                         Text("原图尺寸按保存的标注图形显示，不随本地改动重算。新增直线标注会随源直线更新。")
-                        Text("支持同格式原样副本、部分文本 DXF 编辑以及 AC1015 DWG 的有限直线坐标写回。DWG 缩略图和范围缓存保留原值，重开后请使用全图。填充修改与批注仅留在本机。")
+                        Text("支持同格式原样副本、部分文本 DXF 编辑以及 AC1015 DWG 的部分直线、圆和圆弧写回。DWG 缩略图和范围缓存保留原值，重开后请使用全图。填充修改与批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
                     }
                     if !query.isEmpty {

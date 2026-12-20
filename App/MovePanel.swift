@@ -73,6 +73,7 @@ struct MovePanel: View {
 }
 
 enum PickMode: String {
+    case curve = "点选独立的圆或圆弧"
     case properties = "点选直线、圆、圆弧或多段线"
     case dimension = "点选要标注的直线"
     case hatch = "点选闭合多段线"
@@ -84,6 +85,9 @@ extension Camera {
         var distance: CGFloat = 18
         for line in d.lines where d.visible(line.layer,block:line.block,hidden:hidden) && line.a.z == line.b.z {
             switch mode {
+            case .curve:
+                guard line.block == nil, line.kind == "CIRCLE" || line.kind == "ARC",
+                      d.circles[line.id] != nil || d.arcs[line.id] != nil else { continue }
             case .properties: guard d.supportsProperties(line), d.owners[line.id] == nil else { continue }
             case .hatch: guard line.block == nil, d.polylines[line.id]?.closed == true else { continue }
             case .block: guard line.block != nil else { continue }

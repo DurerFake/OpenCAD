@@ -158,6 +158,55 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(copy.bytes,try Data(contentsOf:url))
     }
 
+    func testCircleAndArcWriteback() async throws {
+        for ext in ["dwg","dxf"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            var circle = try XCTUnwrap(CurveEdit(in:d,id:0x40))
+            var arc = try XCTUnwrap(CurveEdit(in:d,id:0x3f))
+            circle.center = .init(76,72,0)
+            circle.radius = 8
+            arc.center = .init(32,62,0)
+            arc.radius = 20
+            arc.angles = .init(0,Double.pi/3)
+            let edits = [try Edit(id:0x3b,command:"MOVE @120,0"),try Edit(id:0x3e,command:"ROTATE 90"),
+                         Edit(curve:circle),Edit(curve:arc)]
+            let history = History(done:edits)
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let loaded = try await Library.shared.open(item)
+            XCTAssertEqual(CurveEdit(in:loaded,id:0x40),circle)
+            XCTAssertEqual(CurveEdit(in:loaded,id:0x3f),arc)
+            let output = try await Library.shared.export(item,scene:loaded,target:ext)
+            if ext == "dwg" {
+                let digest = SHA256.hash(data:output.bytes).map { String(format:"%02x",$0) }.joined()
+                XCTAssertEqual(digest,"6c8bbfb261e8a121b051a1f218c555ebf4897af2e750441bbf3e404b5acb19ad")
+                var tooLong = arc
+                tooLong.angles = .init(0.5,Double.pi/3)
+                let rejected = try d.replay(History(done:[Edit(curve:tooLong)]))
+                do {
+                    _ = try await Library.shared.export(item,scene:rejected,target:ext)
+                    XCTFail("Record growth must be rejected")
+                } catch is CADFailure {}
+            }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:file) }
+            try output.bytes.write(to:file)
+            let result = try Drawing.load(file)
+            XCTAssertEqual(CurveEdit(in:result,id:0x40),circle)
+            XCTAssertEqual(result.arcs[0x3f]?.center,arc.center)
+            XCTAssertEqual(try XCTUnwrap(result.arcs[0x3f]).sweep,Double.pi/3,accuracy:1e-12)
+            XCTAssertEqual(result.arcs[0x3f]?.radius,20)
+            XCTAssertEqual(result.circles[0x41],d.circles[0x41])
+            let undone = try loaded.replay(History(done:Array(edits.prefix(2))))
+            XCTAssertEqual(undone.arcs,d.arcs)
+            XCTAssertEqual(undone.circles,d.circles)
+            XCTAssertEqual(try undone.replay(history).arcs,loaded.arcs)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+            circle.radius = -1
+            XCTAssertThrowsError(try d.replay(History(done:[Edit(curve:circle)])))
+        }
+    }
+
     func testR2000PatchBoundaries() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let original = try Data(contentsOf:url)

@@ -19,6 +19,13 @@ struct Edit: Codable {
     let id: UInt64
     let x: Double
     let y: Double
+    var curve: CurveEdit?
+    init(curve: CurveEdit) {
+        self.curve = curve
+        id = curve.id
+        x = 0
+        y = 0
+    }
     var properties: PropertyChange?
     init(properties: PropertyChange) {
         self.properties = properties
@@ -118,7 +125,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -200,7 +207,9 @@ extension Drawing {
         d.warning = warning
         try d.applyBlocks(next.done.compactMap { $0.blockEdit })
         for edit in next.done where edit.blockEdit == nil {
-            if let change = edit.properties {
+            if let curve = edit.curve {
+                try curve.apply(to:d)
+            } else if let change = edit.properties {
                 try d.applyProperties(change)
             } else if let dimension = edit.dimension {
                 d.dimensions[dimension.line] = dimension.style

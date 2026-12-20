@@ -18,11 +18,11 @@ struct CADCopy: FileDocument {
 }
 
 enum DXFPatch {
-    // Patch only four existing ASCII coordinate values. Never rewrite opaque
+    // Patch only existing numeric geometry fields. Never rewrite opaque
     // records, encodings, object references, or section boundaries.
-    static func update(_ input: Data, lines: [UInt64:Segment]) throws -> Data {
+    static func update(_ input: Data, lines: [UInt64:Segment], curves: [UInt64:CurveEdit] = [:]) throws -> Data {
         let failure = CADFailure(reason:"无法确认 DXF 记录的完整性，未生成副本。")
-        guard !lines.isEmpty, !input.contains(0) else { throw failure }
+        guard !lines.isEmpty || !curves.isEmpty, !input.contains(0) else { throw failure }
         var index = input.startIndex
         func field() -> Range<Int>? {
             guard index < input.endIndex else { return nil }
@@ -38,14 +38,22 @@ enum DXFPatch {
             String(decoding:input[r],as:UTF8.self).trimmingCharacters(in:.whitespaces)
         }
         var inModel = false, section = false, active = false
+        var record = "", protected = false
         var matches = Set<UInt64>()
         var entity: [Int:Range<Int>] = [:]
         var edits: [(Range<Int>,String)] = []
         func flush() throws {
-            guard active, let h = entity[5], let id = UInt64(token(h),radix:16),
-                  let line = lines[id] else { return }
+            guard active, let h = entity[5], let id = UInt64(token(h),radix:16) else { return }
+            var values: [(Int,Double)]
+            if let line = lines[id], record == "LINE" {
+                values = [(10,line.a.x),(20,line.a.y),(11,line.b.x),(21,line.b.y)]
+            } else if let c = curves[id], record == (c.angles == nil ? "CIRCLE" : "ARC") {
+                guard !protected else { throw failure }
+                values = [(10,c.center.x),(20,c.center.y),(40,c.radius)]
+                if let a = c.angles { values += [(50,a.x*180 / .pi),(51,a.y*180 / .pi)] }
+            } else { return }
             guard matches.insert(id).inserted else { throw failure }
-            for (group,value) in [(10,line.a.x),(20,line.a.y),(11,line.b.x),(21,line.b.y)] {
+            for (group,value) in values {
                 guard let range = entity[group], value.isFinite,
                       let old = Double(token(range)), old.isFinite else { throw failure }
                 if old != value { edits.append((range,String(value))) }
@@ -59,16 +67,22 @@ enum DXFPatch {
                 let kind = token(value)
                 section = kind == "SECTION"
                 if kind == "ENDSEC" { inModel = false }
-                active = inModel && kind == "LINE"
+                record = kind
+                protected = false
+                active = inModel && (kind == "LINE" || (!curves.isEmpty && (kind == "ARC" || kind == "CIRCLE")))
             } else if section && group == 2 {
                 inModel = token(value) == "ENTITIES"
                 section = false
-            } else if active && [5,10,20,11,21].contains(group) {
+            } else if !curves.isEmpty && ((320...369).contains(group) || group == 1005) {
+                if let ref = UInt64(token(value),radix:16), curves[ref] != nil { throw failure }
+            } else if active && (group == 102 || group == 1001 || group == 67) {
+                protected = true
+            } else if active && [5,10,20,11,21,40,50,51].contains(group) {
                 guard entity.updateValue(value,forKey:group) == nil else { throw failure }
             }
         }
         try flush()
-        guard matches == Set(lines.keys) else { throw failure }
+        guard matches == Set(lines.keys).union(curves.keys) else { throw failure }
         var output = Data()
         var cursor = input.startIndex
         for (range,value) in edits.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) {
@@ -83,25 +97,28 @@ enum DXFPatch {
 }
 
 enum DWGLinePatch {
-    static func apply(_ original: Data, source: URL, changed: [UInt64:Segment]) throws -> Data {
+    static func apply(_ original: Data, source: URL, changed: [UInt64:Segment], curves: [UInt64:CurveEdit] = [:]) throws -> Data {
         guard original.starts(with:Data("AC1015".utf8)) else {
-            throw CADFailure(reason:"直线坐标写回仅支持 R2000 系列 DWG（AC1015）。已保留本地修改。")
+            throw CADFailure(reason:"图元修改写回仅支持 R2000 系列 DWG（AC1015）。已保留本地修改。")
         }
         let updates = changed.values.sorted { $0.id < $1.id }.map { line in
             OCLineUpdate(handle:line.id,a:OCPoint(x:line.a.x,y:line.a.y,z:line.a.z),
                          b:OCPoint(x:line.b.x,y:line.b.y,z:line.b.z))
         }
+        let curveUpdates = curves.values.sorted { $0.id < $1.id }.map { $0.native }
         var output = original
         let result = output.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Int32 in
             updates.withUnsafeBufferPointer { lines in
-                oc_patch_dwg(source.path,buffer.bindMemory(to:UInt8.self).baseAddress,
-                             buffer.count,lines.baseAddress,lines.count)
+                curveUpdates.withUnsafeBufferPointer { values in
+                    oc_patch_geometry(source.path,buffer.bindMemory(to:UInt8.self).baseAddress,
+                                      buffer.count,lines.baseAddress,lines.count,values.baseAddress,values.count)
+                }
             }
         }
         switch result {
         case 0: return output
         case 3: throw CADFailure(reason:"DWG 含尺寸、填充或关联对象，已阻止修改导出。")
-        case 4: throw CADFailure(reason:"直线含附加属性或修改会改变 DWG 记录长度，已保留本地修改。")
+        case 4: throw CADFailure(reason:"图元含附加属性或修改会改变 DWG 记录长度，已保留本地修改。")
         default: throw CADFailure(reason:"无法验证 DWG 编码和完整性，未生成副本。")
         }
     }
@@ -122,6 +139,7 @@ extension Library {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
         var changed: [UInt64:Segment] = [:]
+        var curves = [UInt64:CurveEdit]()
         var parents: [UInt64:UInt64] = [:]
         var shapes: [UInt64:Polyline] = [:]
         var created = Set<UInt64>()
@@ -136,6 +154,13 @@ extension Library {
         }
         for edit in scene.history.done {
             if edit.properties != nil { continue }
+            if edit.curve != nil {
+                if !created.contains(edit.id) {
+                    guard let curve = CurveEdit(in:scene,id:edit.id) else { throw unsupported }
+                    curves[edit.id] = curve
+                }
+                continue
+            }
             if edit.primitive != nil {
                 guard ext == "dxf", created.insert(edit.id).inserted else { throw unsupported }
                 continue
@@ -211,20 +236,20 @@ extension Library {
         let newPaths = scene.polylines.filter { created.contains($0.key) }
         let newArcs = scene.arcs.filter { created.contains($0.key) }
         let newCircles = scene.circles.filter { created.contains($0.key) }
-        if (!changed.isEmpty || !shapes.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
+        if (!changed.isEmpty || !shapes.isEmpty || !curves.isEmpty) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if changed.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         let patched: Data
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
             guard additions.isEmpty, shapes.isEmpty, scene.omissions.isEmpty else {
-                throw CADFailure(reason:"DWG 写回仅支持无缺失预览的已有二维直线坐标修改。")
+                throw CADFailure(reason:"DWG 写回仅支持无缺失预览的已有直线、圆和圆弧修改。")
             }
-            patched = try DWGLinePatch.apply(original,source:project.url,changed:changed)
+            patched = try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:curves)
         } else {
-            let updated = changed.isEmpty ? original : try DXFPatch.update(original,lines:changed)
+            let updated = changed.isEmpty && curves.isEmpty ? original : try DXFPatch.update(original,lines:changed,curves:curves)
             var geometry = shapes
             for id in shapes.keys {
                 if let source = scene.basePolylines[id] { geometry[id]?.layer = source.layer }
@@ -263,8 +288,8 @@ extension Library {
                 expectedCircles[handle] = circle
             } else { throw unsupported }
         }
-        let before = scene.lines.filter { shapes[$0.id] == nil && !analytic.contains($0.id) }
-        let after = check.lines.filter { shapes[$0.id] == nil && !mapped.contains($0.id) }
+        let before = scene.lines.filter { shapes[$0.id] == nil && curves[$0.id] == nil && !analytic.contains($0.id) }
+        let after = check.lines.filter { shapes[$0.id] == nil && curves[$0.id] == nil && !mapped.contains($0.id) }
         func mismatch(_ field: String) -> CADFailure {
             CADFailure(reason:"导出复核不一致（\(field)），未生成副本。")
         }
@@ -285,6 +310,8 @@ extension Library {
             guard let handle = handles[line.id] else { throw unsupported }
             styles[handle] = line
         }
+        for line in scene.lines where curves[line.id] != nil { styles[line.id] = line }
+        mapped.formUnion(curves.keys)
         var verified = Set<UInt64>()
         for line in check.lines where mapped.contains(line.id) {
             guard let source = styles[line.id], line.block == nil,
