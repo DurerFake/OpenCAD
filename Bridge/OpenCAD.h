@@ -9,6 +9,10 @@ typedef struct { uint64_t handle; OCPoint a,b; } OCLineUpdate;
 typedef struct { uint64_t handle; OCPoint center; double radius, start, end; int arc; } OCCurveUpdate;
 int oc_patch_geometry(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *lines,
                       size_t count, const OCCurveUpdate *curves, size_t curve_count);
+// On success, the caller owns *output and must release it with free().
+int oc_repack_dwg(const char *path, const uint8_t *bytes, size_t size,
+                  const OCLineUpdate *lines, size_t count, const OCCurveUpdate *curves,
+                  size_t curve_count, uint8_t **output, size_t *length);
 // Work on an in-memory copy only. Nonzero means discard the candidate.
 int oc_patch_dwg(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *updates, size_t count);
 // Strings are borrowed for the duration of the call. A null vertex pointer

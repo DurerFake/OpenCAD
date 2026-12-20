@@ -118,7 +118,25 @@ enum DWGLinePatch {
         switch result {
         case 0: return output
         case 3: throw CADFailure(reason:"DWG 含尺寸、填充或关联对象，已阻止修改导出。")
-        case 4: throw CADFailure(reason:"图元含附加属性或修改会改变 DWG 记录长度，已保留本地修改。")
+        case 4:
+            // The fixed-size attempt can have partially patched its private
+            // buffer. Repack only from the untouched original snapshot.
+            output = Data()
+            var storage: UnsafeMutablePointer<UInt8>?
+            var length = 0
+            let status = original.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Int32 in
+                updates.withUnsafeBufferPointer { lines in
+                    curveUpdates.withUnsafeBufferPointer { values in
+                        oc_repack_dwg(source.path,buffer.bindMemory(to:UInt8.self).baseAddress,
+                                      buffer.count,lines.baseAddress,lines.count,values.baseAddress,values.count,
+                                      &storage,&length)
+                    }
+                }
+            }
+            guard status == 0, let storage else {
+                throw CADFailure(reason:"图元附加属性或 DWG 索引布局无法安全重写，已保留本地修改。")
+            }
+            return Data(bytesNoCopy:storage,count:length,deallocator:.free)
         default: throw CADFailure(reason:"无法验证 DWG 编码和完整性，未生成副本。")
         }
     }
@@ -206,7 +224,7 @@ extension Library {
                 continue
             }
             if let pair = edit.pair {
-                guard ext == "dxf" else { throw unsupported }
+                guard ext == "dxf" || !pair.tool.corner else { throw unsupported }
                 let affected = pair.tool.corner ? [pair.first,pair.second] : [pair.first]
                 for id in affected where !created.contains(id) && parents[id] == nil {
                     guard let line = scene.lines.first(where:{ $0.id == id && $0.kind == "LINE" }) else { throw unsupported }

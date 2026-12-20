@@ -46,10 +46,13 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 $candidate = Join-Path .build ("patched-" + [Guid]::NewGuid().ToString() + ".dwg")
 $originalHash = (Get-FileHash Fixtures/Studio.dwg).Hash
-& .build/patch.exe Fixtures/Studio.dwg $candidate .build/Dimensions.dwg
+$expanded = Join-Path .build ("expanded-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe Fixtures/Studio.dwg $candidate .build/Dimensions.dwg $expanded
 Confirm-OpenCADStep
 if ((Get-FileHash Fixtures/Studio.dwg).Hash -ne $originalHash) { throw "Source DWG changed" }
-& .build/read.exe $candidate
+& .build/read.exe $candidate $expanded
+Confirm-OpenCADStep
+& $Python Tests/pages.py $Libre .build/patch.exe .build/read.exe
 Confirm-OpenCADStep
 $extra = @()
 if ($Compare) {
@@ -57,6 +60,8 @@ if ($Compare) {
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
     & dotnet $extra[1] --verify-lines Fixtures/Studio.dwg $candidate
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-growth Fixtures/Studio.dwg $expanded
     Confirm-OpenCADStep
 }
 & $Python Research/probe.py --bin $Libre --move .build/move.exe @extra | Set-Content -Encoding utf8 .build/results.json

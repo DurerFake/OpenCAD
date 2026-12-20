@@ -18,7 +18,27 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
-    assert(argc==4);
+    if(argc>=5 && !strcmp(argv[1],"--pages")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        OCLineUpdate lines[2];
+        assert(argc<=6);
+        for(int i=4;i<argc;i++){
+            uint64_t handle=strtoull(argv[i],NULL,16);
+            const int x=argc==5?2299:(i==4?12:1200);
+            lines[i-4]=(OCLineUpdate){handle,{x,0,0},{-30,15,0}};
+        }
+        int status=oc_repack_dwg(argv[2],input,n,lines,argc-4,NULL,0,&output,&length);
+        if(status) fprintf(stderr,"Multi-page relocation failed: %d\n",status);
+        assert(!status && output);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        free(input);
+        free(output);
+        return 0;
+    }
+    assert(argc==5);
     size_t n;
     uint8_t *original=load(argv[1],&n),*copy=malloc(n);
     assert(copy && n>5222);
@@ -54,6 +74,44 @@ int main(int argc,char **argv){
     memcpy(copy,original,n);
     curves[0].start=0.5; // Would grow a compressed bit-double.
     assert(oc_patch_geometry(argv[1],copy,n,NULL,0,curves,1)==4);
+    uint8_t *grown=NULL;
+    size_t length=0;
+    OCLineUpdate diagonal={0x3b,{30,0,0},{36,60,0}};
+    int status=oc_repack_dwg(argv[1],original,n,&diagonal,1,curves,1,&grown,&length);
+    printf("Relocation result %d, %zu bytes\n",status,length);
+    fflush(stdout);
+    assert(!status && grown && length==n+16);
+    // Match every untouched record by physical order even as addresses move.
+    size_t before=1502,after=1502;
+    unsigned untouched=0;
+    while(before<5712){
+        size_t old_size=original[before]+256*original[before+1]+4;
+        size_t new_size=grown[after]+256*grown[after+1]+4;
+        assert(before+old_size<=5712 && after+new_size<=5728);
+        if(before==5050 || before==5222) assert(new_size==old_size+8);
+        else {
+            assert(new_size==old_size && !memcmp(original+before,grown+after,old_size));
+            untouched++;
+        }
+        before+=old_size;
+        after+=new_size;
+    }
+    assert(untouched==71 && before==5712 && after==5728);
+    assert(!memcmp(original+97,grown+97,1502-97));
+    assert(!memcmp(original+5883,grown+5899,n-5883));
+    out=fopen(argv[4],"wbx");
+    assert(out && fwrite(grown,1,length,out)==length);
+    fclose(out);
+    free(grown);
+    const size_t damaged[]={44,79,2542,5712,5730,5881};
+    for(size_t j=0;j<sizeof damaged/sizeof damaged[0];j++){
+        copy[damaged[j]]^=1;
+        assert(oc_repack_dwg(argv[1],copy,n,&diagonal,1,curves,1,&grown,&length)!=0);
+        assert(!grown && !length);
+        copy[damaged[j]]^=1;
+    }
+    assert(oc_repack_dwg(argv[1],original,n-1,&diagonal,1,curves,1,&grown,&length)!=0);
+    assert(!grown && !length);
     curves[0].start=0;
     curves[0].radius=NAN;
     assert(oc_patch_geometry(argv[1],copy,n,NULL,0,curves,1)==4);

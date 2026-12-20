@@ -180,13 +180,11 @@ final class OfflineTests: XCTestCase {
             if ext == "dwg" {
                 let digest = SHA256.hash(data:output.bytes).map { String(format:"%02x",$0) }.joined()
                 XCTAssertEqual(digest,"6c8bbfb261e8a121b051a1f218c555ebf4897af2e750441bbf3e404b5acb19ad")
-                var tooLong = arc
-                tooLong.angles = .init(0.5,Double.pi/3)
-                let rejected = try d.replay(History(done:[Edit(curve:tooLong)]))
-                do {
-                    _ = try await Library.shared.export(item,scene:rejected,target:ext)
-                    XCTFail("Record growth must be rejected")
-                } catch is CADFailure {}
+                var longer = arc
+                longer.angles = .init(0.5,Double.pi/3)
+                let resized = try d.replay(History(done:[Edit(curve:longer)]))
+                let expanded = try await Library.shared.export(item,scene:resized,target:ext)
+                XCTAssertEqual(expanded.bytes.count,output.bytes.count+8)
             }
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
             defer { try? FileManager.default.removeItem(at:file) }
@@ -205,6 +203,51 @@ final class OfflineTests: XCTestCase {
             circle.radius = -1
             XCTAssertThrowsError(try d.replay(History(done:[Edit(curve:circle)])))
         }
+    }
+
+    func testDWGRecordGrowthAndTrim() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let original = try Data(contentsOf:url)
+        let (item,d) = try await Library.shared.importFile(url)
+        var arc = try XCTUnwrap(CurveEdit(in:d,id:0x3f))
+        arc.center = .init(32,62,0)
+        arc.radius = 20
+        arc.angles = .init(0.5,Double.pi/3)
+        let line = Segment(id:0x3b,layer:"Walls",kind:"LINE",a:.init(30,0,0),b:.init(36,60,0))
+        let reference = try DWGLinePatch.apply(original,source:item.url,changed:[line.id:line],curves:[arc.id:arc])
+        let digest = SHA256.hash(data:reference).map { String(format:"%02x",$0) }.joined()
+        XCTAssertEqual(digest,"180e4d5ea6d2df26bd10943433fef19828d2b90760626eda00d6fc54657a1fbf")
+        for index in [44,79,2542,5712,5730,5881] {
+            var damaged = original
+            damaged[index] ^= 1
+            XCTAssertThrowsError(try DWGLinePatch.apply(damaged,source:item.url,changed:[line.id:line]))
+        }
+        let rotate = try Edit(id:0x3b,command:"ROTATE 45")
+        let move = try Edit(id:0x33,command:"MOVE @5,0")
+        let history = History(done:[move,rotate,Edit(curve:arc)])
+        let scene = try d.replay(history)
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        XCTAssertEqual(output.bytes.count,original.count+16)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try output.bytes.write(to:file)
+        let (again,read) = try await Library.shared.importFile(file)
+        XCTAssertEqual(read.lines.first { $0.id == 0x33 }?.a.x,5)
+        XCTAssertEqual(read.lines.first { $0.id == 0x3b }?.b,scene.lines.first { $0.id == 0x3b }?.b)
+        XCTAssertEqual(CurveEdit(in:read,id:arc.id),arc)
+        let second = try read.replay(History(done:[try Edit(id:0x3e,command:"ROTATE 30")]))
+        let next = try await Library.shared.export(again,scene:second,target:"dwg")
+        XCTAssertGreaterThan(next.bytes.count,output.bytes.count)
+        for tool in [PairTool.trim,.extendLine] {
+            let pair = LinePair(first:0x3b,second:tool == .trim ? 0x38 : 0x39,firstStart:false,
+                                secondStart:false,tool:tool,amount:0)
+            let edited = try d.replay(History(done:[Edit(pair:pair)]))
+            let copy = try await Library.shared.export(item,scene:edited,target:"dwg")
+            try copy.bytes.write(to:file)
+            let check = try Drawing.load(file)
+            XCTAssertEqual(try XCTUnwrap(check.lines.first { $0.id == 0x3b }).b.y,tool == .trim ? 50 : 100,accuracy:1e-9)
+        }
+        XCTAssertEqual(try Data(contentsOf:item.url),original)
     }
 
     func testR2000PatchBoundaries() async throws {
@@ -227,7 +270,7 @@ final class OfflineTests: XCTestCase {
         let reread = try Drawing.load(temp)
         XCTAssertEqual(reread.lines.first { $0.id == 0x3b }?.a,.init(150,0,0))
         XCTAssertEqual(reread.lines.first { $0.id == 0x3e }?.b,.init(120,90,0))
-        for command in ["ROTATE 45","COPY @1,2","ERASE"] {
+        for command in ["COPY @1,2","ERASE"] {
             let invalid = try d.replay(History(done:[try Edit(id:0x3b,command:command)]))
             do {
                 _ = try await Library.shared.export(item,scene:invalid,target:"dwg")
