@@ -119,6 +119,33 @@ static int patch(uint8_t *data,size_t size,const Dwg_Object *o,const OCLineUpdat
     p[n+1]=(uint8_t)(crc>>8);
     return 1;
 }
+// A shared member lives in definition space. Its local origin is the
+// BLOCK_HEADER base point, independent of any particular INSERT transform.
+static int patch_member(uint8_t *record,size_t size,Dwg_Data *d,Dwg_Object *o,
+                        const OCAddition *a,size_t *growth){
+    if(o->fixedtype!=DWG_TYPE_LINE || !o->tio.entity || !a->parent) return 0;
+    const Dwg_Object_Entity *e=o->tio.entity;
+    if(e->entmode || !e->ownerhandle || e->ownerhandle->absolute_ref!=a->parent ||
+       !e->tio.LINE || !(hypot(a->b.x,a->b.y)>0)) return 0;
+    Dwg_Object *owner=dwg_resolve_handle(d,a->parent);
+    if(!owner || owner->fixedtype!=DWG_TYPE_BLOCK_HEADER || !owner->tio.object) return 0;
+    const Dwg_Object_BLOCK_HEADER *b=owner->tio.object->tio.BLOCK_HEADER;
+    if(!b || b->anonymous || b->blkisxref || b->xrefoverlaid || b->hasattrs ||
+       (b->layout && b->layout->absolute_ref) || b->preview_size ||
+       owner->tio.object->num_reactors || owner->tio.object->num_eed ||
+       (owner->tio.object->xdicobjhandle && owner->tio.object->xdicobjhandle->absolute_ref)) return 0;
+    const Dwg_Entity_LINE *line=e->tio.LINE;
+    OCPoint points[2]={{line->start.x,line->start.y,0},{line->end.x,line->end.y,0}};
+    for(unsigned i=0;i<2;i++){
+        double x=points[i].x-b->base_pt.x,y=points[i].y-b->base_pt.y;
+        points[i].x=b->base_pt.x+a->a.x+a->b.x*x-a->b.y*y;
+        points[i].y=b->base_pt.y+a->a.y+a->b.y*x+a->b.x*y;
+    }
+    OCLineUpdate update={o->handle.value,points[0],points[1]};
+    o->address=2;
+    return patch(record,size,o,&update,growth);
+}
+
 // A bit-double stores 0 and 1 as short tags, other values as raw doubles.
 // Reallocate the available raw slots only within this object's geometry.
 static int patch_curve(uint8_t *data,size_t size,const Dwg_Object *o,const OCCurveUpdate *change,size_t *growth){
@@ -731,7 +758,7 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     size_t path_count=0,vertex_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || (added[i].kind!=3 && added[i].kind!=4) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind<3 || added[i].kind>5) || (i && added[i-1].target>=added[i].target)) return 1;
             path_count++;
         }
         if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
@@ -873,7 +900,9 @@ int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
                !update_refs(candidate+pos,bytes+cursor+2,&local,refs+begin,ref_index-begin,seed)) goto done;
         } else if(shape){
             if(curve || line) goto done;
-            if(shape->kind==4){
+            if(shape->kind==5){
+                if(records[i].model || !patch_member(candidate+pos,record_size,d,&local,shape,&growth)) goto done;
+            } else if(shape->kind==4){
                 if(!replace_insert(candidate+pos,bytes+cursor+2,&local,shape,records[i].model)) goto done;
             } else if(!records[i].model || !replace_path(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
             paths_found++;

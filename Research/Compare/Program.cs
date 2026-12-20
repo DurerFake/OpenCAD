@@ -5,6 +5,26 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if (args.Length == 3 && args[0] == "--verify-member")
+{
+    var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    var after = DwgReader.Read(args[2]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);
+    if (after.Count != 3 || before.Count != 2 ||
+        !before[0x3b].InsertPoint.Equals(after[0x3b].InsertPoint) ||
+        after[0x39].InsertPoint.X != 6 || after[0x41].InsertPoint.X != 50)
+        throw new InvalidDataException("Wrong shared LINE instance positions");
+    foreach (var instance in after.Values)
+    {
+        var child = instance.Block.Entities.OfType<Insert>().Single();
+        var line = child.Block.Entities.OfType<Line>().Single();
+        if (instance.Block.Handle != 0x34 || child.Handle != 0x37 || child.Block.Handle != 0x30 ||
+            line.Handle != 0x33 || line.Layer.Name != "0" || line.StartPoint.X != 3 || line.StartPoint.Y != 3 ||
+            line.EndPoint.X != 6 || line.EndPoint.Y != 6)
+            throw new InvalidDataException("Incorrect shared LINE data");
+    }
+    Console.WriteLine("ACadSharp verified shared LINE endpoints and three nested references");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-block-array")
 {
     var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);

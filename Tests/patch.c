@@ -19,6 +19,36 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc==4 && !strcmp(argv[1],"--member")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCAddition changes[]={
+            {.kind=5,.parent=0x34,.a={1,2},.b={1,1},.target=0x33},
+            {.kind=4,.parent=0x34,.a={3,4},.b={0,2},.target=0x39},
+            {.kind=4,.parent=0x3b,.layer="Doors",.a={50,5},.b={0,1},.start=-1}
+        };
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,changes,3,&seed,&output,&length));
+        assert(!output && !length);
+        changes[0].parent=0x30;
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,changes,3,&seed,&output,&length);
+        printf("Shared LINE status %d, %zu bytes\n",status,length);
+        fflush(stdout);
+        assert(!status && output && seed==0x41);
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length);
+        fclose(f);
+        Dwg_Data data={0};
+        assert(!dwg_read_file(argv[3],&data));
+        Dwg_Object *o=dwg_resolve_handle(&data,0x33);
+        assert(o && o->fixedtype==DWG_TYPE_LINE && o->tio.entity->ownerhandle->absolute_ref==0x30);
+        Dwg_Entity_LINE *l=o->tio.entity->tio.LINE;
+        assert(l->start.x==3 && l->start.y==3 && l->end.x==6 && l->end.y==6);
+        dwg_free(&data);
+        free(output);
+        free(input);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--block-array")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

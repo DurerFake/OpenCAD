@@ -161,6 +161,7 @@ extension Library {
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
+        var memberOwners = [UInt64:UInt64]()
         var dwgTransforms = [UInt64:simd_double3x3]()
         var definitions = DXFDefinitions()
         var inserts = [UInt64:BlockInstance]()
@@ -223,11 +224,20 @@ extension Library {
                 let targets = try scene.targets(change)
                 if ext == "dwg" {
                     let delta = try change.matrix()
+                    if let member = change.member {
+                        guard change.path == nil else {
+                            throw CADFailure(reason:"单独修改块内直线需要拆分定义，DWG 暂不支持，已保留本机修改。")
+                        }
+                        // Apply once to the shared member, regardless of instance count.
+                        memberOwners[member] = change.definition
+                        dwgTransforms[member] = delta * (dwgTransforms[member] ?? matrix_identity_double3x3)
+                        continue
+                    }
                     var visited = Set<UInt64>()
                     for i in targets {
                         let node = scene.blocks[i]
-                        guard change.member == nil, node.parent == nil || change.path == nil else {
-                            throw CADFailure(reason:"DWG 暂不支持单独拆分嵌套定义或修改块内直线，已保留本机修改。")
+                        guard node.parent == nil || change.path == nil else {
+                            throw CADFailure(reason:"DWG 暂不支持单独拆分嵌套定义，已保留本机修改。")
                         }
                         // Multiple occurrences of a nested INSERT share one record.
                         // Ordinary copies are written from their final world basis below.
@@ -290,7 +300,7 @@ extension Library {
             if let i = object.block { inserts[id] = scene.blocks[i] }
             additions.append(object)
         }
-        let blockChanges = !inserts.isEmpty || definitions.active
+        let blockChanges = !inserts.isEmpty || !memberOwners.isEmpty || definitions.active
         if blockChanges {
             guard scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFInsert.invalid }
         }
@@ -306,7 +316,7 @@ extension Library {
         var handles = [UInt64:UInt64]()
         if ext == "dwg" {
             guard scene.omissions.isEmpty, additions.count + shapes.count + dwgTransforms.count <= 10000 else {
-                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线、图块引用合计不超过 10,000 个。")
+                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线、图块引用和块内直线合计不超过 10,000 个。")
             }
             var buffers = [UnsafeMutablePointer<OCVertexData>]()
             defer { for buffer in buffers { buffer.deallocate() } }
@@ -340,11 +350,11 @@ extension Library {
                 entries.append(entry)
             }
             for (id,matrix) in dwgTransforms {
-                guard let node = inserts[id] else { throw unsupported }
+                guard let owner = memberOwners[id] ?? inserts[id]?.definition else { throw unsupported }
                 var entry = OCAddition()
-                entry.kind = 4
+                entry.kind = memberOwners[id] == nil ? 4 : 5
                 entry.target = id
-                entry.parent = node.definition
+                entry.parent = owner
                 entry.a = OCPoint(x:matrix.columns.2.x,y:matrix.columns.2.y,z:0)
                 entry.b = OCPoint(x:matrix.columns.0.x,y:matrix.columns.0.y,z:0)
                 entries.append(entry)

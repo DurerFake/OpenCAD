@@ -100,7 +100,7 @@ struct BlockPanel: View {
                         Button("确认修改 \(count) 个实例") { commit(Edit(block:preview)); dismiss() }
                     }
                 }
-                Text("部分文本 DXF 支持图块与块内直线变换导出。单独修改内部成员时，DXF 导出会创建独立定义。部分 R2000 DWG 支持顶层实例变换和全部同定义嵌套实例变换。").font(.footnote)
+                Text("部分文本 DXF 支持图块与块内直线变换导出。单独修改内部成员时，DXF 导出会创建独立定义。部分 R2000 DWG 支持顶层实例变换。修改嵌套实例或块内直线时，DWG 仅支持“全部同定义实例”。").font(.footnote)
             }
             .navigationTitle("图块编辑").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { dismiss() } }

@@ -85,12 +85,19 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & .build/read.exe $arrayTwo
 Confirm-OpenCADStep
+$member = Join-Path .build ("member-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --member Fixtures/Nested.dwg $member
+Confirm-OpenCADStep
+& .build/read.exe $member
+Confirm-OpenCADStep
 $batchArgs = @()
 $extra = @()
 if ($Compare) {
     dotnet build Research/Compare -c Release
     Confirm-OpenCADStep
     $extra = @("--compare", "Research/Compare/bin/Release/net8.0/Compare.dll")
+    & dotnet $extra[1] --verify-member Fixtures/Nested.dwg $member
+    Confirm-OpenCADStep
     & dotnet $extra[1] --verify-block-array Fixtures/Nested.dwg $arrayTwo
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-inserts Fixtures/Nested.dwg $inserts

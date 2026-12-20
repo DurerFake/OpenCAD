@@ -1082,6 +1082,42 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try d.targets(bad))
     }
 
+    func testR2000SharedBlockLine() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dwg"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let privateLine = BlockEdit(definition:0x30,path:[0x39,0x37],member:0x33,dx:1,dy:0,degrees:0,scale:1)
+        let local = try d.replay(History(done:[Edit(block:privateLine)]))
+        do {
+            _ = try await Library.shared.export(item,scene:local,target:"dwg")
+            XCTFail("A private member change cannot overwrite the shared definition")
+        } catch is CADFailure {}
+        let member = BlockEdit(definition:0x30,path:nil,member:0x33,dx:1,dy:2,degrees:45,scale:sqrt(2.0))
+        let outer = BlockEdit(definition:0x34,path:[0x39],member:nil,dx:3,dy:4,degrees:90,scale:2)
+        let grid = try LinePattern(linked:false,count:2,rows:1,dx:20).prepared(previous:nil)
+        let state = History(done:[Edit(block:member),Edit(block:outer),Edit(source:0x3b,pattern:grid)])
+        let scene = try d.replay(state)
+        let copy = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try copy.bytes.write(to:temp)
+        let (again,check) = try await Library.shared.importFile(temp)
+        XCTAssertEqual(check.lines.map { $0.id },[0x33,0x33,0x33])
+        XCTAssertLessThan(simd_distance(check.lines[0].a,.init(4,4,0)),1e-9)
+        XCTAssertLessThan(simd_distance(check.lines[0].b,.init(10,-8,0)),1e-9)
+        XCTAssertEqual(check.referencePath(5),[0x41,0x37])
+        let shift = BlockEdit(definition:0x30,path:nil,member:0x33,dx:2,dy:1,degrees:0,scale:1)
+        let next = try check.replay(History(done:[Edit(block:shift),Edit(block:shift)]))
+        let saved = try await Library.shared.export(again,scene:next,target:"dwg")
+        try saved.bytes.write(to:temp)
+        let final = try Drawing.load(temp)
+        XCTAssertEqual(final.blocks.count,6)
+        for (a,b) in zip(final.lines,next.lines) {
+            XCTAssertLessThan(simd_distance(a.a,b.a),1e-9)
+            XCTAssertLessThan(simd_distance(a.b,b.b),1e-9)
+        }
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testR2000BlockArrayRoundTrip() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dwg"))
         let (item,d) = try await Library.shared.importFile(url)
