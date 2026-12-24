@@ -180,6 +180,7 @@ extension Library {
         guard scene.patterns.isEmpty else {
             throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
         }
+        var texts = [UInt64:TextChange]()
         var attributes = [UInt64:AttributeChange]()
         var memberOwners = [UInt64:UInt64]()
         var dwgTransforms = [UInt64:simd_double3x3]()
@@ -242,6 +243,13 @@ extension Library {
                     else if let curve = CurveEdit(in:scene,id:id) { curves[id] = curve }
                     else if source.kind == "LINE" { changed[id] = source }
                     else { throw unsupported }
+                }
+                continue
+            }
+            if let changes = edit.textChanges {
+                for change in changes {
+                    let before = texts[change.id]?.before ?? change.before
+                    texts[change.id] = TextChange(id:change.id,before:before,value:change.value)
                 }
                 continue
             }
@@ -382,15 +390,16 @@ extension Library {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if removals.isEmpty && scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if removals.isEmpty && scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && texts.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         var dimensions = DXFDimensions()
         let patched: Data
         var handles = [UInt64:UInt64]()
         let converted = curves.filter { scene.baseCircles[$0.key] != nil && $0.value.angles != nil }
         if !converted.isEmpty && (!scene.omissions.isEmpty || scene.invisibleCount != 0) { throw unsupported }
         if ext == "dwg" {
-            guard scene.omissions.isEmpty, converted.count + additions.count + shapes.count + dwgTransforms.count + attributes.count <= 10000 else {
-                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元、修剪的整圆与更改的多段线、图块引用、属性和块内直线合计不超过 10,000 个。")
+            let geometryCount = converted.count + additions.count + shapes.count + dwgTransforms.count
+            guard scene.omissions.isEmpty, geometryCount + attributes.count + texts.count <= 10000 else {
+                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元、修剪的整圆与更改的多段线、图块引用、文字、属性和块内直线合计不超过 10,000 个。")
             }
             var buffers = [UnsafeMutablePointer<OCVertexData>]()
             defer { for buffer in buffers { buffer.deallocate() } }
@@ -433,22 +442,24 @@ extension Library {
                 entry.b = OCPoint(x:matrix.columns.0.x,y:matrix.columns.0.y,z:0)
                 entries.append(entry)
             }
-            for change in attributes.values {
+            func writeText(_ id: UInt64,_ value: String,owner: UInt64?) throws {
                 guard original.count > 20 else { throw unsupported }
                 let page = Int(original[19]) + Int(original[20])*256
-                var encoded = try CADText.legacy(change.value,page:page)
+                var encoded = try CADText.legacy(value,page:page)
                 encoded.append(0)
                 guard let text = encoded.withUnsafeBytes({ raw in
                     strdup(raw.bindMemory(to:CChar.self).baseAddress!)
                 }) else { throw unsupported }
                 names.append(text)
                 var entry = OCAddition()
-                entry.kind = 6
-                entry.target = change.id
-                entry.parent = change.owner
+                entry.kind = owner == nil ? 8 : 6
+                entry.target = id
+                entry.parent = owner ?? 0
                 entry.value = UnsafePointer(text)
                 entries.append(entry)
             }
+            for attr in attributes.values { try writeText(attr.id,attr.value,owner:attr.owner) }
+            for label in texts.values { try writeText(label.id,label.value,owner:nil) }
             var updates = curves
             for (id,arc) in converted {
                 let geometry = arc.native
@@ -520,7 +531,7 @@ extension Library {
                 }
             }
             let styled = try DXFProperties.patch(appended.data,scene:scene,changes:properties,handles:handles)
-            let tagged = try AttributeChange.patch(styled,changes:attributes)
+            let tagged = try AttributeChange.patch(styled,changes:attributes,labels:texts)
             let isolated = try definitions.patch(tagged,scene:scene,handles:handles)
             let filled = try DXFHatch.patch(isolated,scene:scene,handles:handles)
             let annotated = try dimensions.patch(filled,scene:scene)

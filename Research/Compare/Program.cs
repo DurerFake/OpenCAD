@@ -35,6 +35,19 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-text")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var old = (TextEntity)before.Entities.Single(e => e.Handle == 0x45);
+    var label = (TextEntity)after.Entities.Single(e => e.Handle == 0x45);
+    if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
+        old.Value != "OpenCAD" || label.Value != "Label-2026" || !old.InsertPoint.Equals(label.InsertPoint) ||
+        old.Height != label.Height || old.Rotation != label.Rotation || old.Layer.Name != label.Layer.Name ||
+        old.Style.Name != label.Style.Name) throw new InvalidDataException("Modified DWG text properties");
+    Console.WriteLine("ACadSharp verified TEXT changes, placement and style");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-circle-cut")
 {
     var before = DwgReader.Read(args[1]);

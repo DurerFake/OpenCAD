@@ -6,7 +6,7 @@ struct AttributeChange: Codable {
     let tag: String
     let value: String
 
-    static let invalid = CADFailure(reason:"属性归属、文字编码或附加数据无法安全核对，未写入副本。")
+    static let invalid = CADFailure(reason:"文字或属性归属、文字编码或附加数据无法安全核对，未写入副本。")
 
     static func valid(_ text: String) -> Bool {
         !text.isEmpty && text.utf8.count <= 255 &&
@@ -29,11 +29,12 @@ struct AttributeChange: Codable {
         if !found { throw Self.invalid }
     }
 
-    // Replace only group 1 of standard single-line ATTRIB records. A DXF
+    // Replace only group 1 of standard TEXT or single-line ATTRIB records. A DXF
     // owner can be the model space rather than the enclosing INSERT, so
     // validate the sequence as well as the handle and attribute name.
-    static func patch(_ data: Data,changes: [UInt64:AttributeChange]) throws -> Data {
-        guard !changes.isEmpty else { return data }
+    static func patch(_ data: Data,changes: [UInt64:AttributeChange],labels: [UInt64:TextChange] = [:]) throws -> Data {
+        guard !changes.isEmpty || !labels.isEmpty else { return data }
+        guard Set(changes.keys).isDisjoint(with:labels.keys) else { throw invalid }
         guard !data.contains(0) else { throw invalid }
         var cursor = data.startIndex
         func read() throws -> Range<Int> {
@@ -55,7 +56,17 @@ struct AttributeChange: Codable {
         func finish() throws {
             if kind == "INSERT" { parent = id }
             else if kind != "ATTRIB" { parent = nil }
-            guard let id, let change = changes[id] else { return }
+            guard let id else { return }
+            if let change = labels[id] {
+                guard kind == "TEXT", section == "ENTITIES", single, !opaque, let value,
+                      found.insert(id).inserted, AttributeChange.valid(change.value),
+                      CADText.decode(Data(data[value]),page:version >= "AC1021" ? 0 : page) == change.before
+                else { throw TextChange.invalid }
+                let encoded = version >= "AC1021" ? Data(change.value.utf8) : try CADText.legacy(change.value,page:page)
+                edits.append((value,encoded))
+                return
+            }
+            guard let change = changes[id] else { return }
             guard kind == "ATTRIB", section == "BLOCKS" || section == "ENTITIES",
                   parent == change.owner, single, !opaque, tag == change.tag,
                   let flags, flags & 3 == 0, let value, found.insert(id).inserted else { throw invalid }
@@ -84,7 +95,10 @@ struct AttributeChange: Codable {
                 if id != nil { opaque = true }
                 id = UInt64(v,radix:16)
             }
-            guard kind == "ATTRIB" else { continue }
+            if !labels.isEmpty, (320...369).contains(code) || (390...399).contains(code) || [480,481,1005].contains(code),
+               let ref = UInt64(v,radix:16), labels[ref] != nil { throw TextChange.invalid }
+            guard kind == "ATTRIB" || kind == "TEXT" else { continue }
+            if kind == "TEXT" && [2,3,67,70,360].contains(code) { opaque = true }
             switch code {
             case 1:
                 if value != nil || v.contains("%<") { opaque = true }
@@ -96,13 +110,13 @@ struct AttributeChange: Codable {
                 if flags != nil { opaque = true }
                 flags = Int(v)
             case 100:
-                if v == "AcDbAttribute" { single = true }
+                if v == (kind == "TEXT" ? "AcDbText" : "AcDbAttribute") { single = true }
                 if v == "AcDbMText" { opaque = true }
             case 101,102,1000...1071: opaque = true
             default: break
             }
         }
-        guard kind == "EOF", found.count == changes.count,
+        guard kind == "EOF", found.count == changes.count + labels.count,
               ["AC1015","AC1018","AC1021","AC1024","AC1027","AC1032"].contains(version) else { throw invalid }
         var result = Data()
         cursor = data.startIndex

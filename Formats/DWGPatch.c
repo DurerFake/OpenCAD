@@ -551,18 +551,30 @@ static int trim_circle(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OC
     return finish_entity(record,old,o,pos);
 }
 
-// Replace only the R2000 ATTRIB text field. Derive its location from the
-// data flags and check the encoded value before moving the remaining bits.
-static int replace_attribute(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
-    if(o->fixedtype!=DWG_TYPE_ATTRIB || !o->tio.entity || !a->value || !a->parent ||
+// R2000 TEXT and ATTRIB share a prefix. Verify its data flags and the
+// original string before shifting the untouched suffix and handle stream.
+static int replace_text(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
+    int single=a->kind==8;
+    if(o->fixedtype!=(single?DWG_TYPE_TEXT:DWG_TYPE_ATTRIB) || !o->tio.entity || !a->value ||
        o->bitsize>o->size*8 || o->bitsize!=o->hdlpos || o->common_size+18>=o->bitsize ||
-       bits(old,0,10)!=0x102) return 0;
+       bits(old,0,10)!=(single?0x101:0x102)) return 0;
     const Dwg_Object_Entity *e=o->tio.entity;
-    const Dwg_Entity_ATTRIB *r=e->tio.ATTRIB;
-    if(!r || !r->text_value || !r->tag || (r->flags&3) || e->num_eed || e->num_reactors ||
-       !e->ownerhandle || e->ownerhandle->absolute_ref!=a->parent ||
-       (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
-    size_t n=strlen(r->text_value),length=strlen(a->value);
+    if(e->num_eed || e->num_reactors || (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
+    const char *prior;
+    unsigned dataflags;
+    if(single){
+        const Dwg_Entity_TEXT *t=e->tio.TEXT;
+        if(!t || a->parent || e->entmode!=2 || !t->text_value || strstr(t->text_value,"%<")) return 0;
+        prior=t->text_value;
+        dataflags=t->dataflags;
+    }else{
+        const Dwg_Entity_ATTRIB *r=e->tio.ATTRIB;
+        if(!r || !r->text_value || !r->tag || (r->flags&3) || !a->parent ||
+           !e->ownerhandle || e->ownerhandle->absolute_ref!=a->parent) return 0;
+        prior=r->text_value;
+        dataflags=r->dataflags;
+    }
+    size_t n=strlen(prior),length=strlen(a->value);
     if(!n || n>255 || !length || length>255) return 0;
     unsigned cp=o->parent->header.codepage;
     for(size_t j=0;j<length;j++){
@@ -572,7 +584,7 @@ static int replace_attribute(uint8_t *record,const uint8_t *old,Dwg_Object *o,co
     }
     size_t pos=10+o->common_size;
     unsigned flags=bits(old,pos,8);
-    if(flags!=r->dataflags) return 0;
+    if(flags!=dataflags) return 0;
     pos+=8+128+((flags&1)?0:64);
     if(!(flags&2)) for(int i=0;i<2;i++){
         if(pos+2>o->bitsize) return 0;
@@ -583,7 +595,7 @@ static int replace_attribute(uint8_t *record,const uint8_t *old,Dwg_Object *o,co
     if(pos+10+n*8>o->bitsize || bits(old,pos,10)!=256+n) return 0;
     size_t tail=pos+10;
     for(size_t i=0;i<n;i++,tail+=8)
-        if(bits(old,tail,8)!=(unsigned char)r->text_value[i]) return 0;
+        if(bits(old,tail,8)!=(unsigned char)prior[i]) return 0;
     uint8_t *p=record+2;
     emit(p,&pos,10,256+(unsigned)length);
     for(size_t i=0;i<length;i++) emit(p,&pos,8,(unsigned char)a->value[i]);
@@ -833,7 +845,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     size_t path_count=0,vertex_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || (added[i].kind<3 || added[i].kind>7) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind<3 || added[i].kind>8) || (i && added[i-1].target>=added[i].target)) return 1;
             path_count++;
         }
         if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
@@ -1022,8 +1034,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(curve || line) goto done;
             if(shape->kind==7){
                 if(!records[i].model || !trim_circle(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
-            } else if(shape->kind==6){
-                if(!replace_attribute(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
+            } else if(shape->kind==6 || shape->kind==8){
+                if(shape->kind==8 && !records[i].model) goto done;
+                if(!replace_text(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
             } else if(shape->kind==5){
                 if(records[i].model || !patch_member(candidate+pos,record_size,d,&local,shape,&growth)) goto done;
             } else if(shape->kind==4){

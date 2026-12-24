@@ -147,6 +147,7 @@ struct Viewer: View {
     }
     @State private var firstLine: Segment?
     @State private var secondLine: Segment?
+    @State private var editingText = false
     @State private var adding = false
     @State private var exporting = false
     @State private var confirmDimensions = false
@@ -240,6 +241,8 @@ struct Viewer: View {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
                     Button("图层管理") { propertyTarget = PropertyTarget(line:nil) }
+                    Button("单行文字与替换") { editingText = true }
+                        .disabled(!drawing.labels.contains { $0.textID != nil })
                     Button("对象属性") { pick(.properties) }
                     Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)
                     Button("多选变换") { pick(.group) }
@@ -492,6 +495,21 @@ struct Viewer: View {
                 state.redo.removeAll()
                 if change.object != nil || change.create { hidden.remove(change.layer) }
                 save(state)
+            }
+        }
+        .sheet(isPresented:$editingText) {
+            TextPanel(drawing:drawing,commit:{ edit in
+                var state = drawing.history
+                state.done.append(edit)
+                state.redo.removeAll()
+                editingText = false
+                save(state)
+            }) { label in
+                query = label.text
+                hidden.remove(label.layer)
+                camera = Camera.focused(label,in:drawing,size:canvasSize)
+                orbit = false
+                editingText = false
             }
         }
         .sheet(isPresented:$adding) {

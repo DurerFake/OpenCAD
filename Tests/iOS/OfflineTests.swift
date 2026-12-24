@@ -14,6 +14,71 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try CADText.legacy(String(repeating:"泵",count:37),page:30))
     }
 
+    func testPlainTextBatchIsAtomic() throws {
+        let d = Drawing()
+        let a = CADLabel(position:.zero,layer:"A",text:"P-01 P-01",height:2,angle:0,textID:1)
+        let b = CADLabel(position:.zero,layer:"B",text:"P-02",height:3,angle:0,textID:2)
+        let note = CADLabel(position:.zero,layer:"B",text:"P-03",height:3,angle:0)
+        d.labels = [a,b,note]
+        d.baseLabels = d.labels
+        let changes = d.labels.compactMap { TextChange.replacing($0,find:"P-",with:"泵组-") }
+        XCTAssertEqual(changes.count,2)
+        XCTAssertNil(TextChange.replacing(a,find:"p-",with:"X"))
+        XCTAssertNil(TextChange.replacing(b,find:"P-02",with:""))
+        XCTAssertNil(TextChange.replacing(b,find:"P-",with:"%<field"))
+        d.layerInfo["B"] = LayerInfo(rgb:0,off:false,frozen:false,locked:true)
+        XCTAssertThrowsError(try TextChange.apply(changes,to:d))
+        XCTAssertEqual(d.labels,d.baseLabels)
+        d.layerInfo.removeAll()
+        XCTAssertThrowsError(try TextChange.apply([changes[0],changes[0]],to:d))
+        XCTAssertThrowsError(try TextChange.apply([TextChange(id:2,before:"wrong",value:"abc")],to:d))
+        XCTAssertEqual(d.labels,d.baseLabels)
+        let next = try d.replay(History(done:[Edit(textChanges:changes)]))
+        XCTAssertEqual(next.labels.map(\.text),["泵组-01 泵组-01","泵组-02","P-03"])
+        XCTAssertEqual(try next.replay(History()).labels,d.labels)
+    }
+
+    func testPlainTextExportAndRecovery() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let label = try XCTUnwrap(d.labels.first { $0.textID == 0x45 })
+            XCTAssertEqual(label.text,"OpenCAD")
+            let first = Edit(textChanges:[TextChange(id:0x45,before:label.text,value:"A-01")])
+            let second = Edit(textChanges:[TextChange(id:0x45,before:"A-01",value:"一层平面 A-02")])
+            let history = History(done:[first,second])
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let scene = try await Library.shared.open(item)
+            XCTAssertEqual(scene.labels.first?.text,"一层平面 A-02")
+            XCTAssertTrue(scene.labels.contains { $0.matches("一层平面") })
+            XCTAssertEqual(try scene.replay(History(done:[first])).labels.first?.text,"A-01")
+            let output = try await Library.shared.export(item,scene:scene,target:ext)
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try output.bytes.write(to:temp)
+            let (again,check) = try await Library.shared.importFile(temp)
+            XCTAssertEqual(check.labels,scene.labels)
+            let short = Edit(textChanges:[TextChange(id:0x45,before:"一层平面 A-02",value:"B")])
+            let changed = try check.replay(History(done:[short]))
+            let saved = try await Library.shared.export(again,scene:changed,target:ext)
+            try saved.bytes.write(to:temp)
+            XCTAssertEqual(try Drawing.load(temp).labels,changed.labels)
+            let original = try Data(contentsOf:url)
+            XCTAssertEqual(try Data(contentsOf:item.url),original)
+            if ext == "dxf" {
+                try storeHatchProbe(output.bytes,"text")
+                let range = try XCTUnwrap(original.range(of:Data("OpenCAD".utf8)))
+                var opaque = original
+                opaque.replaceSubrange(range,with:Data("OpenCAD\n1001\nAPP".utf8))
+                let update = TextChange(id:0x45,before:"OpenCAD",value:"ABC")
+                XCTAssertThrowsError(try AttributeChange.patch(opaque,changes:[:],labels:[0x45:update]))
+                var referenced = original
+                referenced.replaceSubrange(range,with:Data("OpenCAD\n340\n45".utf8))
+                XCTAssertThrowsError(try AttributeChange.patch(referenced,changes:[:],labels:[0x45:update]))
+            }
+        }
+    }
+
     func testChineseAttributeEncodingAndReopen() async throws {
         let raw = Data([0xb1,0xc3,0xd7,0xe9])
         for (name,ext) in [("AttributesGB","dwg"),("AttributesGB","dxf"),("Attributes","dwg"),("Attributes","dxf")] {

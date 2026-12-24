@@ -33,6 +33,13 @@ struct Edit: Codable {
         x = 0
         y = 0
     }
+    var textChanges: [TextChange]?
+    init(textChanges: [TextChange]) {
+        self.textChanges = textChanges
+        id = textChanges.first?.id ?? 0
+        x = 0
+        y = 0
+    }
     var attribute: AttributeChange?
     init(attribute: AttributeChange) {
         self.attribute = attribute
@@ -153,7 +160,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard cut == nil, removal == nil, group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard textChanges == nil, attribute == nil, cut == nil, removal == nil, group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -249,6 +256,8 @@ extension Drawing {
                 try group.apply(to:d)
             } else if let change = edit.blockEdit {
                 pending.append(change)
+            } else if let changes = edit.textChanges {
+                try TextChange.apply(changes,to:d)
             } else if let attribute = edit.attribute {
                 try attribute.apply(d)
             } else if let curve = edit.curve {

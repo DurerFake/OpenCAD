@@ -116,6 +116,9 @@ $unicodeEsc = Join-Path .build ("esc-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/patch.exe --unicode Fixtures/Attributes.dwg $unicodeEsc
 Confirm-OpenCADStep
+$editedText = Join-Path .build ("text-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --text Fixtures/Studio.dwg $editedText
+Confirm-OpenCADStep
 $trimmed = Join-Path .build ("trimmed-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --circle-cut Fixtures/Studio.dwg $trimmed
 Confirm-OpenCADStep
@@ -145,6 +148,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-block-array Fixtures/Nested.dwg $arrayTwo
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-inserts Fixtures/Nested.dwg $inserts
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-text Fixtures/Studio.dwg $editedText
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-circle-cut Fixtures/Studio.dwg $trimmed
     Confirm-OpenCADStep

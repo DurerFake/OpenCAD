@@ -105,7 +105,7 @@ enum CADText {
             }
         }
         guard bytes.count <= 255, decode(bytes,page:page) == value else {
-            throw CADFailure(reason:"旧版图纸编码后属性超过 255 字节或无法无损还原，修改保留在本机。")
+            throw CADFailure(reason:"旧版图纸编码后文字或属性超过 255 字节或无法无损还原，修改保留在本机。")
         }
         return bytes
     }

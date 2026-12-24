@@ -166,4 +166,11 @@ assert list(outer.get_points("xy")) == [(0, -3), (180, -3), (183, 0), (183, 100)
                                        (180, 103), (0, 103), (-3, 100), (-3, 0)]
 for i, (bulge,) in enumerate(outer.get_points("b")):
     assert isclose(bulge, 2**0.5 - 1 if i % 2 else 0)
-print("ezdxf verified nineteen copies including native dimension records and anonymous blocks")
+edited, _ = read("text", 0)
+label = edited.entitydb["45"]
+assert label.dxftype() == "TEXT" and decode_dxf_unicode(label.dxf.text) == "一层平面 A-02"
+assert label.dxf.insert.isclose((0, 110, 0)) and label.dxf.height == 4 and label.dxf.layer == "Symbols"
+src = (Path(__file__).resolve().parents[1] / "Fixtures" / "Studio.dxf").read_bytes()
+assert src.count(b"OpenCAD") == 1
+assert (folder / "text.dxf").read_bytes() == src.replace(b"OpenCAD", br"\U+4E00\U+5C42\U+5E73\U+9762 A-02")
+print("ezdxf verified twenty copies including native dimension records and anonymous blocks")

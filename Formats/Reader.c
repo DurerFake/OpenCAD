@@ -103,12 +103,12 @@ static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
 }
 #define PLANAR(p) ((p)->extrusion.x==0 && (p)->extrusion.y==0 && (p)->extrusion.z>=0)
 static void traverse(Sink *sink,Dwg_Object *model,const char *inherited);
-static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle,unsigned attachment){
+static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle,unsigned attachment,int single){
     OCPoint start=world(s,p);
     OCPoint x=world(s,(OCPoint){p.x+cos(angle),p.y+sin(angle),p.z});
     OCPoint y=world(s,(OCPoint){p.x-sin(angle),p.y+cos(angle),p.z});
     s->label(s->context,s->id,s->layer,text,s->wide,start,
-             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment,s->tag,s->codepage);
+             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment,s->tag,s->codepage,single && !s->depth && !s->dimension);
 }
 static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
     if(!s->face || !s->remaining) return;
@@ -343,13 +343,13 @@ static void geometry(Sink *s, Dwg_Object *o) {
         Dwg_Entity_TEXT *p=e->tio.TEXT;
         if (!s->label || !p || !p->text_value || !PLANAR(p)) break;
         OCPoint a={p->ins_pt.x,p->ins_pt.y,p->elevation};
-        emit_text(s,p->text_value,a,p->height,p->rotation,7);
+        emit_text(s,p->text_value,a,p->height,p->rotation,7,1);
         return;
     }
     case DWG_TYPE_MTEXT: {
         Dwg_Entity_MTEXT *p=e->tio.MTEXT;
         if (!s->label || !p || !p->text || !PLANAR(p)) break;
-        emit_text(s,p->text,POINT(p->ins_pt),p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x),p->attachment);
+        emit_text(s,p->text,POINT(p->ins_pt),p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x),p->attachment,0);
         return;
     }
     case DWG_TYPE_LINE: {
@@ -715,7 +715,7 @@ static void attributes(Sink *sink,Dwg_Object *ref,Dwg_Object *block){
                    ATTR(mtext_type)>1 || (h>2 && h!=4) || v>3 || !(ATTR(height)>0) ||
                    !isfinite(point.x+point.y+point.z+ATTR(rotation)+ATTR(height)))
                     s.visit(s.context,s.id,"UNSUPPORTED ATTRIBUTE",s.layer,NULL,NULL);
-                else emit_text(&s,text,point,ATTR(height),ATTR(rotation),anchor);
+                else emit_text(&s,text,point,ATTR(height),ATTR(rotation),anchor,0);
             }
             free(owned);
             #undef ATTR

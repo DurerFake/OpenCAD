@@ -114,7 +114,9 @@ static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) {
         if(!strcmp(layer,"Fold")) fold+=area;
     }
 }
-static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag,int codepage) {
+static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag,int codepage,int independentText) {
+    if(strstr((const char*)ctx,"Studio.")) assert(independentText && id==0x45);
+    if(strstr((const char*)ctx,"Attributes.") || strstr((const char*)ctx,"Dimensions.")) assert(!independentText);
     if(strstr((const char*)ctx,"Attributes.")){
         const char *values[]={"P-101","Pump","P-102","Pump","P-201","Pump"};
         double xs[]={12,12,42,42,68,76},ys[]={11,7,11,7,14,14};

@@ -72,6 +72,13 @@ extension Drawing {
             try checkSubtrees(Set(blocks.indices.filter { blocks[$0].parent == nil && references.contains(blocks[$0].reference) }))
             return
         }
+        if let changes = edit.textChanges {
+            let selected = Set(changes.map { $0.id })
+            for label in labels {
+                if let id = label.textID, selected.contains(id), !editable(label.layer) { throw failure }
+            }
+            return
+        }
         if let change = edit.attribute {
             for label in labels where label.attributeID == change.id {
                 if !editable(label.layer,block:label.block) { throw failure }
