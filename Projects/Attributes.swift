@@ -51,6 +51,8 @@ struct AttributeChange: Codable {
         var page = -1
         var parent: UInt64?, id: UInt64?, tag: String?, value: Range<Int>?
         var flags: Int?, opaque = false, single = false
+        var multi = false, start: Int?, last: Int?
+        var chunks = Data()
         var found = Set<UInt64>()
         var edits = [(Range<Int>,Data)]()
         func finish() throws {
@@ -58,6 +60,15 @@ struct AttributeChange: Codable {
             else if kind != "ATTRIB" { parent = nil }
             guard let id else { return }
             if let change = labels[id] {
+                if kind == "MTEXT" {
+                    guard section == "ENTITIES", multi, !opaque, let start, let value,
+                          found.insert(id).inserted, MText.valid(change.before),
+                          let decoded = CADText.decode(chunks,page:version >= "AC1021" ? 0 : page),
+                          decoded.replacingOccurrences(of:"\\P",with:"\n") == change.before else { throw TextChange.invalid }
+                    let eol = Data((value.upperBound < data.endIndex && data[value.upperBound] == 13 ? "\r\n" : "\n").utf8)
+                    edits.append((start..<value.upperBound,try MText.dxf(change.value,modern:version >= "AC1021",page:page,eol:eol)))
+                    return
+                }
                 guard kind == "TEXT", section == "ENTITIES", single, !opaque, let value,
                       found.insert(id).inserted, AttributeChange.valid(change.value),
                       CADText.decode(Data(data[value]),page:version >= "AC1021" ? 0 : page) == change.before
@@ -74,6 +85,7 @@ struct AttributeChange: Codable {
             edits.append((value,encoded))
         }
         while cursor < data.endIndex {
+            let lineStart = cursor
             guard let code = Int(text(try read())) else { throw invalid }
             let range = try read()
             let v = text(range)
@@ -81,6 +93,7 @@ struct AttributeChange: Codable {
                 try finish()
                 kind = v
                 if v == "ENDSEC" { section = "" }
+                multi = false; start = nil; last = nil; chunks.removeAll(keepingCapacity:true)
                 id = nil; tag = nil; value = nil; flags = nil; single = false; opaque = false
                 continue
             }
@@ -97,6 +110,25 @@ struct AttributeChange: Codable {
             }
             if !labels.isEmpty, (320...369).contains(code) || (390...399).contains(code) || [480,481,1005].contains(code),
                let ref = UInt64(v,radix:16), labels[ref] != nil { throw TextChange.invalid }
+            if kind == "MTEXT" {
+                switch code {
+                case 1,3:
+                    if value != nil || (last != nil && last != lineStart) || chunks.count + range.count > 65536 {
+                        opaque = true
+                    } else {
+                        start = start ?? lineStart
+                        chunks.append(data[range])
+                        last = cursor
+                        if code == 1 { value = range }
+                    }
+                case 100:
+                    if v == "AcDbMText" { multi = true }
+                    else if v != "AcDbEntity" { opaque = true }
+                case 67,75...79,101,102,360,1000...1071: opaque = true
+                default: break
+                }
+                continue
+            }
             guard kind == "ATTRIB" || kind == "TEXT" else { continue }
             if kind == "TEXT" && [2,3,67,70,360].contains(code) { opaque = true }
             switch code {

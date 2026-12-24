@@ -16,7 +16,7 @@ size_t oc_offset_polyline(const OCVertexData *input,size_t count,int closed,doub
 typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT, 9 MTEXT
     // New INSERT uses parent for the source reference, a.xy for insertion,
     // b.xy and start/end for X and Y basis vectors.
     // Shared LINE and existing INSERT use parent for the referenced definition, a.xy for local
@@ -49,7 +49,7 @@ int oc_patch_dwg(const char *path, uint8_t *bytes, size_t size, const OCLineUpda
 typedef void (*OCVisitor)(void*, uint64_t, const char*, const char*,
                           const OCPoint*, const OCPoint*);
 typedef void (*OCTextVisitor)(void*, uint64_t, const char*, const void*, int,
-                              OCPoint, double, double, unsigned attachment, const void *attributeTag, int codepage, int independentText);
+                              OCPoint, double, double, unsigned attachment, const void *attributeTag, int codepage, int independentText, double boxWidth);
 typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint);
 // Balanced events around the contents of each resolved INSERT. Axes include
 // ancestor transforms and scale. Handles are local to the source document.

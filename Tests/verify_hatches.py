@@ -173,4 +173,17 @@ assert label.dxf.insert.isclose((0, 110, 0)) and label.dxf.height == 4 and label
 src = (Path(__file__).resolve().parents[1] / "Fixtures" / "Studio.dxf").read_bytes()
 assert src.count(b"OpenCAD") == 1
 assert (folder / "text.dxf").read_bytes() == src.replace(b"OpenCAD", br"\U+4E00\U+5C42\U+5E73\U+9762 A-02")
-print("ezdxf verified twenty copies including native dimension records and anonymous blocks")
+notes = (Path(__file__).resolve().parents[1] / "Fixtures" / "Notes.dxf").read_bytes()
+prefix, suffix = notes.split(b"  1\r\nLEVEL 01\\PScale 1:100")
+for name, expected in [("mtext", "一层平面\n\n"+"设备A"*60+"\n1:100"), ("short-note", "B\n图")]:
+    doc, _ = read(name, 0)
+    note = doc.entitydb["45"]
+    assert note.dxftype() == "MTEXT" and note.dxf.insert.isclose((0, 120, 0))
+    assert note.dxf.width == 90 and note.dxf.attachment_point == 1 and note.dxf.char_height == 4
+    assert decode_dxf_unicode(note.text).replace(r"\P", "\n") == expected
+    raw = (folder / f"{name}.dxf").read_bytes()
+    assert raw.startswith(prefix) and raw.endswith(suffix)
+    chunks = raw[len(prefix):-len(suffix)].split(b"\r\n")
+    assert chunks[::2] == ([b"  3"]*3 if name == "mtext" else []) + [b"  1"]
+    assert all(0 < len(part) <= 250 for part in chunks[1::2])
+print("ezdxf verified twenty-two copies including native dimension records and anonymous blocks")

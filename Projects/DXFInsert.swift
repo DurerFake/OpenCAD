@@ -65,6 +65,9 @@ struct DXFInsert {
         if a == b { return true }
         guard a.block != nil, a.block == b.block, a.layer == b.layer, a.rgb == b.rgb,
               a.attachment == b.attachment, a.attributeTag == b.attributeTag, a.attributeID == b.attributeID, a.textID == b.textID, a.text == b.text, a.paperClip == b.paperClip else { return false }
+        if let width = a.mtextWidth {
+            guard let other = b.mtextWidth, abs(width-other) <= 1e-8*max(1,abs(width)) else { return false }
+        } else if b.mtextWidth != nil { return false }
         return close(a.position,b.position) && close(.init(a.height,cos(a.angle),sin(a.angle)),
                                                      .init(b.height,cos(b.angle),sin(b.angle)))
     }

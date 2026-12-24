@@ -48,7 +48,7 @@ Confirm-OpenCADStep
 & $Zig cc "-I$inc" -IBridge Tests/move.c .build/geometry.o $lib -o .build/move.exe
 Confirm-OpenCADStep
 $d = "Vendor/libredwg/test/test-data"
-& .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" "$d/2000/PolyLine3D.dwg" Fixtures/Studio.dxf Fixtures/Studio.dwg Fixtures/Nested.dxf Fixtures/Mesh.dxf Fixtures/Plan.dxf Fixtures/Hatch.dxf
+& .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" "$d/2000/PolyLine3D.dwg" Fixtures/Studio.dxf Fixtures/Studio.dwg Fixtures/Notes.dxf Fixtures/Notes.dwg Fixtures/Nested.dxf Fixtures/Mesh.dxf Fixtures/Plan.dxf Fixtures/Hatch.dxf
 Confirm-OpenCADStep
 & "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Dimensions.dwg Fixtures/Dimensions.dxf
 Confirm-OpenCADStep
@@ -116,6 +116,9 @@ $unicodeEsc = Join-Path .build ("esc-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/patch.exe --unicode Fixtures/Attributes.dwg $unicodeEsc
 Confirm-OpenCADStep
+$editedNotes = Join-Path .build ("notes-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --mtext Fixtures/Notes.dwg $editedNotes
+Confirm-OpenCADStep
 $editedText = Join-Path .build ("text-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --text Fixtures/Studio.dwg $editedText
 Confirm-OpenCADStep
@@ -148,6 +151,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-block-array Fixtures/Nested.dwg $arrayTwo
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-inserts Fixtures/Nested.dwg $inserts
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-mtext Fixtures/Notes.dwg $editedNotes
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-text Fixtures/Studio.dwg $editedText
     Confirm-OpenCADStep

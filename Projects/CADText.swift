@@ -89,7 +89,7 @@ enum CADText {
         return String(decoding:result,as:UTF8.self)
     }
 
-    static func legacy(_ value: String,page: Int) throws -> Data {
+    static func legacy(_ value: String,page: Int,limit: Int = 255) throws -> Data {
         var bytes = Data()
         for scalar in value.unicodeScalars {
             if scalar.isASCII {
@@ -104,8 +104,8 @@ enum CADText {
                 }
             }
         }
-        guard bytes.count <= 255, decode(bytes,page:page) == value else {
-            throw CADFailure(reason:"旧版图纸编码后文字或属性超过 255 字节或无法无损还原，修改保留在本机。")
+        guard bytes.count <= limit, decode(bytes,page:page) == value else {
+            throw CADFailure(reason:"旧版图纸编码后文字或属性超过 \(limit) 字节或无法无损还原，修改保留在本机。")
         }
         return bytes
     }

@@ -14,6 +14,70 @@ final class OfflineTests: XCTestCase {
         XCTAssertThrowsError(try CADText.legacy(String(repeating:"泵",count:37),page:30))
     }
 
+    func testMultilineTextGuardrails() throws {
+        let d = Drawing()
+        let label = CADLabel(position:.zero,layer:"A",text:"LEFT\nRIGHT",height:2,angle:0,textID:1,mtextWidth:10)
+        XCTAssertEqual(label.textSpan.x,3.5,accuracy:1e-8)
+        XCTAssertEqual(label.textSpan.y,2.6,accuracy:1e-8)
+        d.labels = [label]
+        let change = try XCTUnwrap(TextChange.replacing(label,find:"RIGHT",with:"右侧"))
+        try TextChange.apply([change],to:d)
+        XCTAssertEqual(d.labels[0].text,"LEFT\n右侧")
+        XCTAssertEqual(d.labels[0].mtextWidth,10)
+        for invalid in [#"a\Cb"#,"{red}","%<field>%","a\rb","a\tb","abc\n",
+                        String(repeating:"x",count:4097),String(repeating:"a\n",count:256)+"b"] {
+            XCTAssertFalse(label.accepts(invalid))
+        }
+        XCTAssertFalse(AttributeChange.valid("A\nB"))
+        let modern = String(repeating:"图纸",count:70)+"\n说明"
+        let fields = try MText.dxf(modern,modern:true,page:0,eol:Data([10]))
+        let rows = try XCTUnwrap(String(data:fields,encoding:.utf8)).components(separatedBy:"\n")
+        XCTAssertEqual(rows[0],"  3")
+        XCTAssertEqual(rows[2],"  1")
+        XCTAssertEqual(rows[1]+rows[3],modern.replacingOccurrences(of:"\n",with:"\\P"))
+        XCTAssertLessThanOrEqual(rows[1].utf8.count,250)
+        let source = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Notes",withExtension:"dxf"))
+        var interrupted = try Data(contentsOf:source)
+        let range = try XCTUnwrap(interrupted.range(of:Data("  1\r\nLEVEL 01".utf8)))
+        interrupted.replaceSubrange(range,with:Data("  3\r\nLEVEL \r\n999\r\npreserve\r\n  1\r\n01".utf8))
+        let edit = TextChange(id:0x45,before:"LEVEL 01\nScale 1:100",value:"test")
+        XCTAssertThrowsError(try AttributeChange.patch(interrupted,changes:[:],labels:[0x45:edit]))
+    }
+
+    func testMultilineTextRoundTrip() async throws {
+        let value = "一层平面\n\n"+String(repeating:"设备A",count:60)+"\n1:100"
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Notes",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let original = try XCTUnwrap(d.labels.first { $0.textID == 0x45 })
+            XCTAssertEqual(original.text,"LEVEL 01\nScale 1:100")
+            XCTAssertEqual(original.mtextWidth,90)
+            XCTAssertEqual(original.attachment,1)
+            let edit = Edit(textChanges:[TextChange(id:0x45,before:original.text,value:value)])
+            _ = try await Library.shared.save(History(done:[edit]),item:item,source:d)
+            let scene = try await Library.shared.open(item)
+            XCTAssertEqual(scene.labels.first?.text,value)
+            XCTAssertTrue(scene.labels.contains { $0.matches("设备A") })
+            XCTAssertEqual(try scene.replay(History()).labels,d.labels)
+            let output = try await Library.shared.export(item,scene:scene,target:ext)
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try output.bytes.write(to:temp)
+            let (again,check) = try await Library.shared.importFile(temp)
+            XCTAssertEqual(check.labels,scene.labels)
+            let short = Edit(textChanges:[TextChange(id:0x45,before:value,value:"B\n图")])
+            let changed = try check.replay(History(done:[short]))
+            let saved = try await Library.shared.export(again,scene:changed,target:ext)
+            try saved.bytes.write(to:temp)
+            XCTAssertEqual(try Drawing.load(temp).labels,changed.labels)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+            if ext == "dxf" {
+                try storeHatchProbe(output.bytes,"mtext")
+                try storeHatchProbe(saved.bytes,"short-note")
+            }
+        }
+    }
+
     func testPlainTextBatchIsAtomic() throws {
         let d = Drawing()
         let a = CADLabel(position:.zero,layer:"A",text:"P-01 P-01",height:2,angle:0,textID:1)

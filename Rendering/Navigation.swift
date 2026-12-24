@@ -48,9 +48,10 @@ extension Camera {
             include(.init(b.x,a.y,a.z))
         }
         for label in d.labels where d.visible(label.layer,block:label.block,hidden:hidden) {
-            let width = Double(max(1,label.text.count))*label.height*0.7
+            let span = label.textSpan
+            let width = span.x * label.height
             let along = SIMD3(cos(label.angle),sin(label.angle),0)*width
-            let up = SIMD3(-sin(label.angle),cos(label.angle),0)*label.height
+            let up = SIMD3(-sin(label.angle),cos(label.angle),0)*(span.y * label.height)
             let n = (1...9).contains(label.attachment) ? label.attachment-1 : 6
             let origin = label.position - along*(Double(n%3)/2) - up*(1-Double(n/3)/2)
             include(origin)
@@ -72,7 +73,8 @@ extension Camera {
         var result = Camera()
         let unit = Double(min(size.width,size.height))
         guard unit > 0 else { return result }
-        let targetHeight = min(22,unit*0.4/Double(max(1,label.text.count)))
+        let span = label.textSpan
+        let targetHeight = min(22,unit*0.4/max(1,hypot(span.x,span.y)))
         let relative = max(1e-10,label.height/d.extent)
         result.zoom = min(2000,max(0.02,targetHeight/(unit*0.86*relative)))
         let p = result.screen(label.position,in:d,size:size)

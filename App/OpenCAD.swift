@@ -45,6 +45,7 @@ struct Home: View {
                 }
                 if search.isEmpty {
                     Section("离线示例") {
+                        sample("Notes","dwg","多行文字与图纸说明","text.alignleft")
                         sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
                         sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")
                         sample("Bearings","dxf","图块圆弧与椭圆测量","circle.dashed")
@@ -241,7 +242,7 @@ struct Viewer: View {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
                     Button("图层管理") { propertyTarget = PropertyTarget(line:nil) }
-                    Button("单行文字与替换") { editingText = true }
+                    Button("文字编辑与替换") { editingText = true }
                         .disabled(!drawing.labels.contains { $0.textID != nil })
                     Button("对象属性") { pick(.properties) }
                     Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)

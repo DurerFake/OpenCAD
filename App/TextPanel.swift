@@ -26,6 +26,7 @@ struct TextPanel: View {
             VStack(alignment:.leading,spacing:4) {
                 Text(label.layer + " · #" + String(label.textID ?? 0,radix:16,uppercase:true))
                     .font(.caption).foregroundStyle(.secondary)
+                if label.mtextWidth != nil { Text("多行文字").font(.caption).foregroundStyle(.secondary) }
                 Text(label.text)
                 if locked { Text("图层已锁定").font(.caption).foregroundStyle(.orange) }
                 else if batch {
@@ -43,7 +44,7 @@ struct TextPanel: View {
                         .frame(width:44,height:44)
                 }.buttonStyle(.borderless).disabled(change(i) == nil || (!chosen.contains(i) && chosen.count >= 10000))
                     .accessibilityLabel(chosen.contains(i) ? "取消选择" : "选择文字")
-            } else if !locked && AttributeChange.valid(label.text) {
+            } else if !locked && label.accepts(label.text) {
                 NavigationLink {
                     SingleTextEditor(label:label,commit:commit)
                 } label: { Image(systemName:"pencil").accessibilityLabel("编辑文字") }
@@ -74,13 +75,13 @@ struct TextPanel: View {
                         }.disabled(find.isEmpty)
                     }
                 } footer: {
-                    Text("仅列出模型空间独立单行文字，包括隐藏图层。点准星定位。字段、控制码和锁定图层不可编辑。")
+                    Text("仅列出模型空间独立的单行和多行文字，包括隐藏图层。点准星定位。字段、控制码和锁定图层不可编辑。")
                 }
                 Section("匹配 \(indices.count) 条") {
                     ForEach(indices,id:\.self) { i in row(i) }
                 }
             }
-            .navigationTitle("单行文字").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("文字编辑与替换").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("关闭") { close() } }
                 ToolbarItem(placement:.confirmationAction) {
@@ -113,10 +114,16 @@ private struct SingleTextEditor: View {
                 LabeledContent("插入点",value:String(format:"%.3f, %.3f, %.3f",label.position.x,label.position.y,label.position.z))
             }
             Section("新文字") {
-                TextField("文字",text:$value,axis:.vertical).lineLimit(1...4)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                Text("\(value.utf8.count) / 255 字节").font(.caption)
-                if !AttributeChange.valid(value) {
+                if label.mtextWidth != nil {
+                    TextEditor(text:$value).frame(minHeight:156).accessibilityLabel("多行文字")
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Text("回车分段，保留原文框宽度。最多 256 行。").font(.caption)
+                } else {
+                    TextField("文字",text:$value,axis:.vertical).lineLimit(1...4)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                }
+                Text("\(value.utf8.count) / \(label.mtextWidth == nil ? 255 : MText.limit) 字节").font(.caption)
+                if !label.accepts(value) {
                     Text(TextChange.invalid.reason).foregroundStyle(.orange)
                 } else {
                     Text(value).font(.title3)
@@ -132,7 +139,7 @@ private struct SingleTextEditor: View {
                     if let id = label.textID {
                         commit(Edit(textChanges:[TextChange(id:id,before:label.text,value:value)]))
                     }
-                }.disabled(!AttributeChange.valid(value) || value == label.text)
+                }.disabled(!label.accepts(value) || value == label.text)
             }
         }
     }

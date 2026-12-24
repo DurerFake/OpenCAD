@@ -185,7 +185,8 @@ extension Library {
                 guard page.labels.count < 100000 else { throw CADFailure(reason:"布局文字超过预览容量。") }
                 var copy = CADLabel(position:.init(pos.x,pos.y,0),layer:label.layer,text:label.text,
                                     height:height,angle:label.angle+vp.angle,attachment:label.attachment,
-                                    rgb:label.rgb ?? model.layerInfo[label.layer]?.rgb,attributeTag:label.attributeTag)
+                                    rgb:label.rgb ?? model.layerInfo[label.layer]?.rgb,attributeTag:label.attributeTag,
+                                    mtextWidth:label.mtextWidth.map { $0*vp.scale })
                 copy.paperClip = mask
                 page.labels.append(copy)
             }

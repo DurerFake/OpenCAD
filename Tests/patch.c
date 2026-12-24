@@ -35,6 +35,36 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--mtext")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        char text[16386];
+        OCAddition edit={.kind=9,.target=0x45,.value=text};
+        int sizes[]={16385,1,255,256,257,16384,600};
+        for(unsigned i=0;i<sizeof sizes/sizeof sizes[0];i++){
+            int len=sizes[i];
+            memset(text,'A',len);
+            if(len>10)memcpy(text,"NOTES\\P",7);
+            text[len]=0;
+            int status=oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length);
+            if(len>16384){assert(status && !output);continue;}
+            assert(!status && output);
+            FILE *f=fopen(argv[3],i==1?"wbx":"wb");
+            assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+            Dwg_Data data={0};
+            assert(!dwg_read_file(argv[3],&data));
+            Dwg_Object *o=dwg_resolve_handle(&data,0x45);
+            assert(o && o->fixedtype==DWG_TYPE_MTEXT);
+            Dwg_Entity_MTEXT *m=o->tio.entity->tio.MTEXT;
+            assert(!strcmp(m->text,text) && m->rect_width==90 && m->text_height==4 && m->attachment==1);
+            dwg_free(&data);
+            free(output);
+        }
+        free(input);
+        puts("Verified native MTEXT length boundaries");
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--text")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

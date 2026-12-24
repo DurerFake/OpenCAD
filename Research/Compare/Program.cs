@@ -35,6 +35,20 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-mtext")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var old = (MText)before.Entities.Single(e => e.Handle == 0x45);
+    var label = (MText)after.Entities.Single(e => e.Handle == 0x45);
+    if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
+        old.Value != @"LEVEL 01\PScale 1:100" || label.Value != @"NOTES\P" + new string('A',593) ||
+        !old.InsertPoint.Equals(label.InsertPoint) || old.Height != label.Height ||
+        old.Layer.Name != label.Layer.Name || old.Style.Name != label.Style.Name)
+        throw new InvalidDataException("Modified DWG MTEXT properties");
+    Console.WriteLine("ACadSharp verified long MTEXT changes and style");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-text")
 {
     var before = DwgReader.Read(args[1]);

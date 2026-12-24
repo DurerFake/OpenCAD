@@ -64,7 +64,13 @@ struct TextOverlay: View {
                 let text = Text(label.text).font(.system(size:CGFloat(height))).foregroundColor(match ? .yellow : color)
                 let index = (1...9).contains(label.attachment) ? label.attachment-1 : 6
                 let anchor = UnitPoint(x:CGFloat(index%3)/2,y:CGFloat(index/3)/2)
-                local.draw(text,at:.zero,anchor:anchor)
+                if let width = label.mtextWidth, width > 0, label.height > 0 {
+                    let resolved = local.resolve(text)
+                    let limit = CGFloat(max(height,min(100000,width/label.height*height)))
+                    let measured = resolved.measure(in:CGSize(width:limit,height:CGFloat.greatestFiniteMagnitude))
+                    let w = min(limit,ceil(measured.width)+1), h = ceil(measured.height)+1
+                    local.draw(resolved,in:CGRect(x:-w*anchor.x,y:-h*anchor.y,width:w,height:h))
+                } else { local.draw(text,at:.zero,anchor:anchor) }
             }
         }.allowsHitTesting(false)
     }

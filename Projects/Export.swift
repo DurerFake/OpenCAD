@@ -442,17 +442,19 @@ extension Library {
                 entry.b = OCPoint(x:matrix.columns.0.x,y:matrix.columns.0.y,z:0)
                 entries.append(entry)
             }
+            let multiline = Set(scene.labels.compactMap { $0.mtextWidth == nil ? nil : $0.textID })
             func writeText(_ id: UInt64,_ value: String,owner: UInt64?) throws {
                 guard original.count > 20 else { throw unsupported }
                 let page = Int(original[19]) + Int(original[20])*256
-                var encoded = try CADText.legacy(value,page:page)
+                let multi = owner == nil && multiline.contains(id)
+                var encoded = multi ? try MText.dwg(value,page:page) : try CADText.legacy(value,page:page)
                 encoded.append(0)
                 guard let text = encoded.withUnsafeBytes({ raw in
                     strdup(raw.bindMemory(to:CChar.self).baseAddress!)
                 }) else { throw unsupported }
                 names.append(text)
                 var entry = OCAddition()
-                entry.kind = owner == nil ? 8 : 6
+                entry.kind = multi ? 9 : (owner == nil ? 8 : 6)
                 entry.target = id
                 entry.parent = owner ?? 0
                 entry.value = UnsafePointer(text)

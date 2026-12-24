@@ -551,6 +551,61 @@ static int trim_circle(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OC
     return finish_entity(record,old,o,pos);
 }
 
+static int skip_bd(const uint8_t *old,size_t *pos,size_t end){
+    if(*pos+2>end)return 0;
+    unsigned tag=bits(old,*pos,2);
+    *pos+=2+(tag==0?64:0);
+    return tag!=3 && *pos<=end;
+}
+static int read_bs(const uint8_t *old,size_t *pos,size_t end,unsigned *v){
+    if(*pos+2>end)return 0;
+    unsigned tag=bits(old,*pos,2);
+    *pos+=2;
+    if(tag>=2){ *v=tag==2?0:256; return 1; }
+    if(*pos+(tag?8:16)>end)return 0;
+    *v=bits(old,*pos,8);
+    *pos+=8;
+    if(!tag){ *v+=256*bits(old,*pos,8); *pos+=8; }
+    return 1;
+}
+
+// R2000 MTEXT has eleven bit-doubles, two bit-shorts and two cached
+// extents before the text. Retain the cache and original spacing/style.
+static int replace_mtext(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
+    if(o->fixedtype!=DWG_TYPE_MTEXT || !o->tio.entity || !a->value || a->parent ||
+       o->bitsize>o->size*8 || o->bitsize!=o->hdlpos || o->common_size+10>=o->bitsize ||
+       bits(old,0,10)!=0x12c)return 0;
+    const Dwg_Object_Entity *e=o->tio.entity;
+    const Dwg_Entity_MTEXT *m=e->tio.MTEXT;
+    if(e->entmode!=2 || e->num_eed || e->num_reactors || !m || !m->text || strstr(m->text,"%<") ||
+       (e->xdicobjhandle && e->xdicobjhandle->absolute_ref))return 0;
+    size_t pos=10+o->common_size;
+    for(int i=0;i<11;i++)if(!skip_bd(old,&pos,o->bitsize))return 0;
+    unsigned attach,flow,n;
+    if(!read_bs(old,&pos,o->bitsize,&attach) || attach!=m->attachment ||
+       !read_bs(old,&pos,o->bitsize,&flow) || flow!=m->flow_dir ||
+       !skip_bd(old,&pos,o->bitsize) || !skip_bd(old,&pos,o->bitsize))return 0;
+    size_t tail=pos;
+    if(!read_bs(old,&tail,o->bitsize,&n) || !n || n!=strlen(m->text) || tail+n*8>o->bitsize)return 0;
+    for(unsigned i=0;i<n;i++,tail+=8)if(bits(old,tail,8)!=(unsigned char)m->text[i])return 0;
+    size_t len=strlen(a->value);
+    if(!len || len>16384)return 0;
+    uint8_t *p=record+2;
+    if(len==256)emit(p,&pos,2,3);
+    else{
+        emit(p,&pos,2,len<256?1:0);
+        emit(p,&pos,8,(unsigned)len&255);
+        if(len>255)emit(p,&pos,8,(unsigned)(len>>8));
+    }
+    for(size_t i=0;i<len;i++){
+        unsigned char ch=(unsigned char)a->value[i];
+        if(ch<32 || ch==127)return 0;
+        emit(p,&pos,8,ch);
+    }
+    for(;tail<o->bitsize;tail++)emit(p,&pos,1,bits(old,tail,1));
+    return finish_entity(record,old,o,pos);
+}
+
 // R2000 TEXT and ATTRIB share a prefix. Verify its data flags and the
 // original string before shifting the untouched suffix and handle stream.
 static int replace_text(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
@@ -842,10 +897,15 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
 
     const OCAddition *paths=added;
-    size_t path_count=0,vertex_total=0;
+    size_t path_count=0,vertex_total=0,text_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || (added[i].kind<3 || added[i].kind>8) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind<3 || added[i].kind>9) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(added[i].kind==9){
+                if(!added[i].value || strlen(added[i].value)>16384)return 1;
+                text_total+=strlen(added[i].value);
+                if(text_total>16000000)return 1;
+            }
             path_count++;
         }
         if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
@@ -956,7 +1016,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             refs[j++]=(BlockRef){(unsigned)r->block_header->absolute_ref,(unsigned)i};
         }
     }
-    candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+320*path_count+42*vertex_total+6*ref_count+12);
+    candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+320*path_count+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
@@ -1032,7 +1092,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(!redirect_insert(candidate+pos,&local,clone->definition,seed)) goto done;
         } else if(shape){
             if(curve || line) goto done;
-            if(shape->kind==7){
+            if(shape->kind==9){
+                if(!records[i].model || !replace_mtext(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
+            } else if(shape->kind==7){
                 if(!records[i].model || !trim_circle(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
             } else if(shape->kind==6 || shape->kind==8){
                 if(shape->kind==8 && !records[i].model) goto done;
