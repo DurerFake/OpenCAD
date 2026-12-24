@@ -176,16 +176,47 @@ extension Library {
             if created.contains(source) { created.insert(id) }
             else { parents[id] = parents[source] ?? source }
         }
-        var properties = scene.history.done.compactMap { $0.properties }
+        let actions = scene.history.actions
+        // Compute the final absence set before resolving earlier edits. A moved
+        // then erased entity has no final coordinates to write. Copies still
+        // need the original source record until DXFAppend has validated it.
+        var gone = Set(actions.flatMap { $0.erasedIDs })
+        for edit in actions {
+            if let poly = edit.poly {
+                for id in poly.remove where scene.polylines[id] == nil { gone.insert(id) }
+            }
+        }
+        var removals = [UInt64:String]()
+        if !gone.isEmpty {
+            guard !scene.lines.contains(where:{ gone.contains($0.id) && $0.block == nil }) else { throw DXFErase.invalid }
+            for edge in scene.base where gone.contains(edge.id) {
+                let kind = scene.basePolylines[edge.id] != nil ? "LWPOLYLINE" : edge.kind
+                guard edge.block == nil, ["LINE","CIRCLE","ARC","LWPOLYLINE"].contains(kind),
+                      removals[edge.id] == nil || (kind != "LINE" && removals[edge.id] == kind) else { throw DXFErase.invalid }
+                removals[edge.id] = kind
+            }
+            if !removals.isEmpty {
+                guard ext == "dxf" else { throw CADFailure(reason:"原图对象删除暂时仅支持部分文本 DXF，工作副本已保留。") }
+                guard scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFErase.invalid }
+            }
+        }
+        var properties = actions.compactMap { $0.properties }
+        properties.removeAll { change in change.object.map(gone.contains) ?? false }
         guard properties.isEmpty || ext == "dxf" else {
             throw CADFailure(reason:"图层与对象颜色写回目前仅支持部分文本 DXF，已保留本机修改。")
         }
-        let actions = scene.history.actions
         let grouped = Set(actions.compactMap { $0.group }.flatMap { $0.ids })
         let finalObjects: [UInt64:Segment] = grouped.isEmpty ? [:] : scene.arrayObjects(grouped)
         for edit in actions {
+            if !edit.erasedIDs.isEmpty {
+                for id in edit.erasedIDs {
+                    if created.remove(id) != nil || parents.removeValue(forKey:id) != nil { continue }
+                    guard removals[id] != nil else { throw unsupported }
+                }
+                continue
+            }
             if let group = edit.group {
-                for id in group.ids where !created.contains(id) && parents[id] == nil {
+                for id in group.ids where !gone.contains(id) && !created.contains(id) && parents[id] == nil {
                     guard let source = finalObjects[id], source.block == nil else { throw unsupported }
                     if let path = scene.polylines[id] { shapes[id] = path }
                     else if let curve = CurveEdit(in:scene,id:id) { curves[id] = curve }
@@ -200,6 +231,7 @@ extension Library {
             }
             if edit.properties != nil { continue }
             if edit.curve != nil {
+                if gone.contains(edit.id) { continue }
                 if !created.contains(edit.id) && parents[edit.id] == nil {
                     guard let curve = CurveEdit(in:scene,id:edit.id) else { throw unsupported }
                     curves[edit.id] = curve
@@ -225,6 +257,7 @@ extension Library {
             if let poly = edit.poly {
                 for id in poly.remove {
                     if scene.basePolylines[id] != nil {
+                        if removals[id] != nil { continue }
                         guard let shape = scene.polylines[id], poly.add.contains(where:{ $0.id == id }) else {
                             throw CADFailure(reason:"无法保留被移除的原始多段线引用，已阻止导出。")
                         }
@@ -285,21 +318,14 @@ extension Library {
             }
             if let pair = edit.pair {
                 let affected = pair.tool.corner ? [pair.first,pair.second] : [pair.first]
-                for id in affected where !created.contains(id) && parents[id] == nil {
+                for id in affected where !gone.contains(id) && !created.contains(id) && parents[id] == nil {
                     guard let line = scene.lines.first(where:{ $0.id == id && $0.kind == "LINE" }) else { throw unsupported }
                     changed[id] = line
                 }
                 if pair.tool.corner { created.insert(edit.id) }
                 continue
             }
-            if created.contains(edit.id) || parents[edit.id] != nil {
-                if edit.tool == .erase {
-                    created.remove(edit.id)
-                    parents.removeValue(forKey:edit.id)
-                    properties.removeAll { $0.object == edit.id }
-                }
-                continue
-            }
+            if gone.contains(edit.id) || created.contains(edit.id) || parents[edit.id] != nil { continue }
             guard [.move,.rotate,.scale].contains(edit.tool ?? .move),
                   let line = scene.lines.first(where:{ $0.id == edit.id && $0.kind == "LINE" }) else {
                 throw CADFailure(reason:"当前版本无法安全写入此类编辑，修改仍保存在本机。")
@@ -322,11 +348,11 @@ extension Library {
         let newPaths = scene.polylines.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newArcs = scene.arcs.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newCircles = scene.circles.filter { created.contains($0.key) || parents[$0.key] != nil }
-        if (!changed.isEmpty || !shapes.isEmpty || !curves.isEmpty || blockChanges) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
+        if (!removals.isEmpty || !changed.isEmpty || !shapes.isEmpty || !curves.isEmpty || blockChanges) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if removals.isEmpty && scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         var dimensions = DXFDimensions()
         let patched: Data
         var handles = [UInt64:UInt64]()
@@ -451,7 +477,8 @@ extension Library {
             let tagged = try AttributeChange.patch(styled,changes:attributes)
             let isolated = try definitions.patch(tagged,scene:scene,handles:handles)
             let filled = try DXFHatch.patch(isolated,scene:scene,handles:handles)
-            patched = try dimensions.patch(filled,scene:scene)
+            let annotated = try dimensions.patch(filled,scene:scene)
+            patched = try DXFErase.patch(annotated,targets:removals)
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         try patched.write(to:url,options:.atomic)

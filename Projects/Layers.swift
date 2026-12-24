@@ -57,6 +57,11 @@ extension Drawing {
                 hatches.contains(where:{ protected($0.layer,$0.block) }) ||
                 faces.contains(where:{ protected($0.layer,$0.block) }) { throw failure }
         }
+        if let ids = edit.removal {
+            let selected = Set(ids)
+            if lines.contains(where:{ selected.contains($0.id) && !editable($0.layer,block:$0.block) }) { throw failure }
+            return
+        }
         if let group = edit.group {
             let selected = Set(group.ids)
             if lines.contains(where:{ selected.contains($0.id) && !editable($0.layer,block:$0.block) }) { throw failure }

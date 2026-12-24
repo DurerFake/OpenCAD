@@ -19,6 +19,13 @@ struct Edit: Codable {
     let id: UInt64
     let x: Double
     let y: Double
+    var removal: [UInt64]?
+    init(removing ids: [UInt64]) {
+        id = ids.first ?? 0
+        removal = ids
+        x = 0
+        y = 0
+    }
     var group: GroupTransform?
     init(primary: UInt64,group: GroupTransform) {
         id = primary
@@ -139,7 +146,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard removal == nil, group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -227,7 +234,9 @@ extension Drawing {
         d.warning = warning
         var pending = [BlockEdit]()
         for edit in next.actions {
-            if let group = edit.group {
+            if let removal = edit.removal {
+                try d.erase(removal)
+            } else if let group = edit.group {
                 try group.apply(to:d)
             } else if let change = edit.blockEdit {
                 pending.append(change)

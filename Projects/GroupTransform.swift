@@ -40,7 +40,20 @@ struct GroupTransform: Codable {
               group.allSatisfy({ d.supportsArray($0) && $0.a.z == first.a.z && d.owners[$0.id] == nil &&
                                  d.editable($0.layer,block:$0.block) }),
               let token = tokens.first, let tool = LineTool(rawValue:String(token)),
-              [.move,.copy,.rotate,.scale].contains(tool) else { throw invalid }
+              [.move,.copy,.rotate,.scale,.erase].contains(tool) else { throw invalid }
+        if tool == .erase {
+            guard tokens.count == 1 else { throw invalid }
+            guard group.allSatisfy({ $0.block == nil }) else {
+                throw CADFailure(reason:"多选删除仅支持独立直线、圆、圆弧与轻量多段线，请取消选择图块。")
+            }
+            let ids = group.map { $0.id }
+            let selected = Set(ids)
+            guard selected.allSatisfy({ d.dimensions[$0] == nil && d.arrayRoots[$0] == nil }),
+                  !d.hatchSpecs.contains(where:{ selected.contains($0.key) || $0.value.holes.contains(where:selected.contains) }),
+                  !d.importedHatches.contains(where:{ $0.original?.links.contains(where:selected.contains) == true })
+            else { throw CADFailure(reason:"请先移除关联尺寸、填充或解除阵列。原图关联填充边界不可删除。") }
+            return Edit(removing:ids)
+        }
         let anchor = d.arrayAnchor(first)
         var pivot = XY(anchor.x,anchor.y)
         var args = tokens

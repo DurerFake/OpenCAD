@@ -128,4 +128,26 @@ assert group.entitydb["40"].dxf.center.isclose((195, 70, 0))
 assert group.entitydb["3F"].dxf.center.isclose((150, 60, 0))
 for p, q in zip(group.entitydb["3A"], original.entitydb["3A"], strict=True):
     assert p[0] == q[0] + 120 and tuple(p[1:]) == tuple(q[1:])
-print("ezdxf verified fourteen copies including native dimension records and anonymous blocks")
+erased, _ = read("erased", 0)
+removed = {"3A", "3B", "3F", "40"}
+assert {e.dxf.handle for e in erased.modelspace()} == {e.dxf.handle for e in original.modelspace()} - removed
+assert all(h not in erased.entitydb for h in removed)
+# Removing model-space records must leave every other byte intact, including
+# the original handle seed, layouts, definitions and object dictionaries.
+raw = (Path(__file__).resolve().parents[1] / "Fixtures" / "Studio.dxf").read_bytes().splitlines(keepends=True)
+kept = []
+skip = False
+for i in range(0, len(raw), 2):
+    if int(raw[i]) == 0:
+        skip = i+3 < len(raw) and int(raw[i+2]) == 5 and raw[i+3].decode().strip() in removed
+    if not skip:
+        kept.extend(raw[i:i+2])
+assert (folder / "erased.dxf").read_bytes() == b"".join(kept)
+replaced, _ = read("replaced", 0)
+assert "3B" not in replaced.entitydb and len(replaced.modelspace()) == len(original.modelspace())
+new_line, = [e for e in replaced.modelspace() if e.dxf.handle not in original.entitydb]
+assert new_line.dxf.start.isclose((55, 10, 0)) and new_line.dxf.end.isclose((55, 70, 0))
+joined, _ = read("joined", 0)
+merged, = [e for e in joined.modelspace().query("LWPOLYLINE") if e.dxf.handle != "3A"]
+assert list(merged.get_points("xyb")) == [(200, 0, 0.5), (210, 0, 0), (210, 10, 0), (225, 15, 0), (230, 15, 0)]
+print("ezdxf verified seventeen copies including native dimension records and anonymous blocks")

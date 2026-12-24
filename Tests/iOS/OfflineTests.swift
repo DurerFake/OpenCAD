@@ -2115,6 +2115,97 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testEraseSelectionAndKeepCopies() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dxf"))
+        let original = try Data(contentsOf:url)
+        let (item,d) = try await Library.shared.importFile(url)
+        let ids: Set<UInt64> = [0x3a,0x3b,0x3f,0x40]
+        let group = d.arrayObjects(ids).values.sorted { $0.id < $1.id }
+        XCTAssertEqual(group.count,4)
+        let erase = try GroupTransform.edit("ERASE",group:group,drawing:d)
+        let history = History(done:[erase])
+        _ = try await Library.shared.save(history,item:item,source:d)
+        let saved = try await Library.shared.open(item)
+        XCTAssertEqual(saved.history.done.count,1)
+        XCTAssertFalse(saved.lines.contains { ids.contains($0.id) })
+        XCTAssertNil(saved.polylines[0x3a])
+        XCTAssertNil(saved.arcs[0x3f])
+        XCTAssertNil(saved.circles[0x40])
+        let copy = try await Library.shared.export(item,scene:saved,target:"dxf")
+        try storeHatchProbe(copy.bytes,"erased")
+        let undo = try saved.replay(History())
+        let restored = try await Library.shared.export(item,scene:undo,target:"dxf")
+        XCTAssertEqual(restored.bytes,original)
+        let move = try GroupTransform.edit("MOVE @5,0",group:group,drawing:d)
+        let moved = try d.replay(History(done:[move,erase]))
+        let removed = try await Library.shared.export(item,scene:moved,target:"dxf")
+        XCTAssertEqual(removed.bytes,copy.bytes)
+        let duplicate = try Edit(id:0x3b,command:"COPY @25,10")
+        let single = try d.replay(History(done:[duplicate,try Edit(id:0x3b,command:"ERASE")]))
+        let output = try await Library.shared.export(item,scene:single,target:"dxf")
+        try storeHatchProbe(output.bytes,"replaced")
+        XCTAssertEqual(try Data(contentsOf:item.url),original)
+        d.layerInfo["Symbols"] = LayerInfo(rgb:0,off:false,frozen:false,locked:true)
+        XCTAssertThrowsError(try d.checkLayers(erase))
+        XCTAssertThrowsError(try GroupTransform.edit("ERASE",group:group,drawing:d))
+    }
+
+    func testEraseRejectsDanglingReferencesAndUnsafeOwners() throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dxf"))
+        let raw = String(decoding:try Data(contentsOf:url),as:UTF8.self).replacingOccurrences(of:"\r\n",with:"\n")
+        let targets: [UInt64:String] = [0x3b:"LINE",0x40:"CIRCLE"]
+        let input = Data(raw.utf8)
+        let valid = try DXFErase.patch(input,targets:targets)
+        XCTAssertLessThan(valid.count,input.count)
+        for field in ["330","340","360","390","480","1005"] {
+            let corrupt = raw.replacingOccurrences(of:"  0\nEOF",with:field+"\n003b\n  0\nEOF")
+            XCTAssertNotEqual(corrupt,raw)
+            XCTAssertThrowsError(try DXFErase.patch(Data(corrupt.utf8),targets:targets))
+        }
+        for replacement in ["330\n1B","330\n17\n 67\n1","330\n17\n102\n{ACAD_REACTORS\n102\n}",
+                            "330\n17\n1001\nCUSTOM","330\n17\n310\n0102"] {
+            let corrupt = raw.replacingOccurrences(of:"\n3B\n330\n17\n",with:"\n3B\n"+replacement+"\n")
+            XCTAssertNotEqual(corrupt,raw)
+            XCTAssertThrowsError(try DXFErase.patch(Data(corrupt.utf8),targets:targets))
+        }
+        XCTAssertThrowsError(try DXFErase.patch(input,targets:[0x3b:"CIRCLE"]))
+        XCTAssertThrowsError(try DXFErase.patch(input,targets:[0x3b:"LINE",0xfffe:"ARC"]))
+        let d = try Drawing.load(url)
+        let source = try XCTUnwrap(d.arrayObjects([0x3b])[0x3b])
+        let link = Edit(dimension:DimensionChange(line:source.id,style:DimensionStyle(offset:5,height:1)))
+        let linked = try d.replay(History(done:[link]))
+        XCTAssertThrowsError(try GroupTransform.edit("ERASE",group:[source],drawing:linked))
+        XCTAssertThrowsError(try d.replay(History(done:[link,Edit(removing:[source.id])])))
+        XCTAssertThrowsError(try d.replay(History(done:[Edit(removing:[source.id,source.id])])))
+    }
+
+    func testJoinedOriginalPolylineExport() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        var a = try Polyline.parse("PLINE 200,0 210,0 210,10",layer:"Walls")
+        let b = try Polyline.parse("PLINE 210,10 225,15 230,15",layer:"Walls")
+        a.vertices[0].bulge = 0.5
+        let create = Edit(poly:PolyChange(remove:[],add:[a,b]))
+        let scene = try d.replay(History(done:[create]))
+        let initial = try await Library.shared.export(item,scene:scene,target:"dxf")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try initial.bytes.write(to:file)
+        let (fresh,base) = try await Library.shared.importFile(file)
+        let first = try XCTUnwrap(base.polylines.values.first { $0.vertices == a.vertices })
+        let second = try XCTUnwrap(base.polylines.values.first { $0.vertices == b.vertices })
+        let combined = try first.joined(with:second)
+        let join = Edit(poly:PolyChange(remove:[first.id,second.id],add:[combined]))
+        let joined = try base.replay(History(done:[join]))
+        let output = try await Library.shared.export(fresh,scene:joined,target:"dxf")
+        try storeHatchProbe(output.bytes,"joined")
+        XCTAssertEqual(try Data(contentsOf:fresh.url),initial.bytes)
+        try output.bytes.write(to:file)
+        let check = try Drawing.load(file)
+        XCTAssertEqual(check.polylines[first.id],combined)
+        XCTAssertNil(check.polylines[second.id])
+    }
+
     func testMixedGroupTransformRoundTrip() async throws {
         for ext in ["dxf","dwg"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
@@ -2160,7 +2251,7 @@ final class OfflineTests: XCTestCase {
             XCTAssertTrue(duplicated.circles.values.contains { $0.center == .init(55,85,0) })
             XCTAssertTrue(duplicated.owners.isEmpty)
             XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
-            for bad in ["ROTATE 0,0 360","SCALE 0","MOVE @0,0","ROTATE nan,0 45","ERASE"] {
+            for bad in ["ROTATE 0,0 360","SCALE 0","MOVE @0,0","ROTATE nan,0 45","ERASE 1"] {
                 XCTAssertThrowsError(try GroupTransform.edit(bad,group:group,drawing:d))
             }
             d.layerInfo["Walls"] = LayerInfo(rgb:0,off:false,frozen:false,locked:true)

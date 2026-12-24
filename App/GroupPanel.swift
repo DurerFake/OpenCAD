@@ -32,6 +32,7 @@ struct GroupPanel: View {
     private var command: String {
         if typed { return input }
         switch tool {
+        case .erase: return "ERASE"
         case .rotate: return "ROTATE \(x),\(y) \(degrees)"
         case .scale: return "SCALE \(x),\(y) \(factor)"
         default: return "\(tool.rawValue) @\(dx),\(dy)"
@@ -41,6 +42,7 @@ struct GroupPanel: View {
     private func preview() throws -> (Edit,[Segment],[Segment]) {
         let edit = try GroupTransform.edit(command,group:group,drawing:drawing)
         let before = drawing.arrayEdges(group).filter { $0.kind != "LOCAL_DIMENSION" }
+        if edit.removal != nil { return (edit,before,[]) }
         if let change = edit.group {
             let after = try before.map { edge in
                 Segment(id:0,layer:edge.layer,kind:edge.kind,a:try change.point(edge.a),b:try change.point(edge.b))
@@ -67,13 +69,15 @@ struct GroupPanel: View {
             }.pickerStyle(.segmented)
             if typed {
                 TextField("MOVE @10,5",text:$input).autocorrectionDisabled().textInputAutocapitalization(.characters)
-                Text("MOVE @10,5 · COPY @20,0\nROTATE 0,0 90 · SCALE 5,5 2").font(.caption.monospaced())
+                Text("MOVE @10,5 · COPY @20,0\nROTATE 0,0 90 · SCALE 5,5 2 · ERASE").font(.caption.monospaced())
                 Text("旋转和缩放省略基点坐标时使用基准图元的锚点。").font(.caption)
             } else {
                 Picker("操作",selection:$tool) {
-                    ForEach([LineTool.move,.copy,.rotate,.scale],id:\.self) { Text($0.title).tag($0) }
+                    ForEach([LineTool.move,.copy,.rotate,.scale,.erase],id:\.self) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented)
-                if tool == .rotate || tool == .scale {
+                if tool == .erase {
+                    Text("支持直线、圆、圆弧与轻量多段线。整组可撤销，原图保持不变。").font(.caption)
+                } else if tool == .rotate || tool == .scale {
                     field("基点 X",$x)
                     field("基点 Y",$y)
                     if tool == .rotate { field("逆时针角度",$degrees) }
@@ -98,9 +102,17 @@ struct GroupPanel: View {
                 parameters
                 switch Result(catching:preview) {
                 case .success(let result):
-                    Section("线框预览 · 橙色为原位置，绿色为结果") {
+                    Section(result.0.removal == nil ? "线框预览 · 橙色为原位置，绿色为结果" : "橙色对象将从工作副本删除") {
                         PatternPreview(group:result.1,copies:result.2).frame(height:190)
-                        Button("确认变换并保存到本机") { commit(result.0); dismiss() }
+                        if result.0.removal != nil {
+                            Button("从工作副本删除 \(group.count) 个对象",role:.destructive) {
+                                commit(result.0)
+                                dismiss()
+                            }
+                            Text("部分文本 DXF 可导出删除结果，DWG 原图对象的删除仅保存在本地项目。").font(.caption)
+                        } else {
+                            Button("确认变换并保存到本机") { commit(result.0); dismiss() }
+                        }
                     }
                 case .failure(let error):
                     Text(error.localizedDescription).foregroundStyle(.orange)
