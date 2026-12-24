@@ -4,7 +4,8 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    # Alternate pools on retry when one architecture has no hosted capacity.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
     steps:
       - uses: actions/checkout@v6
         with:
