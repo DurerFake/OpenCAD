@@ -109,7 +109,7 @@ struct GroupPanel: View {
                                 commit(result.0)
                                 dismiss()
                             }
-                            Text("部分文本 DXF 可导出删除结果，DWG 原图对象的删除仅保存在本地项目。").font(.caption)
+                            Text("部分文本 DXF 和 R2000 DWG 可导出删除结果。无法验证引用时仅保留本地修改。").font(.caption)
                         } else {
                             Button("确认变换并保存到本机") { commit(result.0); dismiss() }
                         }

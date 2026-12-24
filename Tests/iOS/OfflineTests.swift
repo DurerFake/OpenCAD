@@ -749,13 +749,14 @@ final class OfflineTests: XCTestCase {
         let reread = try Drawing.load(temp)
         XCTAssertEqual(reread.lines.first { $0.id == 0x3b }?.a,.init(150,0,0))
         XCTAssertEqual(reread.lines.first { $0.id == 0x3e }?.b,.init(120,90,0))
-        for command in ["ERASE"] {
-            let invalid = try d.replay(History(done:[try Edit(id:0x3b,command:command)]))
-            do {
-                _ = try await Library.shared.export(item,scene:invalid,target:"dwg")
-                XCTFail("Must block unsupported DWG edit")
-            } catch is CADFailure {}
-        }
+        let deleted = try d.replay(History(done:[try Edit(id:0x3b,command:"ERASE")]))
+        let erased = try await Library.shared.export(item,scene:deleted,target:"dwg")
+        try erased.bytes.write(to:temp)
+        let reopened = try Drawing.load(temp)
+        XCTAssertFalse(reopened.lines.contains { $0.id == 0x3b })
+        XCTAssertEqual(reopened.lines.count,d.lines.count-1)
+        XCTAssertThrowsError(try DWGLinePatch.erasing(original,targets:[0x3b:"ARC"]))
+        XCTAssertThrowsError(try DWGLinePatch.erasing(original,targets:[0x3b:"LINE",0xffff:"LINE"]))
         var bad = original
         bad[5091] ^= 1
         let moved = try XCTUnwrap(scene.lines.first { $0.id == 0x3b })
@@ -2113,6 +2114,42 @@ final class OfflineTests: XCTestCase {
             XCTAssertNotEqual(unsafe,text)
             XCTAssertThrowsError(try DXFAppend.write(Data(unsafe.utf8),additions:[copy],parents:[copy.id:line.id]))
         }
+    }
+
+    func testR2000MixedEraseAndRetainedCopy() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let ids: Set<UInt64> = [0x33,0x3a,0x3b,0x3f,0x40,0x43]
+        let group = d.arrayObjects(ids).values.sorted { $0.id < $1.id }
+        XCTAssertEqual(group.count,6)
+        let erase = try GroupTransform.edit("ERASE",group:group,drawing:d)
+        let history = History(done:[erase])
+        _ = try await Library.shared.save(history,item:item,source:d)
+        let saved = try await Library.shared.open(item)
+        let copy = try await Library.shared.export(item,scene:saved,target:"dwg")
+        // The same bytes are independently decoded by ACadSharp on Windows.
+        let digest = SHA256.hash(data:copy.bytes).map { String(format:"%02x",$0) }.joined()
+        XCTAssertEqual(digest,"0bc6b2fc7ce6c03ea684a1f6e664ad0d516208e118963fc4ea6f50bc34e9b378")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try copy.bytes.write(to:temp)
+        let check = try Drawing.load(temp)
+        XCTAssertTrue(check.omissions.isEmpty)
+        XCTAssertEqual(check.lines.map { $0.id },d.lines.filter { !ids.contains($0.id) }.map { $0.id })
+        XCTAssertEqual(check.lines.first?.id,0x34)
+        XCTAssertEqual(check.labels,d.labels)
+        let duplicate = try Edit(id:0x3b,command:"COPY @25,10")
+        let mixed = try d.replay(History(done:[duplicate,erase]))
+        let output = try await Library.shared.export(item,scene:mixed,target:"dwg")
+        try output.bytes.write(to:temp)
+        let withCopy = try Drawing.load(temp)
+        XCTAssertEqual(withCopy.lines.last?.a,.init(55,10,0))
+        XCTAssertEqual(withCopy.lines.last?.b,.init(55,70,0))
+        XCTAssertFalse(withCopy.lines.contains { ids.contains($0.id) })
+        let undo = try saved.replay(History())
+        let restored = try await Library.shared.export(item,scene:undo,target:"dwg")
+        XCTAssertEqual(restored.bytes,try Data(contentsOf:url))
+        XCTAssertEqual(try Data(contentsOf:item.url),restored.bytes)
     }
 
     func testEraseSelectionAndKeepCopies() async throws {

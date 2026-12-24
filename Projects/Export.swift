@@ -196,8 +196,9 @@ extension Library {
                 removals[edge.id] = kind
             }
             if !removals.isEmpty {
-                guard ext == "dxf" else { throw CADFailure(reason:"原图对象删除暂时仅支持部分文本 DXF，工作副本已保留。") }
-                guard scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFErase.invalid }
+                guard scene.omissions.isEmpty, scene.invisibleCount == 0 else {
+                    throw CADFailure(reason:"图纸存在未识别或不可见对象，无法安全写回删除操作。")
+                }
             }
         }
         var properties = actions.compactMap { $0.properties }
@@ -456,7 +457,8 @@ extension Library {
             for (index,line) in additions.enumerated() {
                 handles[line.id] = UInt64(first) + UInt64(index)
             }
-            patched = try definitions.isolateDWG(shared,scene:scene,handles:handles)
+            let isolated = try definitions.isolateDWG(shared,scene:scene,handles:handles)
+            patched = try DWGLinePatch.erasing(isolated,targets:removals)
         } else {
             let updated = changed.isEmpty && curves.isEmpty ? original : try DXFPatch.update(original,lines:changed,curves:curves)
             var geometry = shapes

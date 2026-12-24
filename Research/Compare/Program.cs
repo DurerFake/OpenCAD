@@ -35,6 +35,28 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-erase")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    ulong[] removed = [0x33, 0x3a, 0x3b, 0x3f, 0x40, 0x43];
+    var survivors = before.Entities.Where(e => !removed.Contains(e.Handle)).ToList();
+    if (survivors.Count != 13 || !survivors.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)))
+        throw new InvalidDataException("Missing or reordered DWG survivor");
+    foreach (var (old, next) in survivors.Zip(after.Entities))
+    {
+        if (old.GetType() != next.GetType() || old.Layer.Name != next.Layer.Name ||
+            (old is Line a && next is Line b && (!a.StartPoint.Equals(b.StartPoint) || !a.EndPoint.Equals(b.EndPoint))) ||
+            (old is Circle c && next is Circle d && (!c.Center.Equals(d.Center) || c.Radius != d.Radius)) ||
+            (old is TextEntity t && next is TextEntity u && (t.Value != u.Value || !t.InsertPoint.Equals(u.InsertPoint))) ||
+            (old is Face3D f && next is Face3D g &&
+             (!f.FirstCorner.Equals(g.FirstCorner) || !f.SecondCorner.Equals(g.SecondCorner) ||
+              !f.ThirdCorner.Equals(g.ThirdCorner) || !f.FourthCorner.Equals(g.FourthCorner))))
+            throw new InvalidDataException($"Changed surviving entity {old.Handle:X}");
+    }
+    Console.WriteLine("ACadSharp verified six removals and thirteen ordered DWG survivors");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-private")
 {
     var before = DwgReader.Read(args[1]).Entities.Cast<Insert>().ToDictionary(e => e.Handle);

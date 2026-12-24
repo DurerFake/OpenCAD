@@ -37,6 +37,34 @@ extension Drawing {
     }
 }
 
+extension DWGLinePatch {
+    // Run after all additions, edits and private block copies so that existing
+    // entities can still be used as templates for independent copies.
+    static func erasing(_ data: Data,targets: [UInt64:String]) throws -> Data {
+        guard !targets.isEmpty else { return data }
+        let invalid = CADFailure(reason:"无法确认 DWG 对象引用和索引安全。删除写回只支持部分 R2000 图纸，工作副本已保留。")
+        guard targets.count <= 10000, data.starts(with:Data("AC1015".utf8)) else { throw invalid }
+        let types: [String:UInt32] = ["LINE":0,"CIRCLE":1,"ARC":2,"LWPOLYLINE":3]
+        let items = try targets.sorted(by:{ $0.key < $1.key }).map { id,name in
+            guard let kind = types[name] else { throw invalid }
+            return OCRemoval(handle:id,kind:kind)
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:url) }
+        try data.write(to:url,options:.atomic)
+        var storage: UnsafeMutablePointer<UInt8>?
+        var length = 0
+        let status = data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            items.withUnsafeBufferPointer { list in
+                oc_erase_dwg(url.path,bytes.bindMemory(to:UInt8.self).baseAddress,bytes.count,
+                             list.baseAddress,list.count,&storage,&length)
+            }
+        }
+        guard status == 0, let storage else { throw invalid }
+        return Data(bytesNoCopy:storage,count:length,deallocator:.free)
+    }
+}
+
 /// Remove whole records without rewriting any surviving bytes. A reference to
 /// a target anywhere in the input (including OBJECTS, XData and layouts) vetoes
 /// the entire operation. Never remove a block definition or a paper-space entity.

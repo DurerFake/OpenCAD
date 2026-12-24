@@ -63,6 +63,40 @@ with TemporaryDirectory(dir=".build") as directory:
         assert line.dxf.handle == baseline.dxf.handle
         assert line.dxf.start == baseline.dxf.start and line.dxf.end == baseline.dxf.end
 
+    def cut(source, name, removed, expected):
+        output = root / (name + ".dwg")
+        raw = source.read_bytes()
+        subprocess.run([patch, "--cut", source, output, *removed], check=True)
+        assert source.read_bytes() == raw
+        subprocess.run([reader, output], check=True)
+        dxf = output.with_suffix(".dxf")
+        subprocess.run([libre / "dwg2dxf.exe", "-o", dxf, output], check=True)
+        actual = list(ezdxf.readfile(dxf).modelspace())
+        assert len(actual) == len(expected)
+        for a, b in zip(actual, expected):
+            assert a.dxf.handle == b.dxf.handle
+            assert a.dxf.start == b.dxf.start and a.dxf.end == b.dxf.end
+        return output
+
+    removed = {0, 1, 127, 256, 1000, 1001, 1200, 2298, 2299}
+    remaining = [line for i, line in enumerate(lines) if i not in removed]
+    trimmed = cut(root / "c.dwg", "trimmed", [lines[i].dxf.handle for i in sorted(removed)], remaining)
+    cut(trimmed, "again", [remaining[i].dxf.handle for i in (0, 125, -1)],
+        [e for i, e in enumerate(remaining) if i not in (0, 125, len(remaining)-1)])
+    print("Verified repeated first, interior and last entity removals on a three-page map")
+
+    linked = ezdxf.new("R2000")
+    a, b, c, d = [linked.modelspace().add_line((i, 0), (i, 10)) for i in range(4)]
+    linked.groups.new("Fixed").set_data([a, b])
+    linked.saveas(root / "grouped.dxf")
+    subprocess.run([libre / "dxf2dwg.exe", "--as", "r2000", "-o", root / "grouped.dwg",
+                    root / "grouped.dxf"], check=True)
+    subprocess.run([patch, "--deny-cut", root / "grouped.dwg", root / "denied.dwg",
+                    a.dxf.handle, d.dxf.handle], check=True)
+    assert not (root / "denied.dwg").exists()
+    cut(root / "grouped.dwg", "ungrouped-tail", [d.dxf.handle], [a, b, c])
+    print("Blocked grouped DWG deletion and allowed independent tail deletion")
+
     studio = Path("Fixtures/Studio.dwg")
     verify_batch(studio, root / "first.dwg", 182, "Walls", 0x4a, 19)
     verify_batch(root / "first.dwg", root / "second.dwg", 400, "Walls", 0x100, 201)
@@ -74,4 +108,9 @@ with TemporaryDirectory(dir=".build") as directory:
     high.saveas(root / "high.dxf")
     subprocess.run([libre / "dxf2dwg.exe", "--as", "r2000", "-o", root / "high.dwg", root / "high.dxf"], check=True)
     verify_batch(root / "high.dwg", root / "wide.dwg", 32, "Top", 0xfff9, 4)
+    last = high.modelspace()[-1]
+    cut(root / "high.dwg", "single", [e.dxf.handle for e in list(high.modelspace())[:-1]], [last])
+    subprocess.run([patch, "--deny-cut", root / "high.dwg", root / "empty.dwg",
+                    *[e.dxf.handle for e in high.modelspace()]], check=True)
+    assert not (root / "empty.dwg").exists()
     print("Verified widening at 256 and 65536, including repeated append and multi-page growth")

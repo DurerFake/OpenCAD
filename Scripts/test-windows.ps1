@@ -112,6 +112,11 @@ $unicodeEsc = Join-Path .build ("esc-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/patch.exe --unicode Fixtures/Attributes.dwg $unicodeEsc
 Confirm-OpenCADStep
+$erased = Join-Path .build ("erased-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --erase Fixtures/Studio.dwg $erased
+Confirm-OpenCADStep
+& .build/read.exe $erased
+Confirm-OpenCADStep
 $batchArgs = @()
 $extra = @()
 if ($Compare) {
@@ -131,6 +136,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-block-array Fixtures/Nested.dwg $arrayTwo
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-inserts Fixtures/Nested.dwg $inserts
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-erase Fixtures/Studio.dwg $erased
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-paths Fixtures/Studio.dwg $paths
     Confirm-OpenCADStep

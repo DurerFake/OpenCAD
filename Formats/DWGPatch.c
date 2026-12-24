@@ -297,7 +297,8 @@ static size_t modular(uint8_t *p,uint64_t v,int signed_offset){
 typedef struct {
     const Dwg_Object *object;
     size_t offset;
-    int model;
+    int model,erase,repair;
+    unsigned previous,next;
     uint64_t handle;
 } Record;
 
@@ -789,15 +790,16 @@ int oc_repack_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     return oc_append_dwg(path,bytes,size,updates,count,curves,curve_count,NULL,0,NULL,output,length);
 }
 #include "DWGClone.inc"
+#include "DWGErase.inc"
 
 static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,
-                  const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length,ClonePlan *clone,size_t capacity){
+                  const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length,ClonePlan *clone,size_t capacity,ErasePlan *erase){
     if(!output || !length) return 1;
     *output=NULL;
     *length=0;
     if(!path || !bytes || size<128 || size>0x3fffffff || memcmp(bytes,"AC1015",6) ||
-       (!count && !curve_count && !num && !clone) || num>10000 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
+       (!count && !curve_count && !num && !clone && !erase) || num>10000 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
        (count && (!updates || !updates[0].handle)) || (curve_count && (!curves || !curves[0].handle))) return 1;
     for(size_t i=1;i<count;i++) if(updates[i-1].handle>=updates[i].handle) return 1;
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
@@ -876,6 +878,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         records[o->index].model=1;
         last=o;
     }
+    if(erase && !plan_erase(erase,d,model,records)) goto done;
     qsort(records,total,sizeof *records,compare_record);
     if(write_map(index,records,total)!=sz[2] || memcmp(bytes+map,index,sz[2])) goto done;
     for(size_t i=0;i<num;i++) if(added[i].kind==4){
@@ -916,7 +919,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             refs[j++]=(BlockRef){(unsigned)r->block_header->absolute_ref,(unsigned)i};
         }
     }
-    candidate=malloc(size+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+320*path_count+42*vertex_total+6*ref_count+12);
+    candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+320*path_count+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
@@ -958,8 +961,19 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(records[i].offset!=cursor || cursor>map-2 || record_size>map-2-cursor ||
            (size_t)(bytes[cursor]+256*bytes[cursor+1])!=o->size ||
            record_crc(bytes+cursor,record_size-2)!=bytes[cursor+record_size-2]+256*bytes[cursor+record_size-1]) goto done;
+        if(records[i].erase){
+            cursor+=record_size;
+            continue;
+        }
         memcpy(candidate+pos,bytes+cursor,record_size);
         records[i].offset=pos;
+        if(records[i].repair){
+            size_t n=0;
+            if(!erase || !repair_links(candidate+pos,bytes+cursor+2,records+i,o==model,&n)) goto done;
+            cursor+=record_size;
+            pos+=n+4;
+            continue;
+        }
         size_t growth=0;
         OCLineUpdate key={.handle=o->handle.value};
         OCCurveUpdate ck={.handle=o->handle.value};
@@ -1003,7 +1017,13 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         cursor+=record_size;
         pos+=local.size+4+growth;
     }
-    if(ref_index!=ref_count || found!=count+curve_count || cursor!=map-2 || paths_found!=path_count || (!clone && !path_count && pos<=cursor)) goto done;
+    if(ref_index!=ref_count || found!=count+curve_count || cursor!=map-2 || paths_found!=path_count || (!erase && !clone && !path_count && pos<=cursor)) goto done;
+    if(erase){
+        size_t kept=0;
+        for(size_t i=0;i<total;i++) if(!records[i].erase) records[kept++]=records[i];
+        if(kept+erase->count!=total) goto done;
+        total=kept;
+    }
     for(unsigned i=0;i<num;i++){
         unsigned id=seed+i;
         records[total+i].handle=id;
@@ -1062,14 +1082,22 @@ done:
 int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,
                   const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length){
-    return repack(path,bytes,size,updates,count,curves,curve_count,added,num,first,output,length,NULL,0);
+    return repack(path,bytes,size,updates,count,curves,curve_count,added,num,first,output,length,NULL,0,NULL);
+}
+int oc_erase_dwg(const char *path,const uint8_t *bytes,size_t size,
+                 const OCRemoval *items,size_t count,uint8_t **output,size_t *length){
+    if(!items || !count || count>10000) return 1;
+    ErasePlan plan={.items=items,.count=count};
+    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,NULL,output,length,NULL,0,&plan);
+    free(plan.allowed);
+    return status;
 }
 int oc_clone_dwg(const char *path,const uint8_t *bytes,size_t size,unsigned reference,
                  unsigned definition,OCBlockPart *parts,size_t capacity,size_t *used,
                  unsigned *first,uint8_t **output,size_t *length){
     if(!reference || !definition || !parts || !used || !first || !capacity || capacity>10000) return 1;
     ClonePlan c={.reference=reference,.definition=definition,.parts=parts};
-    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,first,output,length,&c,capacity);
+    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,first,output,length,&c,capacity,NULL);
     *used=status?0:c.count-3;
     free(c.objects);
     return status;

@@ -19,6 +19,43 @@ static uint8_t *load(const char *path,size_t *n){
     return data;
 }
 int main(int argc,char **argv){
+    if(argc>=5 && (!strcmp(argv[1],"--cut") || !strcmp(argv[1],"--deny-cut"))){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        OCRemoval *items=calloc(argc-4,sizeof *items);
+        assert(items);
+        for(int i=4;i<argc;i++) items[i-4].handle=strtoull(argv[i],NULL,16);
+        int status=oc_erase_dwg(argv[2],input,n,items,argc-4,&output,&length);
+        if(!strcmp(argv[1],"--deny-cut")) assert(status && !output && !length);
+        else {
+            assert(!status && output && length);
+            FILE *f=fopen(argv[3],"wbx");
+            assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        }
+        free(items); free(input); free(output);
+        return 0;
+    }
+    if(argc==4 && !strcmp(argv[1],"--erase")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        OCRemoval removed[]={{0x33,0},{0x3a,3},{0x3b,0},{0x3f,2},{0x40,1},{0x43,1}};
+        OCRemoval bad[]={{0x33,1},{0x33,0},{0x33,0},{0x45,0},{0xffff,0}};
+        for(int i=0;i<5;i++){
+            if(i==2) continue;
+            assert(oc_erase_dwg(argv[2],input,n,bad+i,i==1?2:1,&output,&length));
+            assert(!output && !length);
+        }
+        input[5091]^=1;
+        assert(oc_erase_dwg(argv[2],input,n,removed,6,&output,&length) && !output);
+        input[5091]^=1;
+        int status=oc_erase_dwg(argv[2],input,n,removed,6,&output,&length);
+        printf("erase status %d length %zu\n",status,length);
+        if(status) return status;
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        free(input); free(output);
+        return 0;
+    }
     if(argc==4 && (!strcmp(argv[1],"--attributes") || !strcmp(argv[1],"--unicode"))){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
