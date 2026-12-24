@@ -132,6 +132,7 @@ struct Viewer: View {
     @State private var curveSource: CurveEdit?
     @State private var propertyTarget: PropertyTarget?
     @State private var selected: Segment?
+    @State private var groupSource: Segment?
     @State private var patternSource: Segment?
     @State private var blockSource: Segment?
     @State private var polySource: Polyline?
@@ -241,6 +242,7 @@ struct Viewer: View {
                     Button("图层管理") { propertyTarget = PropertyTarget(line:nil) }
                     Button("对象属性") { pick(.properties) }
                     Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)
+                    Button("多选变换") { pick(.group) }
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("尺寸标注") { pick(.dimension) }
@@ -355,7 +357,9 @@ struct Viewer: View {
                             failure = "这是关联阵列成员。请编辑源图元，或通过“创建或修改阵列”解除关联。"
                             return
                         }
-                        if picking == .curve {
+                        if picking == .group {
+                            groupSource = picked
+                        } else if picking == .curve {
                             curveSource = CurveEdit(in:drawing,id:picked.id)
                         } else if picking == .properties {
                             propertyTarget = PropertyTarget(line:picked)
@@ -539,6 +543,14 @@ struct Viewer: View {
                     state.redo.removeAll()
                     save(state)
                 }
+            }
+        }
+        .sheet(item:$groupSource,onDismiss:{ pick(nil) }) { line in
+            GroupPanel(source:line,drawing:drawing,hidden:hidden,camera:camera) { edit in
+                var state = drawing.history
+                state.done.append(edit)
+                state.redo.removeAll()
+                save(state)
             }
         }
         .sheet(item:$patternSource,onDismiss:{ pick(nil) }) { line in

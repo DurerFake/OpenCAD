@@ -118,21 +118,21 @@ struct PatternPanel: View {
     }
 }
 
-private struct PatternPreview: View {
+struct PatternPreview: View {
     let group: [Segment]
     let copies: [Segment]
     var body: some View {
         Canvas { context,size in
             let drawing = Drawing()
-            drawing.lines = copies + group
-            let sources = Set(group.map { $0.id })
+            drawing.lines = group + copies
+            let originalCount = group.count
             drawing.fit(buildIndices:false)
             let camera = Camera()
-            for line in drawing.lines {
+            for (index,line) in drawing.lines.enumerated() {
                 var path = Path()
                 path.move(to:camera.screen(line.a,in:drawing,size:size))
                 path.addLine(to:camera.screen(line.b,in:drawing,size:size))
-                context.stroke(path,with:.color(sources.contains(line.id) ? .orange : .mint),lineWidth:2)
+                context.stroke(path,with:.color(index < originalCount ? .orange : .mint),lineWidth:2)
             }
         }
     }

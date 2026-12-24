@@ -125,7 +125,7 @@ struct PatternSelection: View {
                             guard let line = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:.array) else {
                                 message = "请选择直线、圆、圆弧、多段线或图块"; return
                             }
-                            if line.id == primary.id { message = "基准图元决定阵列起点"; return }
+                            if line.id == primary.id { message = "请保留基准图元"; return }
                             if let i = group.firstIndex(where:{ $0.id == line.id }) {
                                 group.remove(at:i)
                                 message = nil

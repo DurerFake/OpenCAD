@@ -57,6 +57,16 @@ extension Drawing {
                 hatches.contains(where:{ protected($0.layer,$0.block) }) ||
                 faces.contains(where:{ protected($0.layer,$0.block) }) { throw failure }
         }
+        if let group = edit.group {
+            let selected = Set(group.ids)
+            if lines.contains(where:{ selected.contains($0.id) && !editable($0.layer,block:$0.block) }) { throw failure }
+            for fill in importedHatches where !editable(fill.layer) {
+                if fill.original?.links.contains(where:selected.contains) == true { throw failure }
+            }
+            let references = Set(group.blocks.compactMap { $0.path?.first })
+            try checkSubtrees(Set(blocks.indices.filter { blocks[$0].parent == nil && references.contains(blocks[$0].reference) }))
+            return
+        }
         if let change = edit.attribute {
             for label in labels where label.attributeID == change.id {
                 if !editable(label.layer,block:label.block) { throw failure }

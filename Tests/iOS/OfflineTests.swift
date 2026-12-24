@@ -2115,6 +2115,83 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testMixedGroupTransformRoundTrip() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let ids: Set<UInt64> = [0x3a,0x3b,0x3f,0x40]
+            let group = d.arrayObjects(ids).values.sorted { $0.id < $1.id }
+            XCTAssertEqual(group.count,4)
+            let move = try GroupTransform.edit("MOVE @120,0",group:group,drawing:d)
+            let history = History(done:[move])
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let loaded = try await Library.shared.open(item)
+            XCTAssertEqual(loaded.history.done.count,1)
+            XCTAssertEqual(loaded.circles[0x40]?.center,.init(195,70,0))
+            XCTAssertEqual(loaded.arcs[0x3f]?.center,.init(150,60,0))
+            XCTAssertEqual(loaded.lines.first { $0.id == 0x3b }?.a,.init(150,0,0))
+            let path = try XCTUnwrap(loaded.polylines[0x3a])
+            let old = try XCTUnwrap(d.polylines[0x3a])
+            for (p,q) in zip(path.vertices,old.vertices) { XCTAssertEqual(p.point,q.point+SIMD2(120,0)) }
+            let undo = try loaded.replay(History())
+            XCTAssertEqual(undo.polylines,d.polylines)
+            XCTAssertEqual(undo.circles,d.circles)
+            XCTAssertEqual(undo.arcs,d.arcs)
+            let copy = try await Library.shared.export(item,scene:loaded,target:ext)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:file) }
+            try copy.bytes.write(to:file)
+            let reopened = try Drawing.load(file)
+            XCTAssertEqual(reopened.polylines[0x3a],path)
+            XCTAssertEqual(reopened.circles,loaded.circles)
+            XCTAssertEqual(reopened.arcs[0x3f]?.center,.init(150,60,0))
+            XCTAssertEqual(reopened.lines.first { $0.id == 0x3b }?.a,.init(150,0,0))
+            if ext == "dxf" { try storeHatchProbe(copy.bytes,"group") }
+            let rotate = try GroupTransform.edit("ROTATE 10,20 90",group:group,drawing:d)
+            let scale = try GroupTransform.edit("SCALE 10,20 2",group:group,drawing:d)
+            let turned = try d.replay(History(done:[rotate,scale]))
+            XCTAssertEqual(turned.circles[0x40]?.center,.init(-90,150,0))
+            XCTAssertEqual(turned.arcs[0x3f]?.center,.init(-70,60,0))
+            XCTAssertEqual(turned.arcs[0x3f]?.radius,36)
+            XCTAssertEqual(turned.lines.first { $0.id == 0x3b }?.a,.init(50,60,0))
+            let duplicate = try GroupTransform.edit("COPY @-20,15",group:group,drawing:d)
+            let duplicated = try d.replay(History(done:[duplicate]))
+            XCTAssertEqual(duplicated.circles.count,d.circles.count+1)
+            XCTAssertTrue(duplicated.circles.values.contains { $0.center == .init(55,85,0) })
+            XCTAssertTrue(duplicated.owners.isEmpty)
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+            for bad in ["ROTATE 0,0 360","SCALE 0","MOVE @0,0","ROTATE nan,0 45","ERASE"] {
+                XCTAssertThrowsError(try GroupTransform.edit(bad,group:group,drawing:d))
+            }
+            d.layerInfo["Walls"] = LayerInfo(rgb:0,off:false,frozen:false,locked:true)
+            XCTAssertThrowsError(try d.checkLayers(move))
+        }
+    }
+
+    func testGroupBlockAndVariableWidths() throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Nested",withExtension:"dxf"))
+        let d = try Drawing.load(url)
+        let block = d.arrayObject(d.lines[0])
+        let path = Polyline(id:Polyline.newID,layer:"0",vertices:[
+            PolyVertex(point:.init(1,2),bulge:0.5,start:1,end:3),PolyVertex(point:.init(4,6))])
+        let add = Edit(poly:PolyChange(remove:[],add:[path]))
+        let scene = try d.replay(History(done:[add]))
+        let edge = try XCTUnwrap(scene.lines.first { $0.id == path.id })
+        let group = [block,edge]
+        let move = try GroupTransform.edit("MOVE @5,-3",group:group,drawing:scene)
+        let scale = try GroupTransform.edit("SCALE 0,0 2",group:group,drawing:scene)
+        let transformed = try d.replay(History(done:[add,move,scale]))
+        let a = transformed.lines[0].a
+        XCTAssertEqual(a.x,(d.lines[0].a.x+5)*2,accuracy:1e-8)
+        XCTAssertEqual(a.y,(d.lines[0].a.y-3)*2,accuracy:1e-8)
+        XCTAssertEqual(transformed.lines[1].a,d.lines[1].a)
+        let vertex = try XCTUnwrap(transformed.polylines[path.id]?.vertices.first)
+        XCTAssertEqual(vertex.point,.init(12,-2))
+        XCTAssertEqual(vertex.bulge,0.5)
+        XCTAssertEqual(vertex.start,2)
+        XCTAssertEqual(vertex.end,6)
+    }
+
     func testMixedArrayLinkedThenDetachedRoundTrip() async throws {
         for ext in ["dxf","dwg"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))

@@ -180,7 +180,20 @@ extension Library {
         guard properties.isEmpty || ext == "dxf" else {
             throw CADFailure(reason:"图层与对象颜色写回目前仅支持部分文本 DXF，已保留本机修改。")
         }
-        for edit in scene.history.done {
+        let actions = scene.history.actions
+        let grouped = Set(actions.compactMap { $0.group }.flatMap { $0.ids })
+        let finalObjects: [UInt64:Segment] = grouped.isEmpty ? [:] : scene.arrayObjects(grouped)
+        for edit in actions {
+            if let group = edit.group {
+                for id in group.ids where !created.contains(id) && parents[id] == nil {
+                    guard let source = finalObjects[id], source.block == nil else { throw unsupported }
+                    if let path = scene.polylines[id] { shapes[id] = path }
+                    else if let curve = CurveEdit(in:scene,id:id) { curves[id] = curve }
+                    else if source.kind == "LINE" { changed[id] = source }
+                    else { throw unsupported }
+                }
+                continue
+            }
             if let attribute = edit.attribute {
                 attributes[attribute.id] = attribute
                 continue

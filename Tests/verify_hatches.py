@@ -120,4 +120,12 @@ for name, fill_count in (("dimsStudio", 0), ("dimsProfiles", 4)):
             assert dim.dxftype() == "DIMENSION"
             assert isclose(dim.get_measurement(), value)
     assert not expected
-print("ezdxf verified thirteen copies including native dimension records and anonymous blocks")
+group, _ = read("group", 0)
+original = ezdxf.readfile(Path(__file__).resolve().parents[1] / "Fixtures" / "Studio.dxf")
+assert len(group.modelspace()) == len(original.modelspace())
+assert group.entitydb["3B"].dxf.start.isclose((150, 0, 0))
+assert group.entitydb["40"].dxf.center.isclose((195, 70, 0))
+assert group.entitydb["3F"].dxf.center.isclose((150, 60, 0))
+for p, q in zip(group.entitydb["3A"], original.entitydb["3A"], strict=True):
+    assert p[0] == q[0] + 120 and tuple(p[1:]) == tuple(q[1:])
+print("ezdxf verified fourteen copies including native dimension records and anonymous blocks")

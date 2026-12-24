@@ -73,6 +73,7 @@ struct MovePanel: View {
 }
 
 enum PickMode: String {
+    case group = "点选基准图元，再框选或点选其他图元"
     case curve = "点选独立的圆或圆弧"
     case properties = "点选直线、圆、圆弧或多段线"
     case dimension = "点选要标注的直线、圆或圆弧"
@@ -88,7 +89,7 @@ extension Camera {
             let line = d.lines[index]
             guard d.visible(line.layer,block:line.block,hidden:hidden), line.a.z == line.b.z else { continue }
             switch mode {
-            case .array: guard d.supportsArray(d.arrayObject(line)) else { continue }
+            case .array,.group: guard d.supportsArray(d.arrayObject(line)) else { continue }
             case .dimension where line.kind == "LINE": guard line.block == nil else { continue }
             case .curve,.dimension:
                 guard line.block == nil, line.kind == "CIRCLE" || line.kind == "ARC",
@@ -107,6 +108,6 @@ extension Camera {
             let delta = hypot(a.x+t*dx-point.x,a.y+t*dy-point.y)
             if delta < distance { best = line; distance = delta }
         }
-        return mode == .array ? best.map { d.arrayObject($0) } : best
+        return mode == .array || mode == .group ? best.map { d.arrayObject($0) } : best
     }
 }

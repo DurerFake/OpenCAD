@@ -1,0 +1,116 @@
+import SwiftUI
+
+struct GroupPanel: View {
+    let drawing: Drawing
+    let hidden: Set<String>
+    let camera: Camera
+    let commit: (Edit) -> Void
+    @State private var group: [Segment]
+    @State private var selecting = false
+    @State private var tool = LineTool.move
+    @State private var dx = ""
+    @State private var dy = "0"
+    @State private var x: String
+    @State private var y: String
+    @State private var degrees = "90"
+    @State private var factor = "2"
+    @State private var typed = false
+    @State private var input = ""
+    @Environment(\.dismiss) private var dismiss
+
+    init(source: Segment,drawing: Drawing,hidden: Set<String>,camera: Camera,commit: @escaping (Edit) -> Void) {
+        self.drawing = drawing
+        self.hidden = hidden
+        self.camera = camera
+        self.commit = commit
+        _group = State(initialValue:[source])
+        let p = drawing.arrayAnchor(source)
+        _x = State(initialValue:String(p.x))
+        _y = State(initialValue:String(p.y))
+    }
+
+    private var command: String {
+        if typed { return input }
+        switch tool {
+        case .rotate: return "ROTATE \(x),\(y) \(degrees)"
+        case .scale: return "SCALE \(x),\(y) \(factor)"
+        default: return "\(tool.rawValue) @\(dx),\(dy)"
+        }
+    }
+
+    private func preview() throws -> (Edit,[Segment],[Segment]) {
+        let edit = try GroupTransform.edit(command,group:group,drawing:drawing)
+        let before = drawing.arrayEdges(group).filter { $0.kind != "LOCAL_DIMENSION" }
+        if let change = edit.group {
+            let after = try before.map { edge in
+                Segment(id:0,layer:edge.layer,kind:edge.kind,a:try change.point(edge.a),b:try change.point(edge.b))
+            }
+            return (edit,before,after)
+        }
+        guard let pattern = edit.pattern else { throw GroupTransform.invalid }
+        let copy = try pattern.geometry(of:group,in:drawing,limit:1000000-drawing.lines.count)
+        return (edit,before,copy.lines)
+    }
+
+    private func field(_ title: String,_ value: Binding<String>) -> some View {
+        HStack {
+            Text(title)
+            TextField(title,text:value).multilineTextAlignment(.trailing).keyboardType(.numbersAndPunctuation)
+        }
+    }
+
+    private var parameters: some View {
+        Section("变换参数") {
+            Picker("方式",selection:$typed) {
+                Text("编辑面板").tag(false)
+                Text("命令行").tag(true)
+            }.pickerStyle(.segmented)
+            if typed {
+                TextField("MOVE @10,5",text:$input).autocorrectionDisabled().textInputAutocapitalization(.characters)
+                Text("MOVE @10,5 · COPY @20,0\nROTATE 0,0 90 · SCALE 5,5 2").font(.caption.monospaced())
+                Text("旋转和缩放省略基点坐标时使用基准图元的锚点。").font(.caption)
+            } else {
+                Picker("操作",selection:$tool) {
+                    ForEach([LineTool.move,.copy,.rotate,.scale],id:\.self) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented)
+                if tool == .rotate || tool == .scale {
+                    field("基点 X",$x)
+                    field("基点 Y",$y)
+                    if tool == .rotate { field("逆时针角度",$degrees) }
+                    else { field("比例",$factor) }
+                } else {
+                    field("X 位移",$dx)
+                    field("Y 位移",$dy)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("同一标高的二维对象") {
+                    Button { selecting = true } label: {
+                        Label("点选或框选 · 已选 \(group.count) 个",systemImage:"rectangle.dashed")
+                    }
+                    Text("支持直线、圆、圆弧、多段线和顶层图块。复制只生成独立几何与图块实例，不复制本地尺寸或外部填充关联。").font(.caption)
+                }
+                parameters
+                switch Result(catching:preview) {
+                case .success(let result):
+                    Section("线框预览 · 橙色为原位置，绿色为结果") {
+                        PatternPreview(group:result.1,copies:result.2).frame(height:190)
+                        Button("确认变换并保存到本机") { commit(result.0); dismiss() }
+                    }
+                case .failure(let error):
+                    Text(error.localizedDescription).foregroundStyle(.orange)
+                }
+            }
+            .navigationTitle("多选变换").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("取消") { dismiss() } }
+            .fullScreenCover(isPresented:$selecting) {
+                PatternSelection(drawing:drawing,hidden:hidden,primary:group[0],camera:camera,group:group) { group = $0 }
+            }
+        }
+    }
+}
