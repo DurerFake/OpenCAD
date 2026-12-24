@@ -2243,6 +2243,70 @@ final class OfflineTests: XCTestCase {
         XCTAssertNil(check.polylines[second.id])
     }
 
+    func testAnalyticCutChoices() throws {
+        let d = Drawing()
+        func edge(_ id: UInt64,_ kind: String,_ x: Double,_ y: Double,_ u: Double,_ v: Double) -> Segment {
+            Segment(id:id,layer:"A",kind:kind,a:.init(x,y,0),b:.init(u,v,0))
+        }
+        let circle = edge(1,"CIRCLE",5,0,0,5)
+        let line = edge(2,"LINE",-10,0,10,0)
+        d.circles[1] = CADCircle(center:.zero,radius:5)
+        d.lines = [circle,line]
+        let split = CurveCut(first:2,second:1,tool:.trim,choice:2,extra:3)
+        try split.apply(to:d)
+        XCTAssertEqual(d.lines[1].b.x,-5,accuracy:1e-10)
+        XCTAssertEqual(d.lines[2].a.x,5,accuracy:1e-10)
+        XCTAssertEqual(d.lines[2].id,3)
+        let tangent = edge(4,"LINE",-10,5,10,5)
+        XCTAssertThrowsError(try CurveCut.options(circle,tangent,in:d,tool:.trim))
+        let short = edge(5,"LINE",-12,0,-9,0)
+        let extensionChoices = try CurveCut.options(short,circle,in:d,tool:.extendLine)
+        XCTAssertEqual(extensionChoices.count,1)
+        XCTAssertEqual(extensionChoices[0].pieces[0].b.x,-5,accuracy:1e-10)
+        let other = edge(6,"CIRCLE",11,0,6,5)
+        d.circles[6] = CADCircle(center:.init(6,0,0),radius:5)
+        let halves = try CurveCut.options(circle,other,in:d,tool:.trim)
+        XCTAssertEqual(halves[0].pieces[0].a.x,3,accuracy:1e-10)
+        XCTAssertEqual(halves[0].pieces[0].a.y,4,accuracy:1e-10)
+        d.circles[6] = CADCircle(center:.init(6,0,1),radius:5)
+        XCTAssertThrowsError(try CurveCut.options(circle,other,in:d,tool:.trim))
+        let arc = edge(7,"ARC",0,-5,5,0)
+        d.arcs[7] = try CADArc(center:.zero,radius:5,start:-Double.pi/2,end:0)
+        let boundary = edge(8,"LINE",0,1,0,8)
+        let choices = try CurveCut.options(arc,boundary,in:d,tool:.extendLine)
+        XCTAssertEqual(choices.count,2)
+        let extended = try XCTUnwrap(choices[1].pieces[0].arc)
+        XCTAssertEqual(extended.sweep,Double.pi,accuracy:1e-10)
+        XCTAssertThrowsError(try CurveCut.options(short,arc,in:d,tool:.trim))
+    }
+
+    func testCircleCutRoundTrip() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let line = Edit(create:try Primitive("LINE 65,70 85,70",layer:"Walls"))
+            let trim = Edit(cut:CurveCut(first:0x40,second:line.id,tool:.trim,choice:0,extra:nil))
+            let history = History(done:[line,trim])
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let loaded = try await Library.shared.open(item)
+            XCTAssertNil(loaded.circles[0x40])
+            let arc = try XCTUnwrap(loaded.arcs[0x40])
+            XCTAssertEqual(arc.sweep,Double.pi,accuracy:1e-10)
+            XCTAssertEqual(arc.start,0,accuracy:1e-10)
+            let undo = try loaded.replay(History(done:[line]))
+            XCTAssertEqual(undo.circles,d.circles)
+            let copy = try await Library.shared.export(item,scene:loaded,target:ext)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:file) }
+            try copy.bytes.write(to:file)
+            let reopened = try Drawing.load(file)
+            XCTAssertEqual(reopened.arcs[0x40],arc)
+            XCTAssertNil(reopened.circles[0x40])
+            if ext == "dxf" { try storeHatchProbe(copy.bytes,"trimmed") }
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
     func testMixedGroupTransformRoundTrip() async throws {
         for ext in ["dxf","dwg"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))

@@ -19,7 +19,7 @@ struct CADCopy: FileDocument {
 }
 
 enum DXFPatch {
-    // Patch only existing numeric geometry fields. Never rewrite opaque
+    // Patch numeric geometry or convert a plain circle into an arc. Never rewrite opaque
     // records, encodings, object references, or section boundaries.
     static func update(_ input: Data, lines: [UInt64:Segment], curves: [UInt64:CurveEdit] = [:]) throws -> Data {
         let failure = CADFailure(reason:"无法确认 DXF 记录的完整性，未生成副本。")
@@ -43,11 +43,23 @@ enum DXFPatch {
         var matches = Set<UInt64>()
         var entity: [Int:Range<Int>] = [:]
         var edits: [(Range<Int>,String)] = []
-        func flush() throws {
+        var typeRange: Range<Int>?
+        var tags = [Int]()
+        var classes = [String]()
+        func flush(_ end: Int) throws {
             guard active, let h = entity[5], let id = UInt64(token(h),radix:16) else { return }
             var values: [(Int,Double)]
             if let line = lines[id], record == "LINE" {
                 values = [(10,line.a.x),(20,line.a.y),(11,line.b.x),(21,line.b.y)]
+            } else if let c = curves[id], record == "CIRCLE", let angles = c.angles {
+                guard !protected, let typeRange, classes == ["AcDbEntity","AcDbCircle"],
+                      tags == [5,330,100,8,100,10,20,30,40], angles.x.isFinite, angles.y.isFinite,
+                      end > input.startIndex+1, input[end-1] == 10 else { throw failure }
+                let nl = input[end-2] == 13 ? "\r\n" : "\n"
+                let fields = ["100","AcDbArc"," 50",String(angles.x*180 / .pi)," 51",String(angles.y*180 / .pi)]
+                edits.append((typeRange,"ARC"))
+                edits.append((end..<end,fields.joined(separator:nl)+nl))
+                values = [(10,c.center.x),(20,c.center.y),(40,c.radius)]
             } else if let c = curves[id], record == (c.angles == nil ? "CIRCLE" : "ARC") {
                 guard !protected else { throw failure }
                 values = [(10,c.center.x),(20,c.center.y),(40,c.radius)]
@@ -62,8 +74,15 @@ enum DXFPatch {
         }
         while let raw = field() {
             guard let group = Int(token(raw)), let value = field() else { throw failure }
+            if active && record == "CIRCLE" && group != 0 && tags.count < 10 {
+                tags.append(group)
+                if group == 100 { classes.append(token(value)) }
+            }
             if group == 0 {
-                try flush()
+                try flush(raw.lowerBound)
+                typeRange = value
+                tags.removeAll(keepingCapacity:true)
+                classes.removeAll(keepingCapacity:true)
                 entity.removeAll(keepingCapacity:true)
                 let kind = token(value)
                 section = kind == "SECTION"
@@ -74,7 +93,7 @@ enum DXFPatch {
             } else if section && group == 2 {
                 inModel = token(value) == "ENTITIES"
                 section = false
-            } else if !curves.isEmpty && ((320...369).contains(group) || group == 1005) {
+            } else if !curves.isEmpty && ((320...369).contains(group) || (390...399).contains(group) || [480,481,1005].contains(group)) {
                 if let ref = UInt64(token(value),radix:16), curves[ref] != nil { throw failure }
             } else if active && (group == 102 || group == 1001 || group == 67) {
                 protected = true
@@ -82,7 +101,7 @@ enum DXFPatch {
                 guard entity.updateValue(value,forKey:group) == nil else { throw failure }
             }
         }
-        try flush()
+        try flush(input.endIndex)
         guard matches == Set(lines.keys).union(curves.keys) else { throw failure }
         var output = Data()
         var cursor = input.startIndex
@@ -317,6 +336,16 @@ extension Library {
                 copy(id,from:edit.id)
                 continue
             }
+            if let cut = edit.cut {
+                let id = cut.first
+                if let extra = cut.extra { copy(extra,from:id) }
+                if !gone.contains(id) && !created.contains(id) && parents[id] == nil {
+                    if let curve = CurveEdit(in:scene,id:id) { curves[id] = curve }
+                    else if let line = scene.lines.first(where:{ $0.id == id && $0.kind == "LINE" }) { changed[id] = line }
+                    else { throw unsupported }
+                }
+                continue
+            }
             if let pair = edit.pair {
                 let affected = pair.tool.corner ? [pair.first,pair.second] : [pair.first]
                 for id in affected where !gone.contains(id) && !created.contains(id) && parents[id] == nil {
@@ -357,9 +386,11 @@ extension Library {
         var dimensions = DXFDimensions()
         let patched: Data
         var handles = [UInt64:UInt64]()
+        let converted = curves.filter { scene.baseCircles[$0.key] != nil && $0.value.angles != nil }
+        if !converted.isEmpty && (!scene.omissions.isEmpty || scene.invisibleCount != 0) { throw unsupported }
         if ext == "dwg" {
-            guard scene.omissions.isEmpty, additions.count + shapes.count + dwgTransforms.count + attributes.count <= 10000 else {
-                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元与更改的多段线、图块引用、属性和块内直线合计不超过 10,000 个。")
+            guard scene.omissions.isEmpty, converted.count + additions.count + shapes.count + dwgTransforms.count + attributes.count <= 10000 else {
+                throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元、修剪的整圆与更改的多段线、图块引用、属性和块内直线合计不超过 10,000 个。")
             }
             var buffers = [UnsafeMutablePointer<OCVertexData>]()
             defer { for buffer in buffers { buffer.deallocate() } }
@@ -418,6 +449,19 @@ extension Library {
                 entry.value = UnsafePointer(text)
                 entries.append(entry)
             }
+            var updates = curves
+            for (id,arc) in converted {
+                let geometry = arc.native
+                var entry = OCAddition()
+                entry.kind = 7
+                entry.target = id
+                entry.a = geometry.center
+                entry.radius = geometry.radius
+                entry.start = geometry.start
+                entry.end = geometry.end
+                entries.append(entry)
+                updates[id] = nil
+            }
             entries.sort { $0.target < $1.target }
             for line in additions {
                 guard line.rgb == nil, !line.layer.utf8.contains(0),
@@ -452,7 +496,7 @@ extension Library {
             }
             var first: UInt32 = 0
             let shared = changed.isEmpty && curves.isEmpty && entries.isEmpty ? original :
-                try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:curves,
+                try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:updates,
                                               additions:entries,first:&first)
             for (index,line) in additions.enumerated() {
                 handles[line.id] = UInt64(first) + UInt64(index)

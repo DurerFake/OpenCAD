@@ -235,7 +235,7 @@ struct Viewer: View {
             } else {
             if let picking {
                 Button("取消选线") { pick(nil) }
-                Text(picking == .pair && firstLine != nil ? "选第二条线" : picking.rawValue).font(.caption)
+                Text(picking == .pair && firstLine != nil ? "选边界直线、圆或圆弧" : picking.rawValue).font(.caption)
             } else {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
@@ -376,7 +376,7 @@ struct Viewer: View {
                             patternSource = drawing.arrayObjects([source])[source]
                         } else if picking != .pair { selected = picked }
                         else if firstLine == nil { firstLine = picked }
-                        else if firstLine?.id == picked.id { failure = "请选择另一条直线" }
+                        else if firstLine?.id == picked.id { failure = "请选择不同的边界图元" }
                         else { secondLine = picked }
                         return
                     }
@@ -459,7 +459,7 @@ struct Viewer: View {
         }
         .sheet(item:$secondLine,onDismiss:{ pick(nil) }) { line in
             if let firstLine {
-                PairPanel(first:firstLine,second:line) { edit in
+                PairPanel(first:firstLine,second:line,drawing:drawing) { edit in
                     var state = drawing.history
                     state.done.append(edit)
                     state.redo.removeAll()

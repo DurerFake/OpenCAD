@@ -35,6 +35,19 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-circle-cut")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var source = (Circle)before.Entities.Single(e => e.Handle == 0x40);
+    var cut = (Arc)after.Entities.Single(e => e.Handle == 0x40);
+    if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
+        source.Layer.Name != cut.Layer.Name || !source.Center.Equals(cut.Center) ||
+        source.Radius != cut.Radius || cut.StartAngle != 0 || cut.EndAngle != Math.PI)
+        throw new InvalidDataException("Incorrect trimmed DWG circle");
+    Console.WriteLine("ACadSharp verified circle cut and ordered DWG handles");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-erase")
 {
     var before = DwgReader.Read(args[1]);

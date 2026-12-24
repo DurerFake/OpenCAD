@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PairPanel: View {
     let first, second: Segment
+    let drawing: Drawing
     let commit: (Edit) -> Void
     @State private var operation = PairTool.trim
     @State private var startA = false
@@ -18,6 +19,13 @@ struct PairPanel: View {
         return (edit,lines)
     }
     var body: some View {
+        if first.kind == "LINE" && second.kind == "LINE" {
+            linePanel
+        } else {
+            CurveCutPanel(first:first,second:second,drawing:drawing,commit:commit)
+        }
+    }
+    private var linePanel: some View {
         NavigationStack {
             Form {
                 Picker("操作",selection:$operation) {

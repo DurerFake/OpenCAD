@@ -78,7 +78,7 @@ enum PickMode: String {
     case properties = "点选直线、圆、圆弧或多段线"
     case dimension = "点选要标注的直线、圆或圆弧"
     case hatch = "点选闭合多段线"
-    case line = "选择直线", pair = "选第一条线", block = "点选图块边线", array = "选阵列源或成员", poly = "点选多段线"
+    case line = "选择直线", pair = "先选要修改的直线、圆或圆弧", block = "点选图块边线", array = "选阵列源或成员", poly = "点选多段线"
 }
 extension Camera {
     func pickLine(_ point: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>, mode: PickMode = .line) -> Segment? {
@@ -91,7 +91,8 @@ extension Camera {
             switch mode {
             case .array,.group: guard d.supportsArray(d.arrayObject(line)) else { continue }
             case .dimension where line.kind == "LINE": guard line.block == nil else { continue }
-            case .curve,.dimension:
+            case .pair where line.kind == "LINE": guard line.block == nil else { continue }
+            case .curve,.dimension,.pair:
                 guard line.block == nil, line.kind == "CIRCLE" || line.kind == "ARC",
                       d.circles[line.id] != nil || d.arcs[line.id] != nil else { continue }
             case .properties: guard d.supportsProperties(line), d.owners[line.id] == nil else { continue }

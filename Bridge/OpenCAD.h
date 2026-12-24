@@ -13,7 +13,7 @@ typedef struct { double x,y,bulge,start,end; } OCVertexData;
 typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC
     // New INSERT uses parent for the source reference, a.xy for insertion,
     // b.xy and start/end for X and Y basis vectors.
     // Shared LINE and existing INSERT use parent for the referenced definition, a.xy for local

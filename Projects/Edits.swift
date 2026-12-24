@@ -55,6 +55,7 @@ struct Edit: Codable {
         y = 0
     }
     var primitive: Primitive?
+    var cut: CurveCut?
     var pair: LinePair?
     var tool: LineTool?
     var duplicate: UInt64?
@@ -92,6 +93,12 @@ struct Edit: Codable {
     init(source: UInt64, pattern: LinePattern) {
         id = source
         self.pattern = pattern
+        x = 0
+        y = 0
+    }
+    init(cut: CurveCut) {
+        self.cut = cut
+        id = cut.first
         x = 0
         y = 0
     }
@@ -146,7 +153,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard removal == nil, group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard cut == nil, removal == nil, group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -234,7 +241,9 @@ extension Drawing {
         d.warning = warning
         var pending = [BlockEdit]()
         for edit in next.actions {
-            if let removal = edit.removal {
+            if let cut = edit.cut {
+                try cut.apply(to:d)
+            } else if let removal = edit.removal {
                 try d.erase(removal)
             } else if let group = edit.group {
                 try group.apply(to:d)

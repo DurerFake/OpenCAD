@@ -13,7 +13,7 @@ private extension CircularFeature {
     }
 }
 
-/// Finite model-space intersections only. A projected crossing of objects at
+/// Model-space intersections, finite by default. A projected crossing of objects at
 /// different elevations cannot serve as a measured point.
 enum SnapGeometry {
     case segment(SIMD3<Double>,SIMD3<Double>)
@@ -21,7 +21,7 @@ enum SnapGeometry {
 
     private static func planar(_ p: SIMD3<Double>) -> SIMD2<Double> { .init(p.x,p.y) }
 
-    func intersections(with other: SnapGeometry, emit: (SIMD3<Double>) -> Void) {
+    func intersections(with other: SnapGeometry, unboundedLine: Bool = false, emit: (SIMD3<Double>) -> Void) {
         switch (self,other) {
         case let (.segment(a,b),.segment(c,d)):
             func point(_ p: SIMD3<Double>) -> OCPoint { .init(x:p.x,y:p.y,z:p.z) }
@@ -48,7 +48,7 @@ enum SnapGeometry {
             let distance = abs(offset.x*direction.y-offset.y*direction.x)
             guard distance <= c.radius else { return }
             let gap = sqrt(c.radius-distance)*sqrt(c.radius+distance)
-            for step in [along-gap,along+gap] where step >= 0 && step <= length {
+            for step in [along-gap,along+gap] where unboundedLine || (step >= 0 && step <= length) {
                 let p = a+(b-a)*(step/length)
                 if c.includes(p) { emit(p) }
                 if gap == 0 { break }

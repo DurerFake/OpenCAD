@@ -526,6 +526,31 @@ static int finish_entity(uint8_t *record,const uint8_t *old,Dwg_Object *o,size_t
     return 1;
 }
 
+// Keep the original handle, common entity fields and handle stream.
+static int trim_circle(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
+    if(o->fixedtype!=DWG_TYPE_CIRCLE || !o->tio.entity || o->bitsize>o->size*8 ||
+       o->bitsize!=o->hdlpos || 10+o->common_size>=o->bitsize || bits(old,0,10)!=0x112) return 0;
+    Dwg_Object_Entity *e=o->tio.entity;
+    const Dwg_Entity_CIRCLE *c=e->tio.CIRCLE;
+    if(!c || e->entmode!=2 || e->num_reactors || e->num_eed ||
+       (e->xdicobjhandle && e->xdicobjhandle->absolute_ref) || c->thickness ||
+       c->extrusion.x || c->extrusion.y || c->extrusion.z!=1 || c->center.z!=a->a.z ||
+       !isfinite(a->a.x) || !isfinite(a->a.y) || !isfinite(a->a.z) ||
+       !isfinite(a->radius) || !(a->radius>0) || a->start==a->end ||
+       !(a->start>=0 && a->start<2*acos(-1.) && a->end>=0 && a->end<2*acos(-1.))) return 0;
+    uint8_t *p=record+2;
+    put(p,0,10,0x111);
+    size_t pos=10+o->common_size;
+    emit_bd(p,&pos,a->a.x);
+    emit_bd(p,&pos,a->a.y);
+    emit_bd(p,&pos,a->a.z);
+    emit_bd(p,&pos,a->radius);
+    emit(p,&pos,2,3);
+    emit_bd(p,&pos,a->start);
+    emit_bd(p,&pos,a->end);
+    return finish_entity(record,old,o,pos);
+}
+
 // Replace only the R2000 ATTRIB text field. Derive its location from the
 // data flags and check the encoded value before moving the remaining bits.
 static int replace_attribute(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
@@ -808,7 +833,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     size_t path_count=0,vertex_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || (added[i].kind<3 || added[i].kind>6) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind<3 || added[i].kind>7) || (i && added[i-1].target>=added[i].target)) return 1;
             path_count++;
         }
         if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
@@ -995,7 +1020,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(!redirect_insert(candidate+pos,&local,clone->definition,seed)) goto done;
         } else if(shape){
             if(curve || line) goto done;
-            if(shape->kind==6){
+            if(shape->kind==7){
+                if(!records[i].model || !trim_circle(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
+            } else if(shape->kind==6){
                 if(!replace_attribute(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
             } else if(shape->kind==5){
                 if(records[i].model || !patch_member(candidate+pos,record_size,d,&local,shape,&growth)) goto done;

@@ -150,4 +150,9 @@ assert new_line.dxf.start.isclose((55, 10, 0)) and new_line.dxf.end.isclose((55,
 joined, _ = read("joined", 0)
 merged, = [e for e in joined.modelspace().query("LWPOLYLINE") if e.dxf.handle != "3A"]
 assert list(merged.get_points("xyb")) == [(200, 0, 0.5), (210, 0, 0), (210, 10, 0), (225, 15, 0), (230, 15, 0)]
-print("ezdxf verified seventeen copies including native dimension records and anonymous blocks")
+trimmed, _ = read("trimmed", 0)
+arc = trimmed.entitydb["40"]
+assert arc.dxftype() == "ARC" and arc.dxf.layer == "Symbols"
+assert arc.dxf.center.isclose((75, 70, 0)) and arc.dxf.radius == 6
+assert arc.dxf.start_angle == 0 and arc.dxf.end_angle == 180
+print("ezdxf verified eighteen copies including native dimension records and anonymous blocks")

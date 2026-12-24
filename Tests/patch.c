@@ -35,6 +35,22 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--circle-cut")){
+        size_t n,length=0;
+        uint32_t seed=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        OCAddition edit={.kind=7,.target=0x40,.a={75,70,0},.radius=6};
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length));
+        edit.end=acos(-1.);
+        edit.target=0x3f;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length));
+        edit.target=0x40;
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        free(input); free(output);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--erase")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
