@@ -87,8 +87,11 @@ enum DXFErase {
                 if kind == "ACAD_PROXY_ENTITY" || kind == "ACAD_PROXY_OBJECT" { throw invalid }
                 continue
             }
-            if kind == "SECTION" && code == 2 {
-                guard section.isEmpty else { throw invalid }
+            if kind == "SECTION" {
+                // Only the first pair names the section. HEADER variables
+                // such as $DIMSTYLE and $FINGERPRINTGUID also use code 2.
+                guard code == 2, section.isEmpty, !value.isEmpty else { throw invalid }
+                kind = ""
                 section = value
                 if value == "ENTITIES" {
                     guard !modelSection else { throw invalid }
