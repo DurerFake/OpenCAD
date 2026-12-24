@@ -155,4 +155,15 @@ arc = trimmed.entitydb["40"]
 assert arc.dxftype() == "ARC" and arc.dxf.layer == "Symbols"
 assert arc.dxf.center.isclose((75, 70, 0)) and arc.dxf.radius == 6
 assert arc.dxf.start_angle == 0 and arc.dxf.end_angle == 180
-print("ezdxf verified eighteen copies including native dimension records and anonymous blocks")
+offset, _ = read("offset", 0)
+paths = list(offset.modelspace().query("LWPOLYLINE"))
+assert len(paths) == 3 and all(p.closed and p.dxf.layer == "Walls" for p in paths)
+assert list(offset.entitydb["3A"].get_points("xy")) == list(original.entitydb["3A"].get_points("xy"))
+inner, = [p for p in paths if p.dxf.handle != "3A" and len(p) == 4]
+outer, = [p for p in paths if len(p) == 8]
+assert list(inner.get_points("xy")) == [(5, 5), (175, 5), (175, 95), (5, 95)]
+assert list(outer.get_points("xy")) == [(0, -3), (180, -3), (183, 0), (183, 100),
+                                       (180, 103), (0, 103), (-3, 100), (-3, 0)]
+for i, (bulge,) in enumerate(outer.get_points("b")):
+    assert isclose(bulge, 2**0.5 - 1 if i % 2 else 0)
+print("ezdxf verified nineteen copies including native dimension records and anonymous blocks")

@@ -148,6 +148,17 @@ struct PolyPanel: View {
                 vertexSection
                 if let error { Text(error).foregroundStyle(.orange) }
                 Section("路径") {
+                    if shape != source || !merged.isEmpty {
+                        Text("添加偏移副本时会一并保存当前路径的修改。").font(.footnote)
+                    }
+                    NavigationLink("偏移副本") {
+                        PolylineOffsetPanel(source:shape) { copy in
+                            if shape == source && merged.isEmpty {
+                                commit(PolyChange(remove:[],add:[copy]))
+                                dismiss()
+                            } else { finish([shape,copy]) }
+                        }
+                    }.disabled(!input.isEmpty)
                     Button(shape.closed ? "打开多段线" : "闭合多段线") {
                         update { $0.closed.toggle(); return index }
                     }

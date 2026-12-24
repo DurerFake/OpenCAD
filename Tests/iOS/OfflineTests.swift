@@ -654,6 +654,62 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:item.url),original)
     }
 
+    func testOffsetPreservesArcWidthsAndDirection() throws {
+        var path = try Polyline.parse("PLINE 0,0 20,0,1 20,10 0,10,1 C",layer:"Walls")
+        path.vertices[1].start = 2
+        path.vertices[1].end = 3
+        path.rgb = 0x889922
+        path.z = 47
+        let copy = try path.offset(command:"offset 2")
+        XCTAssertEqual(copy.vertices.map { $0.point },[SIMD2(0,2),SIMD2(20,2),SIMD2(20,8),SIMD2(0,8)])
+        XCTAssertEqual(copy.vertices[1].start,2)
+        XCTAssertEqual(copy.vertices[1].end,3)
+        XCTAssertEqual(copy.vertices[1].bulge,1)
+        XCTAssertEqual(copy.rgb,path.rgb)
+        XCTAssertEqual(copy.z,path.z)
+        XCTAssertNotEqual(copy.id,path.id)
+        path.reverse()
+        var reverse = try path.offset(command:"OFFSET -2 ROUND")
+        reverse.reverse()
+        XCTAssertEqual(reverse.vertices,copy.vertices)
+        for invalid in ["OFFSET","OFFSET 0","OFFSET nan","OFFSET -5","OFFSET 2 EXTRA","COPY 2"] {
+            XCTAssertThrowsError(try path.offset(command:invalid))
+        }
+    }
+
+    func testOffsetPolylineCopiesRoundTrip() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let original = try XCTUnwrap(d.polylines[0x3a])
+            let inner = try original.offset(command:"OFFSET 5")
+            let outer = try original.offset(command:"OFFSET -3 ROUND")
+            XCTAssertEqual(inner.vertices[0].point,.init(5,5))
+            XCTAssertEqual(outer.vertices.count,8)
+            XCTAssertEqual(outer.vertices[1].bulge,tan(Double.pi/8),accuracy:1e-12)
+            let edits = [inner,outer].map { Edit(poly:PolyChange(remove:[],add:[$0])) }
+            let history = History(done:edits)
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let loaded = try await Library.shared.open(item)
+            XCTAssertEqual(loaded.polylines[outer.id],outer)
+            let undo = try loaded.replay(History(done:[edits[0]]))
+            XCTAssertNil(undo.polylines[outer.id])
+            XCTAssertEqual(undo.polylines[inner.id],inner)
+            let copy = try await Library.shared.export(item,scene:loaded,target:ext)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:file) }
+            try copy.bytes.write(to:file)
+            let check = try Drawing.load(file)
+            XCTAssertEqual(check.polylines[0x3a],original)
+            XCTAssertEqual(check.polylines.count,d.polylines.count+2)
+            for p in [inner,outer] {
+                XCTAssertTrue(check.polylines.values.contains { $0.vertices == p.vertices && $0.closed && $0.layer == p.layer })
+            }
+            if ext == "dxf" { try storeHatchProbe(copy.bytes,"offset") }
+            XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        }
+    }
+
     func testR2000PolylineRoundTrip() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let (item,d) = try await Library.shared.importFile(url)

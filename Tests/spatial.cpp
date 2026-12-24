@@ -1,4 +1,5 @@
 #include "OpenCAD.h"
+#undef NDEBUG
 #include <cassert>
 #include <cmath>
 #include <cstdio>

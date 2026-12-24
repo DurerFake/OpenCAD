@@ -10,6 +10,9 @@ typedef struct { uint64_t handle; OCPoint center; double radius, start, end; int
 int oc_patch_geometry(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *lines,
                       size_t count, const OCCurveUpdate *curves, size_t curve_count);
 typedef struct { double x,y,bulge,start,end; } OCVertexData;
+// Signed left offset. Returns vertex count or zero, never edits the input.
+size_t oc_offset_polyline(const OCVertexData *input,size_t count,int closed,double distance,
+                          int round_join,OCVertexData *output,size_t capacity);
 typedef struct {
     const char *layer;
     uint64_t parent;
