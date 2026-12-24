@@ -50,8 +50,10 @@ extension Camera {
         for label in d.labels where d.visible(label.layer,block:label.block,hidden:hidden) {
             let span = label.textSpan
             let width = span.x * label.height
-            let along = SIMD3(cos(label.angle),sin(label.angle),0)*width
-            let up = SIMD3(-sin(label.angle),cos(label.angle),0)*(span.y * label.height)
+            let height = span.y * label.height
+            let c = cos(label.angle), s = sin(label.angle)
+            let along = SIMD3<Double>(c * width,s * width,0)
+            let up = SIMD3<Double>(-s * height,c * height,0)
             let n = (1...9).contains(label.attachment) ? label.attachment-1 : 6
             let origin = label.position - along*(Double(n%3)/2) - up*(1-Double(n/3)/2)
             include(origin)
