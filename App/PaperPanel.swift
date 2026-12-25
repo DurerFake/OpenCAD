@@ -61,6 +61,13 @@ struct PaperPanel: View {
                             }
                         }
                 }.id(layout.id)
+                if !page.fontReport.isEmpty {
+                    Menu("布局字体与替代显示") {
+                        ForEach(page.fontReport) { row in
+                            Text("\(row.style.name) · SHX \(row.drawn) 条 · 系统字体 \(row.total-row.drawn) 条")
+                        }
+                    }
+                }
                 if !page.omissions.isEmpty || page.warning != 0 {
                     Menu {
                         if page.warning != 0 { Text("读取警告 \(page.warning)") }

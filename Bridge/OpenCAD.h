@@ -62,6 +62,9 @@ typedef struct {
     OCPoint across,up;
     double length;
     int proportional,baseline;
+    uint64_t style;
+    const void *styleName,*fontFile,*bigFont;
+    int vertical;
 } OCTextFrame;
 typedef void (*OCTextVisitor)(void*, uint64_t, const char*, const void*, int,
                               OCPoint, double, double, unsigned attachment, const void *attributeTag, int codepage, int independentText, double boxWidth,OCTextFrame frame);

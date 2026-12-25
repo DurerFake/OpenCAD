@@ -45,6 +45,7 @@ struct Home: View {
                 }
                 if search.isEmpty {
                     Section("离线示例") {
+                        sample("Stroke","dwg","SHX 笔画与缺字替代","textformat")
                         sample("Alignment","dwg","文字对齐与镜像","text.aligncenter")
                         sample("Notes","dwg","多行文字与图纸说明","text.alignleft")
                         sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
@@ -599,10 +600,17 @@ struct Viewer: View {
             NavigationStack {
                 List {
                     Section("模型空间 · 图纸预览") {
-                        Text("文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
+                        Text("未匹配 SHX 的文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
                         Text("原图尺寸按保存的标注图形显示，不随本地改动重算。新增尺寸会随源直线、圆或圆弧更新。")
                         Text("支持同格式原样副本、部分文本 DXF 编辑以及 AC1015 DWG 的部分直线、圆和圆弧写回。DWG 缩略图和范围缓存保留原值，重开后请使用全图。部分填充支持同格式导出。批注仅留在本机。")
                         if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)，以下统计可能不完整。").foregroundStyle(.orange) }
+                    }
+                    if query.isEmpty && !drawing.labels.isEmpty {
+                        Section("文字样式") {
+                            NavigationLink("字体与替代显示") {
+                                FontReport(item:item,drawing:$drawing)
+                            }.disabled(saving)
+                        }
                     }
                     if query.isEmpty && drawing.labels.contains(where:{ $0.attributeTag != nil }) {
                         Section("图块属性") {

@@ -63,6 +63,7 @@ actor Library {
     func open(_ item: Project) throws -> Drawing {
         try connect()
         let source = try Drawing.load(item.url)
+        loadFonts(item,source:source)
         var s: OpaquePointer?
         defer { sqlite3_finalize(s) }
         guard sqlite3_prepare_v2(db,"SELECT payload FROM edits WHERE id=?",-1,&s,nil) == SQLITE_OK,

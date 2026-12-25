@@ -186,11 +186,12 @@ extension Library {
                 var copy = CADLabel(position:.init(pos.x,pos.y,0),layer:label.layer,text:label.text,
                                     height:height,angle:label.angle+vp.angle,attachment:label.attachment,
                                     rgb:label.rgb ?? model.layerInfo[label.layer]?.rgb,attributeTag:label.attributeTag,
-                                    mtextWidth:label.mtextWidth.map { $0*vp.scale },frame:label.frame?.rotated(vp.angle,scale:vp.scale))
+                                    mtextWidth:label.mtextWidth.map { $0*vp.scale },frame:label.frame?.rotated(vp.angle,scale:vp.scale),font:label.font)
                 copy.paperClip = mask
                 page.labels.append(copy)
             }
         }
+        page.applyFonts(model.strokeFonts)
         page.refreshLayers()
         page.fit()
         return page

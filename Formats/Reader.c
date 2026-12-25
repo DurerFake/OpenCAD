@@ -103,8 +103,20 @@ static void arc(Sink *s, OCPoint c, double r, double start, double sweep) {
 }
 #define PLANAR(p) ((p)->extrusion.x==0 && (p)->extrusion.y==0 && (p)->extrusion.z>=0)
 static void traverse(Sink *sink,Dwg_Object *model,const char *inherited);
+static void font_info(OCTextFrame *frame,Dwg_Object *object,Dwg_Object_Ref *ref){
+    if(!ref)return;
+    Dwg_Object *style=ref->obj?ref->obj:dwg_resolve_handle(object->parent,ref->absolute_ref);
+    if(!style || style->fixedtype!=DWG_TYPE_STYLE || !style->tio.object)return;
+    Dwg_Object_STYLE *data=style->tio.object->tio.STYLE;
+    if(!data)return;
+    frame->style=style->handle.value;
+    frame->styleName=data->name;
+    frame->fontFile=data->font_file;
+    frame->bigFont=data->bigfont_file;
+    frame->vertical=data->is_vertical;
+}
 static int single_text(Sink *s,const void *text,OCPoint p,OCPoint q,double height,double angle,
-                       unsigned h,unsigned v,double width,double oblique,unsigned flags,int type){
+                       unsigned h,unsigned v,double width,double oblique,unsigned flags,int type,Dwg_Object *o,Dwg_Object_Ref *style){
     if(h>5 || v>3 || (h>=3 && v) || !(height>0) || width<0 || (flags&~6u) ||
        !isfinite(height+angle+width+oblique) || fabs(oblique)>=tau/4)return 0;
     if(!width)width=1; // Some legacy readers leave an omitted DXF 41 zero.
@@ -126,17 +138,20 @@ static int single_text(Sink *s,const void *text,OCPoint p,OCPoint q,double heigh
                        length*sx,h==3,!v && h!=4};
     if(!(sx>0 && sy>0) || !isfinite(start.x+start.y+start.z+frame.length+height*sy+
        frame.across.x+frame.across.y+frame.up.x+frame.up.y))return 0;
+    font_info(&frame,o,style);
     s->label(s->context,s->id,s->layer,text,s->wide,start,height*sy,atan2(x.y,x.x),anchor,
              s->tag,s->codepage,s->depth || s->dimension ? 0 : type,-1,frame);
     return 1;
 }
-static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle,unsigned attachment,int type,double box_width){
+static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle,unsigned attachment,int type,double box_width,Dwg_Object *o){
+    OCTextFrame frame={0};
+    font_info(&frame,o,o->tio.entity->tio.MTEXT->style);
     OCPoint start=world(s,p);
     OCPoint x=world(s,(OCPoint){p.x+cos(angle),p.y+sin(angle),p.z});
     OCPoint y=world(s,(OCPoint){p.x-sin(angle),p.y+cos(angle),p.z});
     s->label(s->context,s->id,s->layer,text,s->wide,start,
              height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment,s->tag,s->codepage,s->depth || s->dimension ? 0 : type,
-             type!=2 ? -1 : box_width>0 && isfinite(box_width) ? box_width*hypot(x.x-start.x,x.y-start.y) : 0,(OCTextFrame){0});
+             type!=2 ? -1 : box_width>0 && isfinite(box_width) ? box_width*hypot(x.x-start.x,x.y-start.y) : 0,frame);
 }
 static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
     if(!s->face || !s->remaining) return;
@@ -378,13 +393,13 @@ static void geometry(Sink *s, Dwg_Object *o) {
         OCPoint a={p->ins_pt.x,p->ins_pt.y,p->elevation};
         OCPoint b={p->alignment_pt.x,p->alignment_pt.y,p->elevation};
         if(single_text(s,p->text_value,a,b,p->height,p->rotation,p->horiz_alignment,p->vert_alignment,
-                       p->width_factor,p->oblique_angle,p->generation,1))return;
+                       p->width_factor,p->oblique_angle,p->generation,1,o,p->style))return;
         break;
     }
     case DWG_TYPE_MTEXT: {
         Dwg_Entity_MTEXT *p=e->tio.MTEXT;
         if (!s->label || !p || !p->text || !PLANAR(p)) break;
-        emit_text(s,p->text,POINT(p->ins_pt),p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x),p->attachment,2,p->rect_width);
+        emit_text(s,p->text,POINT(p->ins_pt),p->text_height,atan2(p->x_axis_dir.y,p->x_axis_dir.x),p->attachment,2,p->rect_width,o);
         return;
     }
     case DWG_TYPE_LINE: {
@@ -746,7 +761,7 @@ static void attributes(Sink *sink,Dwg_Object *ref,Dwg_Object *block){
                 OCPoint b={ATTR(alignment_pt.x),ATTR(alignment_pt.y),ATTR(elevation)};
                 if(!s.label || !text || !s.tag || (def?!PLANAR(def):!PLANAR(val)) ||
                    ATTR(mtext_type)>1 || !single_text(&s,text,a,b,ATTR(height),ATTR(rotation),h,v,
-                       ATTR(width_factor),ATTR(oblique_angle),ATTR(generation),0))
+                       ATTR(width_factor),ATTR(oblique_angle),ATTR(generation),0,o,ATTR(style)))
                     s.visit(s.context,s.id,"UNSUPPORTED ATTRIBUTE",s.layer,NULL,NULL);
             }
             free(owned);

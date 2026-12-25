@@ -75,8 +75,18 @@ struct TextOverlay: View {
                         cg.concatenate(matrix)
                         cg.textMatrix = .identity
                         cg.textPosition = .zero
-                        cg.setFillColor(UIColor(match ? Color.yellow : color).cgColor)
-                        CTLineDraw(line.line,cg)
+                        let ink = UIColor(match ? Color.yellow : color).cgColor
+                        if let run = line.strokes {
+                            cg.setStrokeColor(ink)
+                            cg.setLineWidth(max(0.8/sqrt(area),CGFloat(run.above)*0.035))
+                            cg.setLineJoin(.round)
+                            cg.setLineCap(.round)
+                            cg.addPath(run.path)
+                            cg.strokePath()
+                        } else if let text = line.line {
+                            cg.setFillColor(ink)
+                            CTLineDraw(text,cg)
+                        }
                         cg.restoreGState()
                     }
                     continue

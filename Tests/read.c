@@ -123,6 +123,11 @@ static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) {
     }
 }
 static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag,int codepage,int independentText,double boxWidth,OCTextFrame frame) {
+    if(strstr((const char*)ctx,"Stroke.")){
+        assert(!wide && frame.style && frame.styleName && frame.fontFile && frame.bigFont);
+        assert(!strcmp(frame.styleName,"OpenStroke") && !strcmp(frame.fontFile,"OpenStroke.shx"));
+        assert(!strcmp(frame.bigFont,"gbcbig.shx") && !frame.vertical);
+    }
     if(strstr((const char*)ctx,"Alignment.")){
         unsigned anchors[]={5,3,7,7,5,7};
         assert(labels<6 && independentText==1 && height==5 && attachment==anchors[labels]);
@@ -228,6 +233,7 @@ int main(int argc,char **argv){
         conics=0;
         styles=unusedLayer=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
+        if(strstr(argv[i],"Stroke.")) assert(!code && labels==3 && !unsupported);
         if(strstr(argv[i],"Alignment.")) assert(!code && labels==6 && !unsupported);
         if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==13 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);

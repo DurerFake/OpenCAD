@@ -16,6 +16,7 @@ struct CADLabel: Equatable {
     var textID: UInt64?
     var mtextWidth: Double?
     var frame: TextFrame?
+    var font: DrawingFont?
 
     func matches(_ query: String) -> Bool {
         !query.isEmpty && (text.localizedCaseInsensitiveContains(query) ||
@@ -52,6 +53,9 @@ struct Face: Equatable {
 }
 
 final class Drawing {
+    var fontReport = [FontUsage]()
+    var strokeFonts = [UInt64:SHXFont]()
+    var invalidFonts = Set<UInt64>()
     var baseLayerInfo = [String:LayerInfo]()
     var layerInfo = [String:LayerInfo]()
     var invisibleCount = 0
@@ -140,7 +144,8 @@ final class Drawing {
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
                                      text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB,attributeTag:tag,attributeID:tag == nil || id == 0 ? nil : id,
                                      textID:independentText != 0 && id != 0 && d.activeBlock == nil && d.layoutID == 0 ? id : nil,
-                                     mtextWidth:boxWidth >= 0 && boxWidth.isFinite ? boxWidth : nil,frame:TextFrame(frame)))
+                                     mtextWidth:boxWidth >= 0 && boxWidth.isFinite ? boxWidth : nil,frame:TextFrame(frame),
+                                     font:DrawingFont(frame,decode:decode)))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
@@ -241,6 +246,7 @@ final class Drawing {
         d.refreshWidths()
         d.baseLabels = d.labels
         d.baseFaces = d.faces
+        d.applyFonts([:])
         d.fit()
         return d
     }

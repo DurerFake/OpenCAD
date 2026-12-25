@@ -140,7 +140,7 @@ extension Drawing {
             guard h.isFinite, x.x.isFinite, x.y.isFinite else { throw invalid }
             labels[i] = CADLabel(position:try point(label.position,m),layer:label.layer,text:label.text,
                                  height:h,angle:atan2(x.y,x.x),block:node,attachment:label.attachment,rgb:label.rgb,attributeTag:label.attributeTag,attributeID:label.attributeID,
-                                 mtextWidth:label.mtextWidth.map { $0*hypot(x.x,x.y) },frame:label.frame?.transformed(m))
+                                 mtextWidth:label.mtextWidth.map { $0*hypot(x.x,x.y) },frame:label.frame?.transformed(m),font:label.font)
         }
     }
 }

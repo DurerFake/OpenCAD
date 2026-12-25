@@ -304,6 +304,8 @@ extension Drawing {
         try d.rebuildDimensions()
         d.refreshLayers()
         d.refreshWidths()
+        d.invalidFonts = invalidFonts
+        d.applyFonts(strokeFonts)
         d.fit()
         return d
     }

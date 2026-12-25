@@ -1,3 +1,4 @@
+*.shx binary
 *.dwg binary
 *.dxf binary
 *.dxfb binary

@@ -75,7 +75,8 @@ private final class LineMetrics {
 }
 
 struct SingleLine {
-    let line: CTLine
+    let line: CTLine?
+    let strokes: StrokeRun?
     let origin, x, y: SIMD3<Double>
     let bottom, along, up: SIMD3<Double>
     var corners: [SIMD3<Double>] { [bottom,bottom+along,bottom+up,bottom+along+up] }
@@ -83,20 +84,33 @@ struct SingleLine {
 
     init?(_ label: CADLabel) {
         guard let frame = label.frame else { return nil }
-        let metrics = LineMetrics.metrics(label.text)
-        line = metrics.line
-        let cap = max(1,Double(CTFontGetCapHeight(LineMetrics.font)))
-        let natural = hypot(frame.across.x,frame.across.y) * metrics.width / cap
+        strokes = label.font?.strokes
+        let width, ascent, descent, cap: Double
+        if let run = strokes {
+            line = nil
+            width = run.width
+            ascent = run.above
+            descent = run.below
+            cap = run.above
+        } else {
+            let metrics = LineMetrics.metrics(label.text)
+            line = metrics.line
+            width = metrics.width
+            ascent = metrics.ascent
+            descent = metrics.descent
+            cap = max(1,Double(CTFontGetCapHeight(LineMetrics.font)))
+        }
+        let natural = hypot(frame.across.x,frame.across.y) * width / cap
         let fit = frame.length > 0 ? frame.length/natural : 1
         x = frame.across * (fit/cap)
         y = frame.up * ((frame.proportional ? fit : 1)/cap)
-        along = x * metrics.width
-        up = y * (metrics.ascent+metrics.descent)
+        along = x * width
+        up = y * (ascent+descent)
         let anchor = label.attachment-1
         let horizontal = Double(anchor % 3)/2
-        let vertical = frame.baseline ? 0 : metrics.descent-(metrics.ascent+metrics.descent)*(1-Double(anchor/3)/2)
+        let vertical = frame.baseline ? 0 : descent-(ascent+descent)*(1-Double(anchor/3)/2)
         origin = label.position - along*horizontal + y*vertical
-        bottom = origin - y*metrics.descent
+        bottom = origin - y*descent
         guard (bottom.x+bottom.y+along.x+along.y+up.x+up.y).isFinite else { return nil }
     }
 }
