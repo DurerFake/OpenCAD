@@ -50,6 +50,7 @@ final class ParagraphTests: XCTestCase {
             XCTAssertEqual(edited.labels.first?.mtext?.layout?.rows.count,2)
             XCTAssertEqual(try edited.replay(History()).labels.first?.mtext?.layout?.rows.count,3)
             let copy = try await Library.shared.export(item,scene:edited,target:ext)
+            if ext == "dxf" { try storeHatchProbe(copy.bytes,"paragraph") }
             let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
             defer { try? FileManager.default.removeItem(at:temp) }
             try copy.bytes.write(to:temp)

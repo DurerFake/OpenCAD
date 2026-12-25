@@ -3,6 +3,15 @@ import CryptoKit
 import simd
 @testable import OpenCAD
 
+extension XCTestCase {
+    func storeHatchProbe(_ bytes: Data,_ name: String) throws {
+        let root = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let folder = root.appendingPathComponent("HatchProbes",isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        try bytes.write(to:folder.appendingPathComponent(name+".dxf"),options:.atomic)
+    }
+}
+
 final class OfflineTests: XCTestCase {
     func testLegacyTextCodec() throws {
         let big5 = Data([0xa4,0xa4,0xa4,0xe5])
@@ -1192,13 +1201,6 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(vertical.edges[2].b,.init(5,4,3))
         style.height = 0
         XCTAssertThrowsError(try style.geometry(line))
-    }
-
-    private func storeHatchProbe(_ bytes: Data,_ name: String) throws {
-        let root = try FileManager.default.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-        let folder = root.appendingPathComponent("HatchProbes",isDirectory:true)
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        try bytes.write(to:folder.appendingPathComponent(name+".dxf"),options:.atomic)
     }
 
     func testDXFHatchRejectsLossyChanges() throws {

@@ -11,9 +11,14 @@ build() {
     xcodebuild -quiet -project OpenCAD.xcodeproj -scheme OpenCAD -destination "$1" CODE_SIGNING_ALLOWED=NO build
   fi
 }
+summaries() {
+  grep -E "Test Suite .* (passed|failed)|Executed [0-9]+ tests|Test Case .*ParagraphTests.* (passed|failed)|TEST (FAILED|SUCCEEDED)" "$log" | tail -24 || true
+}
 if ! build "$1" > "$log" 2>&1; then
+  summaries
   grep -Ei 'error:|undefined symbol|failed|fatal|not found|cannot|ld: ' "$log" | cut -c 1-550 | sort -u | head -20 | sed 's/^/::error::/' || true
   tail -35 "$log" | cut -c 1-550
   exit 1
 fi
+summaries
 tail -12 "$log"

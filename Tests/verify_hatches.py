@@ -6,10 +6,15 @@ import ezdxf
 from ezdxf.lldxf.encoding import decode_dxf_unicode
 
 folder = Path(sys.argv[1])
+started = Path(sys.argv[2]).stat().st_mtime_ns if len(sys.argv) > 2 else 0
+verified = set()
 
 
 def read(name, count):
-    doc = ezdxf.readfile(folder / f"{name}.dxf")
+    path = folder / f"{name}.dxf"
+    assert path.stat().st_mtime_ns >= started, f"Stale simulator copy: {name}"
+    doc = ezdxf.readfile(path)
+    verified.add(name)
     fills = list(doc.modelspace().query("HATCH"))
     assert len(fills) == count, name
     audit = doc.audit()
@@ -211,4 +216,14 @@ for name in ("circle-links", "circle-resized", "circle-new"):
         assert doc.entitydb["33"].dxf.center.x == (67 if resized else 65)
         assert doc.entitydb["33"].dxf.radius == (8 if resized else 9)
         assert doc.entitydb["34"][0][0] == (48 if resized else 49)
-print("ezdxf verified twenty-five copies including native dimension records and anonymous blocks")
+doc, _ = read("paragraph", 0)
+paragraphs = list(doc.modelspace().query("MTEXT"))
+assert [m.text for m in paragraphs] == [r"CAD\PCAD", r"CAD\P\PFLOW", r"{\C1;\H1.5x;CAD}\P{\L01\l}"]
+assert [m.dxf.attachment_point for m in paragraphs] == [1, 5, 9]
+assert [m.dxf.width for m in paragraphs] == [22, 48, 48]
+assert paragraphs[1].dxf.text_direction.isclose((0.8, 0.6, 0))
+for m in paragraphs:
+    assert m.dxf.style == "OpenStroke" and m.dxf.char_height == 6
+    assert m.dxf.line_spacing_style == 2 and m.dxf.line_spacing_factor == 1.5
+assert doc.styles.get("OpenStroke").dxf.font == "OpenStroke.shx"
+print(f"ezdxf verified {len(verified)} copies including MTEXT spacing, native dimensions and anonymous blocks")
