@@ -54,8 +54,20 @@ struct HatchSpec: Codable, Equatable {
     var holes = [UInt64]()
     var firstRGB: UInt32?
     var lastRGB: UInt32?
+    var colorIndex: Int? // R2000 only, 256 means BYLAYER.
 
-    func build(_ outer: Polyline, in paths: [UInt64:Polyline]) throws -> Hatch {
+    mutating func selectColor(_ index: Int,layerRGB: UInt32) {
+        guard (1...256).contains(index) else { return }
+        colorIndex = index
+        firstRGB = index == 256 ? layerRGB : oc_aci_rgb(UInt32(index))
+    }
+
+    func samePattern(as other: HatchSpec) -> Bool {
+        style == other.style && angle == other.angle && spacing == other.spacing &&
+            pattern == other.pattern && scale == other.scale
+    }
+
+    func build(_ outer: Polyline, in paths: [UInt64:Polyline], originalRows: [HatchRow]? = nil) throws -> Hatch {
         guard outer.closed, angle.isFinite, spacing.isFinite, spacing > 0,
               Set(holes).count == holes.count, !holes.contains(outer.id) else { throw Hatch.invalid }
         var loops = [outer]
@@ -72,10 +84,11 @@ struct HatchSpec: Codable, Equatable {
             for t in (style == .grid ? [a,a+Double.pi/2] : [a]) {
                 rows.append(HatchRow(angle:t,offset:.init(-sin(t)*spacing,cos(t)*spacing)))
             }
-        case .pat: rows = try HatchRow.parse(pattern,scale:scale,rotation:a)
+        case .pat: rows = try originalRows ?? HatchRow.parse(pattern,scale:scale,rotation:a)
         default: break
         }
         var hatch = try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true)
+        hatch.followsLayer = colorIndex == 256 && style != .gradient
         hatch.firstRGB = firstRGB ?? (style == .gradient ? 0x19387a : 0x39b7a6)
         hatch.lastRGB = style == .gradient ? (lastRGB ?? 0x2ecc99) : hatch.firstRGB
         return hatch
@@ -332,6 +345,7 @@ extension Drawing {
         guard let outer = paths.first else { throw Hatch.invalid }
         var spec = HatchSpec(style:source.gradient != 0 ? .gradient : (rows.isEmpty ? .solid : .pat))
         spec.angle = source.gradient == 0 ? 0 : source.angle * 180 / Double.pi
+        if source.colorIndex != 0 { spec.colorIndex = Int(source.colorIndex) }
         spec.firstRGB = h.firstRGB
         spec.lastRGB = h.lastRGB
         if !rows.isEmpty { spec.pattern = rows.map { $0.definition }.joined(separator:"\n") }
@@ -387,7 +401,9 @@ extension Drawing {
             var current = fill
             if let spec = pending.removeValue(forKey:source.id) {
                 guard polylines[source.id] == nil, spec.holes == source.spec.holes else { throw Hatch.invalid }
-                current = try spec.build(source.outer,in:source.loops)
+                // Color-only DWG edits retain the original binary pattern offsets.
+                let retain = original.spec.colorIndex != nil && spec.samePattern(as:original.spec)
+                current = try spec.build(source.outer,in:source.loops,originalRows:retain ? fill.rows : nil)
             } else {
                 if source.loops != original.loops {
                     let paths = try ([source.id]+source.spec.holes).map { key -> Polyline in
@@ -400,10 +416,10 @@ extension Drawing {
                     current.lastRGB = fill.lastRGB
                     current.followsLayer = fill.followsLayer
                 }
-                if fill.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {
-                    current.firstRGB = rgb
-                    current.lastRGB = rgb
-                }
+            }
+            if current.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {
+                current.firstRGB = rgb
+                current.lastRGB = rgb
             }
             current.original = source
             try addHatch(current)

@@ -1,7 +1,7 @@
 // R2000 only. This pass never creates, removes or redirects a handle.
 // Verify the complete old pattern suffix before touching any bits.
 static int hatch_budget(const OCAddition *a,size_t *total){
-    if(a->rows>128 || (a->rows && (!a->pattern || !a->restyle)))return 0;
+    if(a->hatch_color>256 || a->rows>128 || (a->rows && (!a->pattern || !a->restyle)))return 0;
     for(unsigned i=0;i<a->rows;i++){
         const OCHatchRow *r=a->pattern+i;
         if(!isfinite(r->angle)||!isfinite(r->x)||!isfinite(r->y)||!isfinite(r->dx)||!isfinite(r->dy)||
@@ -143,6 +143,22 @@ static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const 
     return 1;
 }
 
+// R2000 model entity with no EED, preview or reactors. BYLAYER occupies
+// only two bits. Shift the remaining header without re-encoding its flags.
+static int hatch_color(uint8_t *p,const uint8_t *old,const Dwg_Object *o,unsigned color,size_t *pos){
+    const Dwg_Object_Entity *e=o->tio.entity;
+    size_t flags=50+8*o->handle.size,end=10+o->common_size;
+    if(flags+8>end || bits(old,flags,7)!=0x4a || bits(old,flags+7,1)!=e->nolinks)return 0;
+    size_t src=flags+8,dst=src;
+    unsigned index;
+    if(!read_bs(old,&src,end,&index) || index>256 || index!=e->color.index)return 0;
+    if(color==256)emit(p,&dst,2,3);
+    else hatch_bs(p,&dst,color);
+    while(src<*pos)emit(p,&dst,1,bits(old,src++,1));
+    *pos=dst;
+    return 1;
+}
+
 static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a,
                          const OCCurveUpdate *curves,size_t count){
     if(o->fixedtype!=DWG_TYPE_HATCH || !o->tio.entity || o->bitsize>o->size*8 ||
@@ -160,10 +176,10 @@ static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const 
     for(unsigned i=0;i<length;i++,at+=8)if(bits(old,at,8)!=(unsigned char)h->name[i])return 0;
     if(bits(old,at++,1)!=h->is_solid_fill || bits(old,at++,1)!=h->is_associative)return 0;
     uint8_t *p=record+2;
-    size_t pos=at;
+    size_t pos=a->restyle?start:at;
+    if(a->hatch_color && !hatch_color(p,old,o,a->hatch_color,&pos))return 0;
     if(a->restyle){
         const char *name=a->rows?"OPENCAD":"SOLID";
-        pos=start;
         hatch_bs(p,&pos,(unsigned)strlen(name));
         while(*name)emit(p,&pos,8,*name++);
         emit(p,&pos,1,!a->rows);
@@ -180,7 +196,7 @@ static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const 
         free(buf);
         if(!valid || !hatch_rings(p,&pos,h,curves,count))return 0;
     }else{
-        if(!a->restyle)return 0;
+        if(!a->restyle && !a->hatch_color)return 0;
         for(;at<stop;at++)emit(p,&pos,1,bits(old,at,1));
     }
     if(a->restyle){

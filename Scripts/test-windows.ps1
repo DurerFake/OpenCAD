@@ -122,6 +122,12 @@ Confirm-OpenCADStep
 $editedHatch = Join-Path .build ("fill-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --hatch Fixtures/Gasket.dwg $editedHatch
 Confirm-OpenCADStep
+$layerHatch = Join-Path .build ("layer-" + [Guid]::NewGuid().ToString() + ".dwg")
+$fixedHatch = Join-Path .build ("fixed-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --hatch-color Fixtures/Gasket.dwg $layerHatch
+Confirm-OpenCADStep
+& .build/patch.exe --hatch-fixed $layerHatch $fixedHatch
+Confirm-OpenCADStep
 $editedNotes = Join-Path .build ("notes-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --mtext Fixtures/Notes.dwg $editedNotes
 Confirm-OpenCADStep
@@ -159,6 +165,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-inserts Fixtures/Nested.dwg $inserts
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-hatch Fixtures/Gasket.dwg $editedHatch
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-fixed $layerHatch $fixedHatch
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-mtext Fixtures/Notes.dwg $editedNotes
     Confirm-OpenCADStep

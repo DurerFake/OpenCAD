@@ -63,13 +63,36 @@ int main(int argc,char **argv){
         free(input);free(output);
         return 0;
     }
-    if(argc==4 && !strcmp(argv[1],"--hatch")){
+    if(argc==4 && !strcmp(argv[1],"--hatch-color")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCAddition a={.target=0x31,.kind=10,.hatch_color=257};
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&a,1,&seed,&output,&length));
+        a.hatch_color=256;
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&a,1,&seed,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        free(input);free(output);
+        Dwg_Data data={0};
+        assert(!dwg_read_file(argv[3],&data));
+        Dwg_Object *obj=dwg_resolve_handle(&data,0x31);
+        assert(obj && obj->fixedtype==DWG_TYPE_HATCH && obj->tio.entity->color.index==256);
+        Dwg_Entity_HATCH *h=obj->tio.entity->tio.HATCH;
+        assert(h->is_associative && h->is_solid_fill && h->num_paths==2);
+        for(unsigned j=0;j<2;j++)assert(h->paths[j].boundary_handles[0]->absolute_ref==0x2f+j);
+        dwg_free(&data);
+        return 0;
+    }
+    if(argc==4 && (!strcmp(argv[1],"--hatch") || !strcmp(argv[1],"--hatch-fixed"))){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
         unsigned seed=0;
         double dashes[]={3.,-2.};
         OCHatchRow rows[]={{0,0,0,0,6,0,NULL},{acos(-1.)/2,0,0,-4,0,2,dashes}};
         OCAddition a={.target=0x31,.kind=10,.restyle=1,.rows=2,.pattern=rows};
+        int recolor=argc==4 && !strcmp(argv[1],"--hatch-fixed");
+        if(recolor)a.hatch_color=30;
         OCCurveUpdate curve={.handle=0x30,.center={3,0,0},.radius=7};
         int status=oc_append_dwg(argv[2],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length);
         printf("DWG hatch status %d length %zu\n",status,length);
@@ -83,6 +106,7 @@ int main(int argc,char **argv){
         Dwg_Object *obj=dwg_resolve_handle(&data,0x31);
         assert(obj && obj->fixedtype==DWG_TYPE_HATCH);
         Dwg_Entity_HATCH *h=obj->tio.entity->tio.HATCH;
+        assert(obj->tio.entity->color.index==(recolor?30:4));
         assert(h->is_associative && h->num_paths==2 && h->num_deflines==2);
         for(unsigned j=0;j<2;j++){
             Dwg_HATCH_Path *p=h->paths+j;

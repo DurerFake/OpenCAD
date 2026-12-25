@@ -129,7 +129,11 @@ static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
 #include "Surface.inc"
 #include "Spline.inc"
 #include "HatchEdges.inc"
-static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
+uint32_t oc_aci_rgb(unsigned index) {
+    return index && index<=255 ? dwg_rgb_palette_index((unsigned short)index) : 0;
+}
+
+static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci) {
     if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
        !p->num_paths || p->num_paths>512 || p->num_deflines>128 ||
        (p->num_deflines && !p->deflines) || (!p->is_solid_fill && !p->is_gradient_fill && !p->num_deflines)) return 0;
@@ -159,6 +163,7 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p) {
         value.lastRGB=p->colors[1-first].color.rgb & 0xffffff;
     }
     s->remaining-=total;
+    value.colorIndex=aci<=256?aci:0;
     s->hatch(s->context,s->id,s->layer,&value);
     free(points);
     return 1;
@@ -312,7 +317,7 @@ static void geometry(Sink *s, Dwg_Object *o) {
         return;
     }
     case DWG_TYPE_HATCH:
-        if(hatch(s,e->tio.HATCH)) return;
+        if(hatch(s,e->tio.HATCH,!s->dxf && o->parent->header.version==R_2000 ? e->color.index : 0)) return;
         break;
     case DWG_TYPE_INSERT: {
         Dwg_Entity_INSERT *p=e->tio.INSERT;

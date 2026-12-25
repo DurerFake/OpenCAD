@@ -8,6 +8,7 @@ struct HatchPanel: View {
     let circles: [UInt64:CADCircle]
     let existing: Bool
     let imported: Bool
+    let layerRGB: UInt32?
     @State private var spec: HatchSpec
     @State private var preview: Drawing?
     @State private var error: String?
@@ -16,6 +17,7 @@ struct HatchPanel: View {
 
     init(path: Polyline, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
         imported = false
+        layerRGB = nil
         self.path = path
         paths = drawing.fillPaths().filter { drawing.owners[$0.key] == nil }
         circles = drawing.circles
@@ -26,6 +28,7 @@ struct HatchPanel: View {
 
     init(source: ImportedFill, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
         imported = true
+        layerRGB = source.spec.colorIndex == nil ? nil : drawing.layerInfo[source.outer.layer]?.rgb
         path = source.outer
         paths = source.loops
         circles = [:]
@@ -57,7 +60,7 @@ struct HatchPanel: View {
         }
     }
 
-    private func color(_ rgb: Binding<UInt32?>, fallback: UInt32) -> Binding<Color> {
+    private func color(_ rgb: Binding<UInt32?>, fallback: UInt32, primary: Bool = false) -> Binding<Color> {
         Binding(get:{
             let v = rgb.wrappedValue ?? fallback
             return Color(.sRGB,red:Double(v >> 16 & 255)/255,green:Double(v >> 8 & 255)/255,blue:Double(v & 255)/255)
@@ -65,7 +68,11 @@ struct HatchPanel: View {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             guard UIColor(value).getRed(&r,green:&g,blue:&b,alpha:&a) else { return }
             func channel(_ x: CGFloat) -> UInt32 { UInt32((min(1,max(0,x))*255).rounded()) }
-            rgb.wrappedValue = (channel(r) << 16) | (channel(g) << 8) | channel(b)
+            let selected = (channel(r) << 16) | (channel(g) << 8) | channel(b)
+            rgb.wrappedValue = selected
+            if layerRGB != nil && primary {
+                spec.colorIndex = (1...255).first { oc_aci_rgb(UInt32($0)) == selected }
+            }
         })
     }
 
@@ -98,8 +105,18 @@ struct HatchPanel: View {
                         ForEach(HatchStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
                     ColorPicker(spec.style == .gradient ? "起始色" : "填充色",
-                                selection:color($spec.firstRGB,fallback:spec.style == .gradient ? 0x19387a : 0x39b7a6),
+                                selection:color($spec.firstRGB,fallback:spec.style == .gradient ? 0x19387a : 0x39b7a6,primary:true),
                                 supportsOpacity:false)
+                    if let layerRGB, spec.style != .gradient {
+                        NavigationLink {
+                            HatchPalette(spec:$spec,layerRGB:layerRGB)
+                        } label: {
+                            LabeledContent("DWG 索引色",value:spec.colorIndex.map { $0 == 256 ? "随图层" : "ACI \($0)" } ?? "自定义")
+                        }
+                        if spec.colorIndex == nil {
+                            Text("自定义色仅保存在本机。要导出 DWG，请选择索引色或随图层。").font(.caption)
+                        }
+                    }
                     if spec.style == .gradient {
                         ColorPicker("终止色",selection:color($spec.lastRGB,fallback:0x2ecc99),supportsOpacity:false)
                     }
@@ -148,7 +165,7 @@ struct HatchPanel: View {
                         }
                     }
                 }
-                Text("部分文本 DXF 支持导出关联填充。部分 R2000 DWG 可修改已有填充的实心、图案样式和关联整圆，需保留原色。无法核对时，修改仅保存在本地。").font(.footnote)
+                Text("部分文本 DXF 支持导出关联填充。部分 R2000 DWG 可修改已有填充的实心、图案样式、索引色和关联整圆。无法核对时，修改仅保存在本地。").font(.footnote)
             }
             .navigationTitle("边界填充").navigationBarTitleDisplayMode(.inline)
             .toolbar {

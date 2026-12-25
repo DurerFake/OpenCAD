@@ -13,7 +13,7 @@ final class DWGHatchBatch {
     }
 
     func prepare(_ drawing: Drawing,curves: [UInt64:CurveEdit]) throws {
-        let invalid = CADFailure(reason:"R2000 DWG 填充写回限原图填充样式与关联整圆。请保留原色，避免渐变或同时修改无关对象。")
+        let invalid = CADFailure(reason:"R2000 DWG 填充写回限原图填充样式与关联整圆。请使用原色、ACI 索引色或随图层，避免渐变或同时修改无关对象。")
         guard !drawing.hatchSpecs.isEmpty || !curves.isEmpty else { return }
         var pending = Set(drawing.hatchSpecs.keys)
         var linked = Set<UInt64>()
@@ -33,8 +33,19 @@ final class DWGHatchBatch {
             if style {
                 let hatch = drawing.hatches[i]
                 guard let spec = drawing.hatchSpecs[source.id], spec.style != .gradient,
-                      hatch.firstRGB == base.firstRGB, hatch.lastRGB == base.lastRGB,
-                      hatch.rows.count <= 128 else { throw invalid }
+                      hatch.firstRGB == hatch.lastRGB, hatch.rows.count <= 128 else { throw invalid }
+                if let index = spec.colorIndex {
+                    guard (1...256).contains(index), hatch.followsLayer == (index == 256) else { throw invalid }
+                    let expected = index == 256 ? drawing.layerInfo[hatch.layer]?.rgb : oc_aci_rgb(UInt32(index))
+                    guard expected == hatch.firstRGB else { throw invalid }
+                    if index != source.spec.colorIndex { entry.hatch_color = UInt32(index) }
+                } else {
+                    guard hatch.firstRGB == base.firstRGB, hatch.followsLayer == base.followsLayer else { throw invalid }
+                }
+                if spec.samePattern(as:source.spec) {
+                    if entry.hatch_color != 0 || !changed.isEmpty { entries.append(entry) }
+                    continue
+                }
                 entry.restyle = 1
                 entry.rows = UInt32(hatch.rows.count)
                 if !hatch.rows.isEmpty {

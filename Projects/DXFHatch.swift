@@ -31,6 +31,9 @@ enum DXFHatch {
             if i < scene.importedHatches.count {
                 guard let old = a.original, old.id == record.id,
                       old.links == record.links, old.loops == record.loops else { throw invalid }
+                if let index = scene.hatchSpecs[old.id]?.colorIndex ?? old.spec.colorIndex {
+                    guard record.spec.colorIndex == index, a.followsLayer == b.followsLayer else { throw invalid }
+                }
             } else {
                 let j = i-scene.importedHatches.count
                 guard added.indices.contains(j), let spec = scene.hatchSpecs[added[j]] else { throw invalid }

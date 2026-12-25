@@ -32,6 +32,7 @@ typedef struct {
     unsigned vertex_count,closed;
     uint64_t target; // Nonzero for existing paths, inserts and block lines, sorted before all new objects.
     const char *value; // ATTRIB replacement, parent identifies the owning INSERT.
+    unsigned hatch_color; // R2000 HATCH, 0 preserves original, 1..255 ACI, 256 BYLAYER
     unsigned restyle,rows; // kind 10 only. Zero rows with restyle means SOLID.
     const OCHatchRow *pattern;
 } OCAddition;
@@ -72,7 +73,9 @@ typedef struct {
     const OCHatchRow *pattern;
     uint32_t hasColors, firstRGB, lastRGB;
     OCPoint origin, axisX, axisY;
+    unsigned colorIndex;
 } OCHatch;
+uint32_t oc_aci_rgb(unsigned index);
 typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);
 // Layer flags: off=1, frozen=2, locked=4. Bit 8 is per-entity invisibility, bit 16 means BYLAYER color.
 // Bit 32 identifies a table entry, including unused layers.

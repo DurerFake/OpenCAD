@@ -35,14 +35,17 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
-if (args.Length == 3 && args[0] == "--verify-hatch")
+if (args.Length == 3 && (args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
 {
     var before = DwgReader.Read(args[1]);
     var after = DwgReader.Read(args[2]);
     var fill = after.Entities.OfType<Hatch>().Single();
     var old = before.Entities.OfType<Hatch>().Single();
+    bool recolor = args[0] == "--verify-fixed";
+    if (recolor && (!old.IsSolid || old.Color.Index != 256 || !old.IsAssociative))
+        throw new InvalidDataException("Expected BYLAYER source fill");
     if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
-        fill.Handle != old.Handle || fill.Layer.Name != old.Layer.Name || fill.Color.Index != old.Color.Index ||
+        fill.Handle != old.Handle || fill.Layer.Name != old.Layer.Name || fill.Color.Index != (recolor ? 30 : old.Color.Index) ||
         !fill.IsAssociative || fill.IsSolid || fill.Pattern.Name != "OPENCAD" || fill.Paths.Count != 2 ||
         fill.Pattern.Lines.Count != 2) throw new InvalidDataException("Modified hatch properties");
     var row = fill.Pattern.Lines.Last();

@@ -1421,6 +1421,41 @@ final class OfflineTests: XCTestCase {
         }
     }
 
+    func testR2000HatchColorRoundTrip() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
+        let (base,d) = try await Library.shared.importFile(url)
+        let original = try XCTUnwrap(d.hatches.first?.original)
+        XCTAssertEqual(original.spec.colorIndex,4)
+        let layer = try XCTUnwrap(d.layerInfo[original.outer.layer]?.rgb)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        var item = base
+        var drawing = d
+        for index in [256,7,256,30,1,10,255] {
+            let source = try XCTUnwrap(drawing.hatches.first?.original)
+            var spec = source.spec
+            spec.selectColor(index,layerRGB:layer)
+            if index == 30 { spec.style = .grid }
+            let edit = Edit(hatch:HatchChange(boundary:source.id,spec:spec))
+            let history = History(done:[edit])
+            _ = try await Library.shared.save(history,item:item,source:drawing)
+            let scene = try await Library.shared.open(item)
+            let copy = try await Library.shared.export(item,scene:scene,target:"dwg")
+            try copy.bytes.write(to:temp)
+            (item,drawing) = try await Library.shared.importFile(temp)
+            let fill = try XCTUnwrap(drawing.hatches.first)
+            XCTAssertEqual(fill.firstRGB,spec.firstRGB)
+            XCTAssertEqual(fill.followsLayer,index == 256)
+            XCTAssertEqual(fill.original?.spec.colorIndex,index)
+            XCTAssertEqual(fill.original?.links,original.links)
+            XCTAssertEqual(fill.rows,scene.hatches.first?.rows)
+            XCTAssertEqual(drawing.circles,d.circles)
+            let undone = try scene.replay(History())
+            XCTAssertEqual(undone.hatches.first?.original?.spec.colorIndex,source.spec.colorIndex)
+        }
+        XCTAssertEqual(try Data(contentsOf:base.url),try Data(contentsOf:url))
+    }
+
     func testR2000HatchRetainsCurvedEdges() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Profiles",withExtension:"dwg"))
         let (base,d) = try await Library.shared.importFile(url)
