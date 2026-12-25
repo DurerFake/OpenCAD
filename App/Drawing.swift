@@ -15,6 +15,7 @@ struct CADLabel: Equatable {
     var attributeID: UInt64?
     var textID: UInt64?
     var mtextWidth: Double?
+    var frame: TextFrame?
 
     func matches(_ query: String) -> Bool {
         !query.isEmpty && (text.localizedCaseInsensitiveContains(query) ||
@@ -121,7 +122,7 @@ final class Drawing {
             }
             result.lines.append(Segment(id: id, layer: name, kind: kind,
                                         a: .init(a.x,a.y,a.z), b: .init(b.x,b.y,b.z),block:result.activeBlock,rgb:result.activeRGB,conic:curve))
-        }, { raw, id, layer, bytes, wide, origin, height, angle, attachment, attributeTag, codepage, independentText, boxWidth in
+        }, { raw, id, layer, bytes, wide, origin, height, angle, attachment, attributeTag, codepage, independentText, boxWidth, frame in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = String(validatingUTF8:layer) ?? "未知图层"
@@ -139,7 +140,7 @@ final class Drawing {
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
                                      text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB,attributeTag:tag,attributeID:tag == nil || id == 0 ? nil : id,
                                      textID:independentText != 0 && id != 0 && d.activeBlock == nil && d.layoutID == 0 ? id : nil,
-                                     mtextWidth:boxWidth >= 0 && boxWidth.isFinite ? boxWidth : nil))
+                                     mtextWidth:boxWidth >= 0 && boxWidth.isFinite ? boxWidth : nil,frame:TextFrame(frame)))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
@@ -281,9 +282,11 @@ final class Drawing {
                 }
             }
             for label in labels {
-                for i in 0..<3 {
-                    low[i] = min(low[i],label.position[i])
-                    high[i] = max(high[i],label.position[i])
+                for corner in SingleLine(label)?.corners ?? [label.position] {
+                    for i in 0..<3 {
+                        low[i] = min(low[i],corner[i])
+                        high[i] = max(high[i],corner[i])
+                    }
                 }
             }
             d.center = low * 0.5 + high * 0.5

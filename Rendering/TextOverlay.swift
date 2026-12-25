@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreText
 
 extension PaperMask {
     func border(_ screen: (SIMD2<Double>) -> CGPoint) -> Path? {
@@ -58,9 +59,30 @@ struct TextOverlay: View {
                         }
                     }
                 }
+                let color = LayerInfo.color(label.rgb ?? drawing.layerInfo[label.layer]?.rgb ?? 0xffffff)
+                if let line = SingleLine(label) {
+                    let origin = camera.screen(line.origin,in:drawing,size:size)
+                    let c = cos(camera.yaw), s = sin(camera.yaw)
+                    func vector(_ v: SIMD3<Double>) -> CGPoint {
+                        CGPoint(x:(v.x*c-v.y*s)*scale,y:-(v.x*s+v.y*c)*cos(camera.pitch)*scale)
+                    }
+                    let x = vector(line.x), y = vector(line.y)
+                    let matrix = CGAffineTransform(a:x.x,b:x.y,c:y.x,d:y.y,tx:origin.x,ty:origin.y)
+                    let area = abs(x.x*y.y-x.y*y.x)
+                    guard area.isFinite, area > 1e-12, origin.x.isFinite, origin.y.isFinite else { continue }
+                    local.withCGContext { cg in
+                        cg.saveGState()
+                        cg.concatenate(matrix)
+                        cg.textMatrix = .identity
+                        cg.textPosition = .zero
+                        cg.setFillColor(UIColor(match ? Color.yellow : color).cgColor)
+                        CTLineDraw(line.line,cg)
+                        cg.restoreGState()
+                    }
+                    continue
+                }
                 local.translateBy(x:p.x,y:p.y)
                 local.rotate(by:.radians(-label.angle-camera.yaw))
-                let color = LayerInfo.color(label.rgb ?? drawing.layerInfo[label.layer]?.rgb ?? 0xffffff)
                 let text = Text(label.text).font(.system(size:CGFloat(height))).foregroundColor(match ? .yellow : color)
                 let index = (1...9).contains(label.attachment) ? label.attachment-1 : 6
                 let anchor = UnitPoint(x:CGFloat(index%3)/2,y:CGFloat(index/3)/2)

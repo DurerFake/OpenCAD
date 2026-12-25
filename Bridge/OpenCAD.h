@@ -56,8 +56,15 @@ int oc_patch_dwg(const char *path, uint8_t *bytes, size_t size, const OCLineUpda
 // denotes an unsupported object. Repeated segments share one source handle.
 typedef void (*OCVisitor)(void*, uint64_t, const char*, const char*,
                           const OCPoint*, const OCPoint*);
+// World-space vectors for one nominal character height. A fitted line
+// also has a prescribed baseline length. MTEXT uses the existing box.
+typedef struct {
+    OCPoint across,up;
+    double length;
+    int proportional,baseline;
+} OCTextFrame;
 typedef void (*OCTextVisitor)(void*, uint64_t, const char*, const void*, int,
-                              OCPoint, double, double, unsigned attachment, const void *attributeTag, int codepage, int independentText, double boxWidth);
+                              OCPoint, double, double, unsigned attachment, const void *attributeTag, int codepage, int independentText, double boxWidth,OCTextFrame frame);
 typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint);
 // Balanced events around the contents of each resolved INSERT. Axes include
 // ancestor transforms and scale. Handles are local to the source document.

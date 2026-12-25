@@ -48,6 +48,10 @@ extension Camera {
             include(.init(b.x,a.y,a.z))
         }
         for label in d.labels where d.visible(label.layer,block:label.block,hidden:hidden) {
+            if let line = SingleLine(label) {
+                for point in line.corners { include(point) }
+                continue
+            }
             let span = label.textSpan
             let width = span.x * label.height
             let height = span.y * label.height
@@ -79,7 +83,16 @@ extension Camera {
         let targetHeight = min(22,unit*0.4/max(1,hypot(span.x,span.y)))
         let relative = max(1e-10,label.height/d.extent)
         result.zoom = min(2000,max(0.02,targetHeight/(unit*0.86*relative)))
-        let p = result.screen(label.position,in:d,size:size)
+        let line = SingleLine(label)
+        if let line {
+            let width = abs(line.along.x)+abs(line.up.x)
+            let height = abs(line.along.y)+abs(line.up.y)
+            let ratio = max(width/Double(size.width),height/Double(size.height))
+            if ratio > 0 {
+                result.zoom = min(result.zoom,0.85*d.extent/(ratio*unit*0.86))
+            }
+        }
+        let p = result.screen(line?.center ?? label.position,in:d,size:size)
         result.offset = CGSize(width:size.width/2-p.x,height:size.height/2-p.y)
         return result
     }

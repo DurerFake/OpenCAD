@@ -45,6 +45,7 @@ struct Home: View {
                 }
                 if search.isEmpty {
                     Section("离线示例") {
+                        sample("Alignment","dwg","文字对齐与镜像","text.aligncenter")
                         sample("Notes","dwg","多行文字与图纸说明","text.alignleft")
                         sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
                         sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")

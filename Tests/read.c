@@ -122,7 +122,19 @@ static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) {
         if(!strcmp(layer,"Fold")) fold+=area;
     }
 }
-static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag,int codepage,int independentText,double boxWidth) {
+static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag,int codepage,int independentText,double boxWidth,OCTextFrame frame) {
+    if(strstr((const char*)ctx,"Alignment.")){
+        unsigned anchors[]={5,3,7,7,5,7};
+        assert(labels<6 && independentText==1 && height==5 && attachment==anchors[labels]);
+        int fit=labels==2 || labels==3;
+        assert(point.x==(fit || labels==5?18:60) && point.y==105-18*labels-(point.x==18?3:0));
+        assert(frame.baseline==(fit || labels==5) && frame.proportional==(labels==2));
+        assert(fabs(frame.length-(fit?hypot(60,8):0))<1e-8);
+        if(fit)assert(fabs(angle-atan2(8,60))<1e-8);
+        if(!labels)assert(fabs(frame.across.x-7)<1e-8 && fabs(frame.up.x-5*tan(acos(-1)/12))<1e-8);
+        if(labels==1)assert(fabs(angle-acos(-1)/6)<1e-8);
+        if(labels==4)assert(frame.across.x==-5 && frame.up.y==5);
+    }
     if(strstr((const char*)ctx,"Notes.")) {
         assert(independentText==2 && id==0x45 && attachment==1 && boxWidth==90);
         assert(!wide && !strcmp(text,"LEVEL 01\\PScale 1:100"));
@@ -216,6 +228,7 @@ int main(int argc,char **argv){
         conics=0;
         styles=unusedLayer=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
+        if(strstr(argv[i],"Alignment.")) assert(!code && labels==6 && !unsupported);
         if(strstr(argv[i],"Attributes.")) assert(labels==6 && segments==13 && !unsupported);
         if(strstr(argv[i],"Bearings.")) assert(conics==10 && !unsupported && segments==949);
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
