@@ -559,7 +559,7 @@ extension Library {
         let check = try Drawing.load(url)
         // Replaced paths can move within the local display list. Verify their
         // original vertices and arc parameters directly, not tessellation order.
-        var expectedPaths = scene.polylines
+        var expectedPaths = scene.polylines.mapValues { $0.exportGeometry }
         var expectedCircles = scene.circles
         var expectedArcs = scene.arcs
         let analytic = Set(newPaths.keys).union(newCircles.keys).union(newArcs.keys)

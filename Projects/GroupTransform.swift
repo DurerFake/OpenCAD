@@ -132,10 +132,8 @@ struct GroupTransform: Codable {
                 i += 1
             }
             if var path = d.polylines[id] {
-                for j in path.vertices.indices {
-                    path.vertices[j].point = transform(path.vertices[j].point)
-                    path.vertices[j].start *= factor
-                    path.vertices[j].end *= factor
+                path.mapVertices { v in
+                    PolyVertex(point:transform(v.point),bulge:v.bulge,start:v.start*factor,end:v.end*factor)
                 }
                 output += try path.geometry().edges
                 d.polylines[id] = path

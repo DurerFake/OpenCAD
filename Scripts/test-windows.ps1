@@ -23,6 +23,10 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & .build/offset.exe
 Confirm-OpenCADStep
+& $Zig c++ -O2 -fno-exceptions -std=c++17 -IBridge Core/PolylineOffset.cpp Tests/fit.cpp -o .build/fit.exe
+Confirm-OpenCADStep
+& .build/fit.exe
+Confirm-OpenCADStep
 & "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Sheets.dwg Fixtures/Sheets.dxf
 Confirm-OpenCADStep
 & $Zig cc -IBridge Tests/layout.c .build/reader.o $lib -o .build/layout.exe

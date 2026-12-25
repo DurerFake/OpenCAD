@@ -231,3 +231,5 @@ extern "C" size_t oc_offset_polyline(const OCVertexData *input,size_t count,int 
     std::copy(result.begin(),result.end(),output);
     return result.size();
 }
+
+#include "PolylineFit.inc"

@@ -152,9 +152,11 @@ struct LinePattern: Codable {
                     try tree.append(to:&result,from:drawing,id:id,matrix:matrix,limit:limit)
                 } else if var path = drawing?.polylines[member.id] {
                     path.id = id
-                    for j in path.vertices.indices {
-                        let v = path.vertices[j].point
-                        path.vertices[j].point = transform(.init(v.x,v.y,path.z))
+                    let z = path.z
+                    path.mapVertices { v in
+                        var copy = v
+                        copy.point = transform(.init(v.point.x,v.point.y,z))
+                        return copy
                     }
                     let edges = try path.geometry().edges
                     result.lines += edges

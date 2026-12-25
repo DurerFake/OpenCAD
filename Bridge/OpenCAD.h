@@ -13,6 +13,10 @@ typedef struct { double x,y,bulge,start,end; } OCVertexData;
 // Signed left offset. Returns vertex count or zero, never edits the input.
 size_t oc_offset_polyline(const OCVertexData *input,size_t count,int closed,double distance,
                           int round_join,OCVertexData *output,size_t capacity);
+// Zero tolerance selects analytic tangent arcs. Positive tolerance bounds
+// the chord error of a cubic interpolant, in drawing units.
+size_t oc_fit_polyline(const OCVertexData *input,size_t count,int closed,double tolerance,
+                       OCVertexData *output,size_t capacity);
 typedef struct {
     double angle,x,y,dx,dy;
     unsigned count;

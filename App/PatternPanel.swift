@@ -125,14 +125,15 @@ struct PatternPreview: View {
         Canvas { context,size in
             let drawing = Drawing()
             drawing.lines = group + copies
-            let originalCount = group.count
             drawing.fit(buildIndices:false)
             let camera = Camera()
-            for (index,line) in drawing.lines.enumerated() {
+            for (index,lines) in [group,copies].enumerated() {
                 var path = Path()
-                path.move(to:camera.screen(line.a,in:drawing,size:size))
-                path.addLine(to:camera.screen(line.b,in:drawing,size:size))
-                context.stroke(path,with:.color(index < originalCount ? .orange : .mint),lineWidth:2)
+                for line in lines {
+                    path.move(to:camera.screen(line.a,in:drawing,size:size))
+                    path.addLine(to:camera.screen(line.b,in:drawing,size:size))
+                }
+                context.stroke(path,with:.color(index == 0 ? .orange : .mint),lineWidth:2)
             }
         }
     }

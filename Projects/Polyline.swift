@@ -23,9 +23,12 @@ struct Polyline: Identifiable, Codable, Equatable {
     var id: UInt64
     var layer: String
     var z = 0.0
-    var closed = false
-    var vertices = [PolyVertex]()
+    var closed = false { didSet { if closed != oldValue { fitNodes = nil } } }
+    var vertices = [PolyVertex]() { didSet { fitNodes = nil } }
     var rgb: UInt32?
+    // Local construction geometry only. Direct topology changes invalidate
+    // it so DECURVE cannot silently discard a later vertex edit.
+    var fitNodes: [PolyVertex]?
     var edgeCount: Int { vertices.count - (closed ? 0 : 1) }
     static var newID: UInt64 { UInt64.random(in:(1 << 63)...UInt64.max) }
     static var invalid: CADFailure { CADFailure(reason:"请检查顶点、重复坐标、凸度和非负线宽。") }
@@ -35,6 +38,14 @@ struct Polyline: Identifiable, Codable, Equatable {
         guard args.first == "PLINE" else { throw invalid }
         args.removeFirst()
         var result = Polyline(id:newID,layer:layer)
+        var fitting: String?
+        if args.last == "FIT" {
+            fitting = "FIT"
+            args.removeLast()
+        } else if args.count >= 2, args.dropLast().last == "SPLINE" {
+            fitting = args.suffix(2).joined(separator:" ")
+            args.removeLast(2)
+        }
         if args.last == "C" { result.closed = true; args.removeLast() }
         for arg in args {
             let relative = arg.first == "@"
@@ -45,6 +56,7 @@ struct Polyline: Identifiable, Codable, Equatable {
             result.vertices.append(PolyVertex(point:base + SIMD2(x,y),bulge:values.count == 3 ? Double(values[2]) ?? .nan : 0))
         }
         _ = try result.geometry()
+        if let fitting { return try result.fitting(command:fitting) }
         return result
     }
 
@@ -98,11 +110,15 @@ struct Polyline: Identifiable, Codable, Equatable {
     }
 
     mutating func reverse() {
-        let old = vertices
-        vertices = old.indices.reversed().map { i in
-            let prev = old[(i+old.count-1)%old.count]
-            return PolyVertex(point:old[i].point,bulge:-prev.bulge,start:prev.end,end:prev.start)
+        func reversed(_ old: [PolyVertex]) -> [PolyVertex] {
+            old.indices.reversed().map { i in
+                let prev = old[(i+old.count-1)%old.count]
+                return PolyVertex(point:old[i].point,bulge:-prev.bulge,start:prev.end,end:prev.start)
+            }
         }
+        let saved = fitNodes.map(reversed)
+        vertices = reversed(vertices)
+        fitNodes = saved
     }
 
     func broken(at i: Int) throws -> [Polyline] {

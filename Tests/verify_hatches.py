@@ -160,6 +160,18 @@ arc = trimmed.entitydb["40"]
 assert arc.dxftype() == "ARC" and arc.dxf.layer == "Symbols"
 assert arc.dxf.center.isclose((75, 70, 0)) and arc.dxf.radius == 6
 assert arc.dxf.start_angle == 0 and arc.dxf.end_angle == 180
+fitted, _ = read("fitted", 0)
+frame = fitted.entitydb["3A"]
+assert frame.closed and frame.dxf.layer == "Walls"
+assert list(frame.get_points("xy")) == list(original.entitydb["3A"].get_points("xy"))
+assert all(isclose(b, 2**0.5 - 1) for b, in frame.get_points("b"))
+curve, = [p for p in fitted.modelspace().query("LWPOLYLINE") if p.dxf.handle != "3A"]
+assert not curve.closed and curve.dxf.layer == "Walls"
+nodes = list(curve.get_points("xy"))
+assert nodes[0] == (200, 0) and (210, 10) in nodes and nodes[-1] == (220, 0)
+for x, y, bulge in curve.get_points("xyb"):
+    t = (10-abs(x-210))/10
+    assert not bulge and 0 <= t <= 1 and abs(y-(15*t-5*t**3)) < 1e-8
 offset, _ = read("offset", 0)
 paths = list(offset.modelspace().query("LWPOLYLINE"))
 assert len(paths) == 3 and all(p.closed and p.dxf.layer == "Walls" for p in paths)

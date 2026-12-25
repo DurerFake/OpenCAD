@@ -102,6 +102,11 @@ struct PolyPanel: View {
     private var vertexSection: some View {
         Section("点选顶点，橙色表示当前顶点") {
             PolyCanvas(shape:shape,index:$index)
+            if let metrics = PolylineMeasures(shape) {
+                Text(String(format:"中心线长度 %.7g",metrics.length) +
+                    (metrics.area.map { String(format:" · 闭合面积 %.7g",$0) } ?? ""))
+                    .font(.caption.monospacedDigit())
+            }
             Stepper("顶点 \(index+1) / \(shape.vertices.count)",value:$index,in:0...max(0,shape.vertices.count-1))
             if shape.vertices.indices.contains(index) {
                 let v = shape.vertices[index]
@@ -149,8 +154,20 @@ struct PolyPanel: View {
                 if let error { Text(error).foregroundStyle(.orange) }
                 Section("路径") {
                     if shape != source || !merged.isEmpty {
-                        Text("添加偏移副本时会一并保存当前路径的修改。").font(.footnote)
+                        Text("拟合或添加偏移副本时会一并保存当前路径的修改。").font(.footnote)
                     }
+                    NavigationLink("曲线拟合与恢复") {
+                        PolylineFitPanel(source:shape) { fitted,copy in
+                            if copy {
+                                var path = fitted
+                                path.id = Polyline.newID
+                                if shape == source && merged.isEmpty {
+                                    commit(PolyChange(remove:[],add:[path]))
+                                    dismiss()
+                                } else { finish([shape,path]) }
+                            } else { finish([fitted]) }
+                        }
+                    }.disabled(!input.isEmpty)
                     NavigationLink("偏移副本") {
                         PolylineOffsetPanel(source:shape) { copy in
                             if shape == source && merged.isEmpty {
@@ -185,7 +202,7 @@ struct PolyPanel: View {
                         catch { self.error = error.localizedDescription }
                     }.disabled(!shape.closed && (index == 0 || index == shape.vertices.count-1))
                 }
-                Text("凸度为 0 时为直线，1 或 −1 为两个方向的半圆。线宽应用于当前顶点的出段。改动只保存到本地项目。").font(.footnote)
+                Text("凸度为 0 时为直线，1 或 −1 为两个方向的半圆。线宽应用于当前顶点的出段。修改自动保存到本地项目，导出副本时会核对顶点和圆弧。").font(.footnote)
             }
             .navigationTitle("编辑多段线").navigationBarTitleDisplayMode(.inline)
             .toolbar {
