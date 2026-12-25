@@ -32,6 +32,10 @@ struct FontUsage: Identifiable {
     var total = 0
     var drawn = 0
     var multiline = 0
+    var mixed = 0
+    var formatted = 0
+    var strokeRows = 0
+    var systemRows = 0
     var limited = 0
     var example: String?
 }
@@ -42,14 +46,40 @@ extension Drawing {
         var result = [UInt64:FontUsage]()
         var budget = 2_000_000
         var misses = 0
+        var paragraphBudget = 2_000_000
+        var rowsLeft = 100_000
         for i in labels.indices {
+            if var info = labels[i].mtext {
+                info.layout = nil
+                if paragraphBudget > 0 && rowsLeft > 0 {
+                    let font = labels[i].font.flatMap { fonts[$0.id] }
+                    info.layout = MTextLayout(labels[i],font:budget > 0 && misses < 512 ? font : nil)
+                    paragraphBudget -= labels[i].text.utf8.count
+                    rowsLeft -= info.layout?.rows.count ?? 0
+                }
+                labels[i].mtext = info
+            }
             guard var style = labels[i].font else { continue }
             style.strokes = nil
             let id = style.id
             var usage = result[id] ?? FontUsage(style:style)
             usage.total += 1
-            if labels[i].frame == nil {
+            if labels[i].mtextWidth != nil {
                 usage.multiline += 1
+                if let layout = labels[i].mtext?.layout {
+                    if layout.formatted { usage.formatted += 1 }
+                    usage.strokeRows += layout.strokeCount
+                    usage.systemRows += layout.fallbackCount
+                    if layout.strokeCount > 0 {
+                        usage.drawn += 1
+                        if layout.fallbackCount > 0 { usage.mixed += 1 }
+                    }
+                    if layout.example != nil {
+                        misses += 1
+                        if usage.example == nil { usage.example = layout.example }
+                    }
+                    if layout.strokeCount > 0 { budget -= layout.cost }
+                } else { usage.limited += 1 }
             } else if !style.vertical, let font = fonts[id] {
                 if budget <= 0 || misses >= 512 {
                     usage.limited += 1
@@ -122,7 +152,7 @@ extension Library {
             fonts[id] = try SHXFont(data:data)
             drawing.applyFonts(fonts)
             guard !row.style.vertical, (drawing.fontReport.first(where:{ $0.id == id })?.drawn ?? 0) > 0 else {
-                throw CADFailure(reason:"该字体无法绘制此样式下的任何完整单行文字，已保留原设置。")
+                throw CADFailure(reason:"该字体无法绘制此样式下的任何完整文字行，已保留原设置。")
             }
             try data.write(to:dest,options:.atomic)
         } else {

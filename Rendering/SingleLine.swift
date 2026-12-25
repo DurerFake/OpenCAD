@@ -77,6 +77,7 @@ private final class LineMetrics {
 struct SingleLine {
     let line: CTLine?
     let strokes: StrokeRun?
+    let paragraph: MTextLayout?
     let origin, x, y: SIMD3<Double>
     let bottom, along, up: SIMD3<Double>
     var corners: [SIMD3<Double>] { [bottom,bottom+along,bottom+up,bottom+along+up] }
@@ -84,9 +85,17 @@ struct SingleLine {
 
     init?(_ label: CADLabel) {
         guard let frame = label.frame else { return nil }
+        paragraph = label.mtext?.layout
+        if label.mtextWidth != nil && paragraph == nil { return nil }
         strokes = label.font?.strokes
         let width, ascent, descent, cap: Double
-        if let run = strokes {
+        if let layout = paragraph {
+            line = nil
+            width = layout.width
+            ascent = layout.height
+            descent = 0
+            cap = 1
+        } else if let run = strokes {
             line = nil
             width = run.width
             ascent = run.above
@@ -101,7 +110,7 @@ struct SingleLine {
             cap = max(1,Double(CTFontGetCapHeight(LineMetrics.font)))
         }
         let natural = hypot(frame.across.x,frame.across.y) * width / cap
-        let fit = frame.length > 0 ? frame.length/natural : 1
+        let fit = frame.length > 0 && natural > 0 ? frame.length/natural : 1
         x = frame.across * (fit/cap)
         y = frame.up * ((frame.proportional ? fit : 1)/cap)
         along = x * width

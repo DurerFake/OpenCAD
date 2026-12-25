@@ -76,13 +76,31 @@ struct TextOverlay: View {
                         cg.textMatrix = .identity
                         cg.textPosition = .zero
                         let ink = UIColor(match ? Color.yellow : color).cgColor
-                        if let run = line.strokes {
+                        func drawStroke(_ run: StrokeRun,_ factor: CGFloat) {
                             cg.setStrokeColor(ink)
-                            cg.setLineWidth(max(0.8/sqrt(area),CGFloat(run.above)*0.035))
+                            cg.setLineWidth(max(0.8*factor/sqrt(area),CGFloat(run.above)*0.035))
                             cg.setLineJoin(.round)
                             cg.setLineCap(.round)
                             cg.addPath(run.path)
                             cg.strokePath()
+                        }
+                        if let layout = line.paragraph {
+                            for row in layout.rows {
+                                cg.saveGState()
+                                cg.translateBy(x:0,y:CGFloat(layout.height-row.baseline))
+                                let cap = CGFloat(row.cap)
+                                cg.scaleBy(x:1/cap,y:1/cap)
+                                cg.textMatrix = .identity
+                                cg.textPosition = .zero
+                                if let path = row.strokes { drawStroke(path,cap) }
+                                else if let text = row.line {
+                                    cg.setFillColor(ink)
+                                    CTLineDraw(text,cg)
+                                }
+                                cg.restoreGState()
+                            }
+                        } else if let run = line.strokes {
+                            drawStroke(run,1)
                         } else if let text = line.line {
                             cg.setFillColor(ink)
                             CTLineDraw(text,cg)

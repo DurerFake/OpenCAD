@@ -27,7 +27,7 @@ struct TextPanel: View {
                 Text(label.layer + " · #" + String(label.textID ?? 0,radix:16,uppercase:true))
                     .font(.caption).foregroundStyle(.secondary)
                 if label.mtextWidth != nil { Text("多行文字").font(.caption).foregroundStyle(.secondary) }
-                Text(label.text)
+                Text(label.displayText)
                 if locked { Text("图层已锁定").font(.caption).foregroundStyle(.orange) }
                 else if batch {
                     if let next = change(i) {
@@ -56,7 +56,7 @@ struct TextPanel: View {
     var body: some View {
         let indices = drawing.labels.indices.filter { i in
             let label = drawing.labels[i]
-            return label.textID != nil && (find.isEmpty || label.text.contains(find))
+            return label.textID != nil && (find.isEmpty || label.displayText.contains(find))
         }
         NavigationStack {
             List {

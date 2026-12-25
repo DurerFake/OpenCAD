@@ -64,7 +64,7 @@ struct PaperPanel: View {
                 if !page.fontReport.isEmpty {
                     Menu("布局字体与替代显示") {
                         ForEach(page.fontReport) { row in
-                            Text("\(row.style.name) · SHX \(row.drawn) 条 · 系统字体 \(row.total-row.drawn) 条")
+                            Text("\(row.style.name) · 含 SHX \(row.drawn) 个 · 仅系统字体 \(row.total-row.drawn) 个")
                         }
                     }
                 }

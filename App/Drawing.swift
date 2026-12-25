@@ -17,14 +17,16 @@ struct CADLabel: Equatable {
     var mtextWidth: Double?
     var frame: TextFrame?
     var font: DrawingFont?
+    var mtext: MTextInfo?
+    var displayText: String { mtext?.layout?.plain ?? text }
 
     func matches(_ query: String) -> Bool {
-        !query.isEmpty && (text.localizedCaseInsensitiveContains(query) ||
+        !query.isEmpty && (displayText.localizedCaseInsensitiveContains(query) ||
             attributeTag?.localizedCaseInsensitiveContains(query) == true)
     }
 
     var searchTitle: String {
-        guard let tag = attributeTag else { return text }
+        guard let tag = attributeTag else { return displayText }
         return tag + " · " + text
     }
 }
@@ -140,12 +142,12 @@ final class Drawing {
                 d.omissions[name + " · 文字编码或位置异常",default:0] += 1
                 return
             }
-            let plain = value.replacingOccurrences(of:"\\P",with:"\n")
+            let plain = boxWidth >= 0 ? MText.paragraphs(value) : value
             d.labels.append(CADLabel(position:.init(origin.x,origin.y,origin.z),layer:name,
                                      text:plain,height:height,angle:angle,block:d.activeBlock,attachment:Int(attachment),rgb:d.activeRGB,attributeTag:tag,attributeID:tag == nil || id == 0 ? nil : id,
                                      textID:independentText != 0 && id != 0 && d.activeBlock == nil && d.layoutID == 0 ? id : nil,
                                      mtextWidth:boxWidth >= 0 && boxWidth.isFinite ? boxWidth : nil,frame:TextFrame(frame),
-                                     font:DrawingFont(frame,decode:decode)))
+                                     font:DrawingFont(frame,decode:decode),mtext:boxWidth >= 0 ? MTextInfo(frame) : nil))
         }, { raw,layer,a,b,c in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()

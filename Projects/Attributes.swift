@@ -64,7 +64,7 @@ struct AttributeChange: Codable {
                     guard section == "ENTITIES", multi, !opaque, let start, let value,
                           found.insert(id).inserted, MText.valid(change.before),
                           let decoded = CADText.decode(chunks,page:version >= "AC1021" ? 0 : page),
-                          decoded.replacingOccurrences(of:"\\P",with:"\n") == change.before else { throw TextChange.invalid }
+                          MText.paragraphs(decoded) == change.before else { throw TextChange.invalid }
                     let eol = Data((value.upperBound < data.endIndex && data[value.upperBound] == 13 ? "\r\n" : "\n").utf8)
                     edits.append((start..<value.upperBound,try MText.dxf(change.value,modern:version >= "AC1021",page:page,eol:eol)))
                     return

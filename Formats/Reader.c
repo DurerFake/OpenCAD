@@ -145,13 +145,18 @@ static int single_text(Sink *s,const void *text,OCPoint p,OCPoint q,double heigh
 }
 static void emit_text(Sink *s,const void *text,OCPoint p,double height,double angle,unsigned attachment,int type,double box_width,Dwg_Object *o){
     OCTextFrame frame={0};
-    font_info(&frame,o,o->tio.entity->tio.MTEXT->style);
-    OCPoint start=world(s,p);
-    OCPoint x=world(s,(OCPoint){p.x+cos(angle),p.y+sin(angle),p.z});
-    OCPoint y=world(s,(OCPoint){p.x-sin(angle),p.y+cos(angle),p.z});
-    s->label(s->context,s->id,s->layer,text,s->wide,start,
-             height*hypot(y.x-start.x,y.y-start.y),atan2(x.y-start.y,x.x-start.x),attachment,s->tag,s->codepage,s->depth || s->dimension ? 0 : type,
-             type!=2 ? -1 : box_width>0 && isfinite(box_width) ? box_width*hypot(x.x-start.x,x.y-start.y) : 0,frame);
+    const Dwg_Entity_MTEXT *m=o->tio.entity->tio.MTEXT;
+    font_info(&frame,o,m->style);
+    frame.spacing=m->linespace_factor;
+    frame.spacingStyle=m->linespace_style;
+    frame.flow=m->flow_dir;
+    OCPoint x=world_vector(s,(OCPoint){cos(angle),sin(angle),0});
+    OCPoint y=world_vector(s,(OCPoint){-sin(angle),cos(angle),0});
+    frame.across=(OCPoint){x.x*height,x.y*height,0};
+    frame.up=(OCPoint){y.x*height,y.y*height,0};
+    s->label(s->context,s->id,s->layer,text,s->wide,world(s,p),
+             height*hypot(y.x,y.y),atan2(x.y,x.x),attachment,s->tag,s->codepage,s->depth || s->dimension ? 0 : type,
+             box_width>0 && isfinite(box_width) ? box_width*hypot(x.x,x.y) : 0,frame);
 }
 static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
     if(!s->face || !s->remaining) return;

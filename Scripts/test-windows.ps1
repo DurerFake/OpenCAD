@@ -48,7 +48,7 @@ Confirm-OpenCADStep
 & $Zig cc "-I$inc" -IBridge Tests/move.c .build/geometry.o $lib -o .build/move.exe
 Confirm-OpenCADStep
 $d = "Vendor/libredwg/test/test-data"
-& .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" "$d/2000/PolyLine3D.dwg" Fixtures/Studio.dxf Fixtures/Studio.dwg Fixtures/Notes.dxf Fixtures/Notes.dwg Fixtures/Alignment.dxf Fixtures/Alignment.dwg Fixtures/Stroke.dxf Fixtures/Stroke.dwg Fixtures/Nested.dxf Fixtures/Mesh.dxf Fixtures/Plan.dxf Fixtures/Hatch.dxf Fixtures/Gasket.dxf Fixtures/Gasket.dwg
+& .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" "$d/2000/PolyLine3D.dwg" Fixtures/Studio.dxf Fixtures/Studio.dwg Fixtures/Notes.dxf Fixtures/Notes.dwg Fixtures/Alignment.dxf Fixtures/Alignment.dwg Fixtures/Stroke.dxf Fixtures/Stroke.dwg Fixtures/Paragraph.dxf Fixtures/Paragraph.dwg Fixtures/Nested.dxf Fixtures/Mesh.dxf Fixtures/Plan.dxf Fixtures/Hatch.dxf Fixtures/Gasket.dxf Fixtures/Gasket.dwg
 Confirm-OpenCADStep
 & "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Dimensions.dwg Fixtures/Dimensions.dxf
 Confirm-OpenCADStep

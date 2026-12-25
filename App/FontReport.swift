@@ -28,12 +28,16 @@ struct FontReport: View {
                 LabeledContent("大字体",value:DrawingFont.filename(style.big))
                 Text("暂不解析 Bigfont 大字体。缺字时整行改用系统字体。").font(.footnote)
             }
-            LabeledContent("SHX 绘制",value:"\(row.drawn) / \(row.total)")
-            LabeledContent("系统字体预览",value:"\(row.total-row.drawn)")
+            LabeledContent("使用 SHX 的对象",value:"\(row.drawn) / \(row.total)")
+            LabeledContent("仅使用系统字体",value:"\(row.total-row.drawn)")
             if drawing.invalidFonts.contains(row.id) {
                 Text("本地字体副本不可用，请重新导入。").foregroundStyle(.orange)
             }
-            if row.multiline > 0 { Text("多行文字 \(row.multiline) 条使用系统字体。").font(.footnote) }
+            if row.multiline > 0 {
+                Text("多行文字共 \(row.multiline) 个对象，SHX 绘制 \(row.strokeRows) 行，系统字体绘制 \(row.systemRows) 行。").font(.footnote)
+                if row.mixed > 0 { Text("其中 \(row.mixed) 个对象有部分段落使用系统字体。").font(.footnote) }
+                if row.formatted > 0 { Text("含格式的 \(row.formatted) 个对象使用系统字体近似排版。").font(.footnote) }
+            }
             if row.limited > 0 { Text("超过绘制容量的 \(row.limited) 条文字使用系统字体。").font(.footnote) }
             if let example = row.example {
                 Text("缺字或不支持的笔画示例").font(.caption)
@@ -41,7 +45,7 @@ struct FontReport: View {
             }
             if style.vertical {
                 Text("竖排样式暂按横排预览。")
-            } else if row.total > row.multiline {
+            } else {
                 Button(installed ? "替换本项目的 SHX" : "从文件选择 SHX") {
                     target = row.id
                     importing = true
@@ -61,7 +65,7 @@ struct FontReport: View {
 
     var body: some View {
         List {
-            Text("为当前项目的文字样式指定本地 SHX。支持横排单行文字与图块属性。每份字体最多 8 MB，仅供本机预览，导出时保留原图字体引用。")
+            Text("为当前项目的文字样式指定本地 SHX。支持横排单行文字、纯文本多行文字与图块属性。多行文字缺字时按段落替代。每份字体最多 8 MB，仅供本机预览，导出时保留原图字体引用。")
                 .font(.footnote)
             if drawing.fontReport.isEmpty { Text("未找到可识别的文字样式。") }
             ForEach(drawing.fontReport) { row in usage(row) }

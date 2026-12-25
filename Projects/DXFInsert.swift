@@ -64,7 +64,7 @@ struct DXFInsert {
     static func sameLabel(_ a: CADLabel,_ b: CADLabel) -> Bool {
         if a == b { return true }
         guard a.block != nil, a.block == b.block, a.layer == b.layer, a.rgb == b.rgb,
-              a.font == b.font, a.attachment == b.attachment, a.attributeTag == b.attributeTag, a.attributeID == b.attributeID, a.textID == b.textID, a.text == b.text, a.paperClip == b.paperClip else { return false }
+              a.font == b.font, a.mtext == b.mtext, a.attachment == b.attachment, a.attributeTag == b.attributeTag, a.attributeID == b.attributeID, a.textID == b.textID, a.text == b.text, a.paperClip == b.paperClip else { return false }
         if let frame = a.frame {
             guard let other = b.frame, frame.equivalent(other) else { return false }
         } else if b.frame != nil { return false }

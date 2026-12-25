@@ -45,6 +45,7 @@ struct Home: View {
                 }
                 if search.isEmpty {
                     Section("离线示例") {
+                        sample("Paragraph","dwg","多行文字排版与混合字体","text.justify.left")
                         sample("Stroke","dwg","SHX 笔画与缺字替代","textformat")
                         sample("Alignment","dwg","文字对齐与镜像","text.aligncenter")
                         sample("Notes","dwg","多行文字与图纸说明","text.alignleft")
@@ -510,7 +511,7 @@ struct Viewer: View {
                 editingText = false
                 save(state)
             }) { label in
-                query = label.text
+                query = label.displayText
                 hidden.remove(label.layer)
                 camera = Camera.focused(label,in:drawing,size:canvasSize)
                 orbit = false
