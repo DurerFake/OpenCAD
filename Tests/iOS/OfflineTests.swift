@@ -1337,6 +1337,91 @@ final class OfflineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
     }
 
+    func testCircleHatchContactAndElevation() throws {
+        let outer = CADCircle(center:.zero,radius:25).boundary(id:1,layer:"0")
+        let spec = HatchSpec(style:.solid,holes:[2])
+        func build(_ c: CADCircle) throws -> Hatch {
+            try spec.build(outer,in:[2:c.boundary(id:2,layer:"0")])
+        }
+        let a = 0.017
+        let tangent = SIMD3<Double>(16*cos(a),16*sin(a),0)
+        XCTAssertThrowsError(try build(CADCircle(center:tangent,radius:9)))
+        XCTAssertThrowsError(try build(CADCircle(center:.init(30,0,0),radius:2)))
+        XCTAssertThrowsError(try build(CADCircle(center:.init(0,0,1),radius:9)))
+        let ring = try build(CADCircle(center:.zero,radius:9))
+        XCTAssertEqual(ring.area,544 * Double.pi,accuracy:0.6)
+        let rect = try Polyline.parse("PLINE -10,-10 10,-10 10,10 -10,10 C",layer:"0")
+        XCTAssertTrue(rect.touches(CADCircle(center:.zero,radius:10)))
+        XCTAssertFalse(rect.touches(CADCircle(center:.zero,radius:9)))
+        let cap = try Polyline.parse("PLINE -10,0,1 10,0 C",layer:"0")
+        XCTAssertTrue(cap.touches(CADCircle(center:.init(0,-7,0),radius:3)))
+        XCTAssertFalse(cap.touches(CADCircle(center:.init(0,-7,0),radius:2)))
+    }
+
+    func testCircleHatchLinkedRoundTrip() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dxf"))
+        let (base,d) = try await Library.shared.importFile(url)
+        XCTAssertEqual(d.hatches.first?.original?.links,[0x2f,0x30])
+        XCTAssertEqual(d.fillPaths().count,5)
+        var left = try XCTUnwrap(CurveEdit(in:d,id:0x30))
+        left.radius = 7
+        left.center.x = 2
+        let spec = HatchSpec(style:.solid,holes:[0x33,0x34],firstRGB:0x4488aa)
+        let add = Edit(hatch:HatchChange(boundary:0x32,spec:spec))
+        let history = History(done:[Edit(curve:left),add])
+        _ = try await Library.shared.save(history,item:base,source:d)
+        let saved = try await Library.shared.open(base)
+        XCTAssertEqual(saved.hatches.count,2)
+        XCTAssertEqual(saved.hatches[0].area,576 * Double.pi,accuracy:0.6)
+        XCTAssertEqual(saved.hatches[1].area,544 * Double.pi - 24,accuracy:0.6)
+        XCTAssertEqual(try saved.replay(History()).hatches.count,1)
+        let first = try await Library.shared.export(base,scene:saved,target:"dxf")
+        try storeHatchProbe(first.bytes,"circle-links")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try first.bytes.write(to:file)
+        let (item,opened) = try await Library.shared.importFile(file)
+        let original = try XCTUnwrap(opened.hatches.last?.original)
+        XCTAssertEqual(original.links,[0x32,0x33,0x34])
+        var outer = try XCTUnwrap(CurveEdit(in:opened,id:0x32))
+        var hole = try XCTUnwrap(CurveEdit(in:opened,id:0x33))
+        outer.radius = 27
+        hole.radius = 8
+        hole.center.x = 67
+        var slot = try XCTUnwrap(opened.polylines[0x34])
+        slot.vertices[0].point.x = 48
+        slot.vertices[3].point.x = 48
+        let poly = Edit(poly:PolyChange(remove:[slot.id],add:[slot]))
+        let changes = History(done:[Edit(curve:outer),Edit(curve:hole),poly])
+        let changed = try opened.replay(changes)
+        let second = try await Library.shared.export(item,scene:changed,target:"dxf")
+        try storeHatchProbe(second.bytes,"circle-resized")
+        try second.bytes.write(to:file)
+        let reopened = try Drawing.load(file)
+        XCTAssertEqual(reopened.hatches.last?.original?.links,original.links)
+        XCTAssertEqual(try XCTUnwrap(reopened.hatches.last).area,665 * Double.pi - 30,accuracy:0.7)
+        XCTAssertEqual(try Data(contentsOf:item.url),first.bytes)
+        XCTAssertEqual(try Data(contentsOf:base.url),try Data(contentsOf:url))
+
+        hole.center.x = 100
+        XCTAssertThrowsError(try opened.replay(History(done:[Edit(curve:hole)])))
+        XCTAssertThrowsError(try opened.replay(History(done:[Edit(removing:[0x33])])))
+        let raw = String(decoding:first.bytes,as:UTF8.self)
+        let damaged = raw.replacingOccurrences(of:"{ACAD_REACTORS",with:"{INVALID")
+        let circle = try XCTUnwrap(changed.circles[0x33])
+        XCTAssertThrowsError(try DXFPolyline.patch(Data(damaged.utf8),shapes:[:],circles:[0x33:circle],fills:[original]))
+    }
+
+    func testNewCircleHatchBoundaryGetsPersistentHandle() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
+        let (base,d) = try await Library.shared.importFile(url)
+        let hole = Edit(create:try Primitive("CIRCLE 100,-35 10",layer:"0"))
+        let fill = Edit(hatch:HatchChange(boundary:0x35,spec:HatchSpec(style:.solid,holes:[hole.id])))
+        let scene = try d.replay(History(done:[hole,fill]))
+        let output = try await Library.shared.export(base,scene:scene,target:"dxf")
+        try storeHatchProbe(output.bytes,"circle-new")
+    }
+
     func testReopenedHatchFollowsBoundaryEdits() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
         let (base,d) = try await Library.shared.importFile(url)

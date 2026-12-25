@@ -8,6 +8,7 @@ enum DXFHatch {
         guard scene.hatches.count == check.hatches.count else { throw invalid }
         let original = Set(scene.importedHatches.compactMap { $0.original?.id })
         let added = scene.hatchSpecs.keys.filter { !original.contains($0) }.sorted()
+        let paths = scene.fillPaths(Set(added).union(scene.hatchSpecs.values.flatMap { $0.holes }))
         for (i,a) in scene.hatches.enumerated() {
             let b = check.hatches[i]
             guard a.block == b.block, a.layer == b.layer, near(a.area,b.area),
@@ -36,7 +37,7 @@ enum DXFHatch {
                 let keys = [added[j]]+spec.holes
                 guard record.links == keys.map({ handles[$0] ?? $0 }), record.loops.count == keys.count else { throw invalid }
                 for (key,id) in zip(keys,[record.id]+record.spec.holes) {
-                    guard let source = scene.polylines[key], let loop = record.loops[id], source.z == loop.z,
+                    guard let source = paths[key], let loop = record.loops[id], source.z == loop.z,
                           source.vertices.count == loop.vertices.count,
                           zip(source.vertices,loop.vertices).allSatisfy({ $0.point == $1.point && $0.bulge == $1.bulge }) else { throw invalid }
                 }
@@ -75,6 +76,7 @@ enum DXFHatch {
         let imported = Set(scene.importedHatches.compactMap { $0.original?.id })
         let fresh = scene.hatchSpecs.keys.filter { !imported.contains($0) }.sorted()
         func persistent(_ id: UInt64) -> UInt64 { handles[id] ?? id }
+        let paths = scene.fillPaths(Set(fresh).union(scene.hatchSpecs.values.flatMap { $0.holes }))
         var boundaries = Set<UInt64>()
         for key in fresh {
             guard let spec = scene.hatchSpecs[key] else { throw invalid }
@@ -89,7 +91,7 @@ enum DXFHatch {
             if code == 0 {
                 if let first = fields.first, first.code == 5, let id = UInt64(first.value,radix:16),
                    (kind == "HATCH" && scene.hatchSpecs[id] != nil) ||
-                   (kind == "LWPOLYLINE" && boundaries.contains(id)) {
+                   ((kind == "LWPOLYLINE" || kind == "CIRCLE") && boundaries.contains(id)) {
                     records[id] = fields
                 }
                 fields.removeAll(keepingCapacity:true)
@@ -125,7 +127,7 @@ enum DXFHatch {
                 guard owner == nil, let block else { throw invalid }
                 owner = block
             }
-            if section == "ENTITIES", kind == "HATCH" || kind == "LWPOLYLINE" {
+            if section == "ENTITIES", kind == "HATCH" || kind == "LWPOLYLINE" || kind == "CIRCLE" {
                 guard fields.count < 600010 else { throw invalid }
                 fields.append(field)
             }
@@ -144,8 +146,8 @@ enum DXFHatch {
             guard let spec = scene.hatchSpecs[key] else { throw invalid }
             let existing = imported.contains(key)
             let source = scene.hatches.first { $0.original?.id == key }?.original
-            guard let path = source?.outer ?? scene.polylines[key] else { throw invalid }
-            let hatch = try spec.build(path,in:source?.loops ?? scene.polylines)
+            guard let path = source?.outer ?? paths[key] else { throw invalid }
+            let hatch = try spec.build(path,in:source?.loops ?? paths)
             guard hatch.firstRGB <= 0xffffff, hatch.lastRGB <= 0xffffff else { throw invalid }
             let solid = hatch.rows.isEmpty
             let name = solid ? "SOLID" : "OPENCAD"
@@ -193,9 +195,15 @@ enum DXFHatch {
                 additions += pair(210,0.0)+pair(220,0.0)+pair(230,1.0)+pair(2,name)+pair(70,solid ? 1 : 0)
                 additions += pair(71,1)+pair(91,1+spec.holes.count)
                 for id in [key]+spec.holes {
-                    guard let loop = scene.polylines[id] else { throw invalid }
+                    guard let loop = paths[id] else { throw invalid }
                     let handle = persistent(id)
                     reactors[handle,default:[]].append(next)
+                    if let circle = scene.circles[id] {
+                        additions += pair(92,id == key ? 1 : 0)+pair(93,1)+pair(72,2)
+                        additions += pair(10,circle.center.x)+pair(20,circle.center.y)+pair(40,circle.radius)
+                        additions += pair(50,0)+pair(51,360)+pair(73,1)+pair(97,1)+pair(330,hex(handle))
+                        continue
+                    }
                     let curved = loop.vertices.contains { $0.bulge != 0 }
                     additions += pair(92,id == key ? 3 : 2)+pair(72,curved ? 1 : 0)+pair(73,1)+pair(93,loop.vertices.count)
                     for v in loop.vertices {
@@ -215,7 +223,7 @@ enum DXFHatch {
         for (id,refs) in reactors {
             guard let f = records[id], f.map({ $0.code }).starts(with:[5,330,100,8]),
                   UInt64(f[1].value,radix:16) == owner, f[2].value == "AcDbEntity",
-                  f.contains(where:{ $0.code == 100 && $0.value == "AcDbPolyline" }),
+                  f.contains(where:{ $0.code == 100 && ["AcDbPolyline","AcDbCircle"].contains($0.value) }),
                   !f.contains(where:{ $0.code == 102 || $0.code == 67 || $0.code >= 1000 }) else { throw invalid }
             let links = refs.map { pair(330,hex($0)) }.joined()
             changes.append((f[1].start..<f[1].start,pair(102,"{ACAD_REACTORS")+links+pair(102,"}")))

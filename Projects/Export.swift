@@ -517,12 +517,22 @@ extension Library {
             let isolated = try definitions.isolateDWG(shared,scene:scene,handles:handles)
             patched = try DWGLinePatch.erasing(isolated,targets:removals)
         } else {
-            let updated = changed.isEmpty && curves.isEmpty ? original : try DXFPatch.update(original,lines:changed,curves:curves)
+            let fills = scene.importedHatches.compactMap { $0.original }
+            var ordinary = curves
+            var linked = [UInt64:CADCircle]()
+            for fill in fills {
+                for id in fill.links where ordinary[id] != nil && scene.baseCircles[id] != nil {
+                    guard let circle = scene.circles[id] else { throw DXFHatch.invalid }
+                    linked[id] = circle
+                    ordinary[id] = nil
+                }
+            }
+            let updated = changed.isEmpty && ordinary.isEmpty ? original : try DXFPatch.update(original,lines:changed,curves:ordinary)
             var geometry = shapes
             for id in shapes.keys {
                 if let source = scene.basePolylines[id] { geometry[id]?.layer = source.layer }
             }
-            let paths = try DXFPolyline.patch(updated,shapes:geometry,fills:scene.importedHatches.compactMap { $0.original })
+            let paths = try DXFPolyline.patch(updated,shapes:geometry,circles:linked,fills:fills)
             let newLayers = Set(properties.filter { $0.create }.map { $0.layer })
             let appended = try DXFAppend.write(paths,additions:additions,parents:parents,
                                                paths:newPaths,circles:newCircles,arcs:newArcs,created:created,newLayers:newLayers,inserts:inserts)

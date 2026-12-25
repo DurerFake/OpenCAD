@@ -59,6 +59,7 @@ struct Home: View {
                         sample("Mesh","dxf","三维网格","cube")
                         sample("Tiles","dxf","嵌套图块与镜像填充","square.on.square")
                         sample("Profiles","dxf","圆弧、椭圆与样条填充","circle.hexagongrid")
+                        sample("Gasket","dxf","圆环与关联孔洞","circle.circle")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")
                         sample("Surfaces","dxf","斜面、变宽线与视口遮挡","cube.transparent")
@@ -250,7 +251,7 @@ struct Viewer: View {
                     Button("单条直线") { pick(.line) }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("尺寸标注") { pick(.dimension) }
-                    Button("创建或修改填充") { pick(.hatch) }.disabled(!drawing.polylines.values.contains { $0.closed })
+                    Button("创建或修改填充") { pick(.hatch) }.disabled(drawing.circles.isEmpty && !drawing.polylines.values.contains { $0.closed })
                     if !drawing.importedHatches.isEmpty {
                         Menu("调整原图填充") {
                             ForEach(drawing.hatches.compactMap { $0.original }) { fill in
@@ -370,7 +371,7 @@ struct Viewer: View {
                         } else if picking == .dimension {
                             dimensionSource = picked
                         } else if picking == .hatch {
-                            hatchSource = drawing.polylines[picked.id]
+                            hatchSource = drawing.polylines[picked.id] ?? drawing.circles[picked.id]?.boundary(id:picked.id,layer:picked.layer)
                         } else if picking == .poly {
                             polySource = drawing.polylines[picked.id]
                         } else if picking == .block {

@@ -186,4 +186,29 @@ for name, expected in [("mtext", "一层平面\n\n"+"设备A"*60+"\n1:100"), ("s
     chunks = raw[len(prefix):-len(suffix)].split(b"\r\n")
     assert chunks[::2] == ([b"  3"]*3 if name == "mtext" else []) + [b"  1"]
     assert all(0 < len(part) <= 250 for part in chunks[1::2])
-print("ezdxf verified twenty-two copies including native dimension records and anonymous blocks")
+for name in ("circle-links", "circle-resized", "circle-new"):
+    doc, fills = read(name, 4 if name == "circle-new" else 2)
+    selected = fills[-1:] if name == "circle-new" else fills
+    for fill in selected:
+        assert fill.dxf.associative == 1
+        for loop in fill.paths:
+            handle, = loop.source_boundary_objects
+            source = doc.entitydb[handle]
+            assert source.get_reactors() == [fill.dxf.handle]
+            if source.dxftype() == "CIRCLE":
+                edge, = loop.edges
+                assert edge.center.isclose(source.dxf.center.xy) and edge.radius == source.dxf.radius
+                assert edge.ccw and edge.start_angle == 0 and edge.end_angle == 360
+            else:
+                assert source.dxftype() == "LWPOLYLINE" and loop.is_closed
+                assert list(loop.vertices) == list(source.get_points("xyb"))
+    if name == "circle-new":
+        assert fills[-1].paths[1].edges[0].radius == 10
+    else:
+        assert doc.entitydb["30"].dxf.center.isclose((2, 0, 0)) and doc.entitydb["30"].dxf.radius == 7
+        resized = name == "circle-resized"
+        assert doc.entitydb["32"].dxf.radius == (27 if resized else 25)
+        assert doc.entitydb["33"].dxf.center.x == (67 if resized else 65)
+        assert doc.entitydb["33"].dxf.radius == (8 if resized else 9)
+        assert doc.entitydb["34"][0][0] == (48 if resized else 49)
+print("ezdxf verified twenty-five copies including native dimension records and anonymous blocks")

@@ -1,22 +1,24 @@
 import Foundation
 
-// Replace the geometry tail of simple model-space LWPOLYLINE records only.
+// Rewrite simple model-space LWPOLYLINE and linked CIRCLE geometry.
 // Preserve the handle, owner, layer and every other object byte-for-byte.
 enum DXFPolyline {
-    static func patch(_ data: Data, shapes: [UInt64:Polyline], fills: [ImportedFill] = []) throws -> Data {
-        guard !shapes.isEmpty else { return data }
-        let invalid = CADFailure(reason:"多段线包含引用、特殊属性或不支持的记录，无法安全写回。")
+    static func patch(_ data: Data, shapes: [UInt64:Polyline], circles: [UInt64:CADCircle] = [:], fills: [ImportedFill] = []) throws -> Data {
+        let targets = Set(shapes.keys).union(circles.keys)
+        guard !targets.isEmpty else { return data }
+        let invalid = CADFailure(reason:"多段线或圆包含引用、特殊属性或不支持的记录，无法安全写回。")
         guard !data.contains(0) else { throw invalid }
         // Only allow references proven in both directions. The reactor on
-        // the polyline and the source handle in its HATCH must agree.
+        // the boundary and the source handle in its HATCH must agree.
         var linked = [UInt64:ImportedFill]()
         var expected = [UInt64:Set<UInt64>]()
         for fill in fills {
-            for id in fill.links where id != 0 && shapes[id] != nil {
+            for id in fill.links where id != 0 && targets.contains(id) {
                 guard expected[id,default:[]].insert(fill.id).inserted else { throw invalid }
                 linked[fill.id] = fill
             }
         }
+        guard circles.keys.allSatisfy({ expected[$0] != nil && shapes[$0] == nil }) else { throw invalid }
         var updated = Set<UInt64>()
         var starts = [Int]()
         var index = data.startIndex
@@ -50,7 +52,26 @@ enum DXFPolyline {
             }
             for (k,link) in source.links.enumerated() {
                 let flags = try take(92)
-                guard flags == (k == 0 ? "3" : "2") else { throw invalid }
+                if flags == (k == 0 ? "1" : "0") {
+                    guard try take(93) == "1", try take(72) == "2" else { throw invalid }
+                    let begin = i
+                    guard let x = Double(try take(10)), let y = Double(try take(20)),
+                          let radius = Double(try take(40)), radius > 0,
+                          Double(try take(50)) == 0, Double(try take(51)) == 360, try take(73) == "1",
+                          try take(97) == "1", link != 0, UInt64(try take(330),radix:16) == link,
+                          shapes[link] == nil else { throw invalid }
+                    if let circle = circles[link] {
+                        let key = k == 0 ? source.id : source.spec.holes[k-1]
+                        let old = CADCircle(center:.init(x,y,source.outer.z),radius:radius)
+                        guard circle.center.z == source.outer.z, source.loops[key]?.vertices == old.boundary(id:key,layer:"").vertices else { throw invalid }
+                        let start = starts[begin]
+                        let eol = start >= 2 && data[start-2] == 13 ? "\r\n" : "\n"
+                        let body = " 10\(eol)\(circle.center.x)\(eol) 20\(eol)\(circle.center.y)\(eol) 40\(eol)\(circle.radius)\(eol)"
+                        replacements.append((start..<starts[begin+3],Data(body.utf8)))
+                    }
+                    continue
+                }
+                guard flags == (k == 0 ? "3" : "2"), circles[link] == nil else { throw invalid }
                 let begin = i
                 let arcs = try take(72)
                 guard ["0","1"].contains(arcs), try take(73) == "1",
@@ -78,8 +99,8 @@ enum DXFPolyline {
         }
         func close(_ end: Int) throws {
             if section == "ENTITIES", kind == "HATCH" { try updateHatch(); return }
-            guard section == "ENTITIES", kind == "LWPOLYLINE", let h = codes.firstIndex(of:5),
-                  let id = UInt64(values[h],radix:16), let p = shapes[id] else { return }
+            guard section == "ENTITIES", kind == "LWPOLYLINE" || kind == "CIRCLE",
+                  let h = codes.firstIndex(of:5), let id = UInt64(values[h],radix:16), targets.contains(id) else { return }
             if let required = expected[id] {
                 guard codes.starts(with:[5,102]), values[1] == "{ACAD_REACTORS",
                       let stop = codes.dropFirst(2).firstIndex(of:102), values[stop] == "}",
@@ -87,8 +108,20 @@ enum DXFPolyline {
                       Set(values[2..<stop].compactMap({ UInt64($0,radix:16) })) == required else { throw invalid }
                 codes.removeSubrange(1...stop)
                 values.removeSubrange(1...stop)
+                starts.removeSubrange(1...stop)
             }
-            guard seen.insert(id).inserted, p.id == id, p.z.isFinite,
+            if let circle = circles[id] {
+                guard kind == "CIRCLE", seen.insert(id).inserted, codes == [5,330,100,8,100,10,20,30,40],
+                      let owner, UInt64(values[1],radix:16) == owner, values[2] == "AcDbEntity",
+                      values[4] == "AcDbCircle", Double(values[7]) == circle.center.z,
+                      circle.radius > 0, circle.radius.isFinite, circle.center.x.isFinite, circle.center.y.isFinite else { throw invalid }
+                let start = starts[5]
+                let eol = start >= 2 && data[start-2] == 13 ? "\r\n" : "\n"
+                let body = " 10\(eol)\(circle.center.x)\(eol) 20\(eol)\(circle.center.y)\(eol) 30\(eol)\(circle.center.z)\(eol) 40\(eol)\(circle.radius)\(eol)"
+                replacements.append((start..<end,Data(body.utf8)))
+                return
+            }
+            guard let p = shapes[id], seen.insert(id).inserted, p.id == id, p.z.isFinite,
                   codes.starts(with:[5,330,100,8,100,90,70]),
                   let owner, UInt64(values[1],radix:16) == owner,
                   values[2] == "AcDbEntity", values[3] == p.layer, values[4] == "AcDbPolyline",
@@ -139,15 +172,15 @@ enum DXFPolyline {
             }
             if (320...369).contains(code) || (390...399).contains(code) || [480,481,1005].contains(code) {
                 guard let ref = UInt64(v,radix:16) else { throw invalid }
-                if shapes[ref] != nil {
+                if targets.contains(ref) {
                     guard section == "ENTITIES", kind == "HATCH", code == 330, codes.last == 97,
                           codes.first == 5, let raw = values.first, let id = UInt64(raw,radix:16),
                           expected[ref]?.contains(id) == true else { throw invalid }
                 }
             }
-            if (code == 5 || code == 105), let id = UInt64(v,radix:16), shapes[id] != nil,
-               !(section == "ENTITIES" && kind == "LWPOLYLINE" && code == 5) { throw invalid }
-            if section == "ENTITIES", kind == "LWPOLYLINE" || (kind == "HATCH" && !linked.isEmpty) {
+            if (code == 5 || code == 105), let id = UInt64(v,radix:16), targets.contains(id),
+               !(section == "ENTITIES" && kind == (circles[id] == nil ? "LWPOLYLINE" : "CIRCLE") && code == 5) { throw invalid }
+            if section == "ENTITIES", kind == "LWPOLYLINE" || (!circles.isEmpty && kind == "CIRCLE") || (kind == "HATCH" && !linked.isEmpty) {
                 starts.append(start)
                 guard codes.count < 500010 else { throw invalid }
                 if code == 90 { geometryStart = start }
@@ -155,7 +188,7 @@ enum DXFPolyline {
                 values.append(v)
             }
         }
-        guard kind == "EOF", updated == Set(linked.keys), seen == Set(shapes.keys) else { throw invalid }
+        guard kind == "EOF", updated == Set(linked.keys), seen == targets else { throw invalid }
         var result = Data()
         var cursor = 0
         for (range,bytes) in replacements {

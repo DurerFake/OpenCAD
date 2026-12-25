@@ -164,6 +164,16 @@ struct Hatch {
         }
         if validateHoles {
             guard edges.count <= 3000 else { throw Self.dense }
+            for (i,path) in paths.enumerated() {
+                guard let circle = path.circularBoundary else { continue }
+                for (j,other) in paths.enumerated() where i != j {
+                    if other.touches(circle) { throw Self.invalid }
+                    if i == 0, let hole = other.vertices.first {
+                        let center = SIMD2(circle.center.x,circle.center.y)
+                        guard simd_distance(center,hole.point) < circle.radius else { throw Self.invalid }
+                    }
+                }
+            }
             func inside(_ p: HatchPoint,_ ring: [Edge]) -> Bool {
                 ring.reduce(false) { value,e in value != (e.crosses(p.y) && e.x(p.y)>p.x) }
             }
@@ -336,6 +346,19 @@ extension Drawing {
     private func linkedGeometry(_ source: ImportedFill) throws -> ImportedFill {
         var loops = source.loops
         for (key,link) in zip([source.id]+source.spec.holes,source.links) where link != 0 {
+            if let before = baseCircles[link] {
+                guard let after = circles[link], after.center.z == before.center.z else {
+                    throw CADFailure(reason:"关联填充需要保留完整的圆形边界。")
+                }
+                if before != after {
+                    guard let loop = loops[key], loop.z == before.center.z,
+                          loop.vertices == before.boundary(id:key,layer:loop.layer).vertices else {
+                        throw CADFailure(reason:"圆形填充与原始圆不一致，无法安全更新。")
+                    }
+                    loops[key] = after.boundary(id:key,layer:loop.layer)
+                }
+                continue
+            }
             guard let before = basePolylines[link] else { continue }
             guard let after = polylines[link], after.closed, after.z == before.z else {
                 throw CADFailure(reason:"关联填充需要保留闭合的原始边界。")
@@ -385,11 +408,13 @@ extension Drawing {
             current.original = source
             try addHatch(current)
         }
+        let keys = Set(pending.keys).union(pending.values.flatMap { $0.holes })
+        let paths = fillPaths(keys)
         for key in pending.keys.sorted() {
-            guard let path = polylines[key], path.closed, let spec = hatchSpecs[key] else {
+            guard let path = paths[key], path.closed, let spec = hatchSpecs[key] else {
                 throw CADFailure(reason:"此操作将破坏填充边界，请先移除填充。")
             }
-            try addHatch(spec.build(path,in:polylines))
+            try addHatch(spec.build(path,in:paths))
         }
         for var fill in instances {
             if fill.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {

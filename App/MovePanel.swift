@@ -77,7 +77,7 @@ enum PickMode: String {
     case curve = "点选独立的圆或圆弧"
     case properties = "点选直线、圆、圆弧或多段线"
     case dimension = "点选要标注的直线、圆或圆弧"
-    case hatch = "点选闭合多段线"
+    case hatch = "点选圆或闭合多段线"
     case line = "选择直线", pair = "先选要修改的直线、圆或圆弧", block = "点选图块边线", array = "选阵列源或成员", poly = "点选多段线"
 }
 extension Camera {
@@ -96,7 +96,9 @@ extension Camera {
                 guard line.block == nil, line.kind == "CIRCLE" || line.kind == "ARC",
                       d.circles[line.id] != nil || d.arcs[line.id] != nil else { continue }
             case .properties: guard d.supportsProperties(line), d.owners[line.id] == nil else { continue }
-            case .hatch: guard line.block == nil, d.polylines[line.id]?.closed == true else { continue }
+            case .hatch:
+                guard line.block == nil, d.polylines[line.id]?.closed == true ||
+                      (line.kind == "CIRCLE" && d.circles[line.id] != nil) else { continue }
             case .block: guard line.block != nil else { continue }
             case .poly: guard line.block == nil, d.polylines[line.id] != nil else { continue }
             default: guard line.kind == "LINE" else { continue }

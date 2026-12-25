@@ -95,6 +95,15 @@ static int hatch_contours(HatchContour *c,const Dwg_Entity_HATCH *p) {
             continue;
         }
         if(!path->segs) return 0;
+        // A linked, complete circle has a unique canonical two-semicircle
+        // representation. Retain the original source handle for later edits.
+        const Dwg_HATCH_PathSeg *arc=path->segs;
+        if(c->link && n==1 && arc->curve_type==2 && arc->radius>0 &&
+           fabs(fabs(arc->end_angle-arc->start_angle)-tau)<1e-12){
+            if(!hatch_vertex(c,arc->center.x+arc->radius,arc->center.y,1) ||
+               !hatch_vertex(c,arc->center.x-arc->radius,arc->center.y,1))return 0;
+            continue;
+        }
         for(unsigned j=0;j<n;j++) {
             const Dwg_HATCH_PathSeg *a=path->segs+j;
             switch(a->curve_type) {

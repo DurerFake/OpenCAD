@@ -104,6 +104,11 @@ extension Drawing {
             }
             return
         }
+        if edit.curve != nil || edit.cut != nil {
+            for fill in importedHatches where !editable(fill.layer) {
+                if fill.original?.links.contains(edit.id) == true { throw failure }
+            }
+        }
         if let hatch = edit.hatch, let source = importedHatches.first(where:{ $0.original?.id == hatch.boundary }),
            !editable(source.layer) { throw failure }
         var ids = Set(edit.pair.map { [$0.first,$0.second] } ?? [edit.id])

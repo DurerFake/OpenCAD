@@ -5,6 +5,7 @@ struct HatchPanel: View {
     let path: Polyline
     let paths: [UInt64:Polyline]
     let commit: (HatchChange) -> Void
+    let circles: [UInt64:CADCircle]
     let existing: Bool
     let imported: Bool
     @State private var spec: HatchSpec
@@ -16,7 +17,8 @@ struct HatchPanel: View {
     init(path: Polyline, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
         imported = false
         self.path = path
-        paths = drawing.polylines
+        paths = drawing.fillPaths().filter { drawing.owners[$0.key] == nil }
+        circles = drawing.circles
         self.commit = commit
         existing = drawing.hatchSpecs[path.id] != nil
         _spec = State(initialValue:drawing.hatchSpecs[path.id] ?? HatchSpec())
@@ -26,6 +28,7 @@ struct HatchPanel: View {
         imported = true
         path = source.outer
         paths = source.loops
+        circles = [:]
         self.commit = commit
         existing = drawing.hatchSpecs[source.id] != nil
         _spec = State(initialValue:drawing.hatchSpecs[source.id] ?? source.spec)
@@ -120,7 +123,9 @@ struct HatchPanel: View {
                                 HStack {
                                     Text("\(other.layer) · #\(other.id)")
                                     Spacer()
-                                    if let p = other.vertices.first?.point {
+                                    if let c = circles[other.id] {
+                                        Text(String(format:"圆 (%.4g, %.4g) R%.4g",c.center.x,c.center.y,c.radius)).font(.caption)
+                                    } else if let p = other.vertices.first?.point {
                                         Text(String(format:"(%.4g, %.4g)",p.x,p.y)).font(.caption)
                                     }
                                     Image(systemName:spec.holes.contains(other.id) ? "checkmark.circle.fill" : "circle")
