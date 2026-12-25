@@ -35,6 +35,40 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-hatch")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var fill = after.Entities.OfType<Hatch>().Single();
+    var old = before.Entities.OfType<Hatch>().Single();
+    if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
+        fill.Handle != old.Handle || fill.Layer.Name != old.Layer.Name || fill.Color.Index != old.Color.Index ||
+        !fill.IsAssociative || fill.IsSolid || fill.Pattern.Name != "OPENCAD" || fill.Paths.Count != 2 ||
+        fill.Pattern.Lines.Count != 2) throw new InvalidDataException("Modified hatch properties");
+    var row = fill.Pattern.Lines.Last();
+    if (row.Angle != Math.PI / 2 || !row.DashLengths.SequenceEqual(new double[] { 3, -2 }))
+        throw new InvalidDataException("Dash pattern not preserved");
+    int loop = 0;
+    foreach (var path in fill.Paths)
+    {
+        ulong id = loop++ == 0 ? 0x2ful : 0x30ul;
+        var c = (Circle)after.Entities.Single(e => e.Handle == id);
+        var prev = (Circle)before.Entities.Single(e => e.Handle == id);
+        var prior = old.Paths.ElementAt(loop - 1);
+        // ACadSharp does not expose the outbound DWG path handles on this
+        // fixture. LibreDWG checks those separately in Tests/patch.c.
+        if (c.Reactors.Single().Handle != fill.Handle || !prior.Entities.Select(e => e.Handle).SequenceEqual(path.Entities.Select(e => e.Handle)) ||
+            !prev.Reactors.Select(e => e.Handle).SequenceEqual(c.Reactors.Select(e => e.Handle)))
+            throw new InvalidDataException("Circle linkage changed");
+        var arc = (Hatch.BoundaryPath.Arc)path.Edges.Single();
+        if (c.Handle != 0x2f && c.Handle != 0x30 || c.Radius != (c.Handle == 0x30 ? 7 : 25) ||
+            c.Center.X != (c.Handle == 0x30 ? 3 : 0) || c.Center.Y != 0 ||
+            arc.Radius != c.Radius || arc.Center.X != c.Center.X || arc.Center.Y != c.Center.Y)
+            throw new InvalidDataException("Hatch loop diverges from linked circle");
+    }
+    Console.WriteLine("ACadSharp verified associative DWG HATCH, circle edges and dash pattern");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-mtext")
 {
     var before = DwgReader.Read(args[1]);

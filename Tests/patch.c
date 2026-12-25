@@ -35,6 +35,80 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--profiles")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCHatchRow row={0,0,0,0,6,0,NULL};
+        OCAddition a[4];
+        for(unsigned i=0;i<4;i++)
+            a[i]=(OCAddition){.target=0x31+i*2,.kind=10,.restyle=1,.rows=1,.pattern=&row};
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,4,&seed,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        Dwg_Data before={0},after={0};
+        assert(!dwg_read_file(argv[2],&before) && !dwg_read_file(argv[3],&after));
+        for(unsigned i=0;i<4;i++){
+            Dwg_Object *x=dwg_resolve_handle(&before,a[i].target), *y=dwg_resolve_handle(&after,a[i].target);
+            assert(x && y && y->fixedtype==DWG_TYPE_HATCH);
+            Dwg_Entity_HATCH *p=x->tio.entity->tio.HATCH,*q=y->tio.entity->tio.HATCH;
+            assert(p->num_paths==q->num_paths && q->num_deflines==1 && q->deflines[0].offset.y==6);
+            for(unsigned j=0;j<p->num_paths;j++){
+                assert(p->paths[j].num_segs_or_paths==q->paths[j].num_segs_or_paths);
+                for(unsigned k=0;k<p->paths[j].num_segs_or_paths;k++)
+                    assert(p->paths[j].segs[k].curve_type==q->paths[j].segs[k].curve_type);
+            }
+        }
+        dwg_free(&before);dwg_free(&after);
+        free(input);free(output);
+        return 0;
+    }
+    if(argc==4 && !strcmp(argv[1],"--hatch")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        double dashes[]={3.,-2.};
+        OCHatchRow rows[]={{0,0,0,0,6,0,NULL},{acos(-1.)/2,0,0,-4,0,2,dashes}};
+        OCAddition a={.target=0x31,.kind=10,.restyle=1,.rows=2,.pattern=rows};
+        OCCurveUpdate curve={.handle=0x30,.center={3,0,0},.radius=7};
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length);
+        printf("DWG hatch status %d length %zu\n",status,length);
+        if(status)return status;
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        free(input);free(output);
+        input=load(argv[3],&n);
+        Dwg_Data data={0};
+        assert(!dwg_read_file(argv[3],&data));
+        Dwg_Object *obj=dwg_resolve_handle(&data,0x31);
+        assert(obj && obj->fixedtype==DWG_TYPE_HATCH);
+        Dwg_Entity_HATCH *h=obj->tio.entity->tio.HATCH;
+        assert(h->is_associative && h->num_paths==2 && h->num_deflines==2);
+        for(unsigned j=0;j<2;j++){
+            Dwg_HATCH_Path *p=h->paths+j;
+            assert(p->num_boundary_handles==1 && p->boundary_handles[0]->absolute_ref==0x2f+j);
+            Dwg_Object *src=dwg_resolve_handle(&data,0x2f+j);
+            assert(src && src->fixedtype==DWG_TYPE_CIRCLE && src->tio.entity->num_reactors==1);
+            assert(src->tio.entity->reactors[0]->absolute_ref==0x31);
+            assert(p->segs[0].radius==(j?7:25) && p->segs[0].center.x==(j?3:0));
+        }
+        dwg_free(&data);
+        a.rows=0;
+        a.pattern=NULL;
+        assert(!oc_append_dwg(argv[3],input,n,NULL,0,NULL,0,&a,1,&seed,&output,&length));
+        free(output);
+        a.restyle=0;
+        curve.radius=1;
+        assert(!oc_append_dwg(argv[3],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length));
+        free(output);
+        a.restyle=1;
+        curve.handle=0x32;
+        assert(oc_append_dwg(argv[3],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length));
+        a.rows=2;
+        assert(oc_append_dwg(argv[3],input,n,NULL,0,NULL,0,&a,1,&seed,&output,&length));
+        free(input);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--mtext")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

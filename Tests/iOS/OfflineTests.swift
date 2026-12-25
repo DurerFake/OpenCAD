@@ -1358,6 +1358,94 @@ final class OfflineTests: XCTestCase {
         XCTAssertFalse(cap.touches(CADCircle(center:.init(0,-7,0),radius:2)))
     }
 
+    func testR2000HatchStyleAndCircleRoundTrip() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
+        let (base,d) = try await Library.shared.importFile(url)
+        let source = try XCTUnwrap(d.hatches.first?.original)
+        XCTAssertEqual(source.links,[0x2f,0x30])
+        var spec = source.spec
+        spec.style = .pat
+        spec.pattern = "*LINES\n0,0,0,0,6\n90,0,0,0,4,3,-2"
+        spec.angle = 0
+        var circle = try XCTUnwrap(CurveEdit(in:d,id:0x30))
+        circle.center.x = 3
+        circle.radius = 7
+        let style = Edit(hatch:HatchChange(boundary:source.id,spec:spec))
+        let history = History(done:[Edit(curve:circle),style])
+        _ = try await Library.shared.save(history,item:base,source:d)
+        let scene = try await Library.shared.open(base)
+        let copy = try await Library.shared.export(base,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try copy.bytes.write(to:temp)
+        let (item,check) = try await Library.shared.importFile(temp)
+        let fill = try XCTUnwrap(check.hatches.first)
+        XCTAssertEqual(fill.original?.links,source.links)
+        XCTAssertEqual(fill.rows.count,2)
+        XCTAssertEqual(fill.rows.last?.dashes,[3,-2])
+        XCTAssertEqual(fill.strokes,scene.hatches.first?.strokes)
+        XCTAssertEqual(fill.firstRGB,d.hatches.first?.firstRGB)
+        XCTAssertEqual(check.circles[0x30]?.radius,7)
+        XCTAssertEqual(check.circles[0x30]?.center.x,3)
+        let undone = try scene.replay(History(done:[Edit(curve:circle)]))
+        XCTAssertTrue(try XCTUnwrap(undone.hatches.first).rows.isEmpty)
+        let moved = try await Library.shared.export(base,scene:undone,target:"dwg")
+        try moved.bytes.write(to:temp)
+        XCTAssertEqual(try Drawing.load(temp).circles,undone.circles)
+
+        for kind in [HatchStyle.solid,.lines,.grid] {
+            var next = try XCTUnwrap(fill.original?.spec)
+            next.style = kind
+            next.angle = 27
+            next.spacing = 3.5
+            let edit = Edit(hatch:HatchChange(boundary:source.id,spec:next))
+            let changed = try check.replay(History(done:[edit]))
+            let output = try await Library.shared.export(item,scene:changed,target:"dwg")
+            try output.bytes.write(to:temp)
+            let reread = try Drawing.load(temp)
+            XCTAssertEqual(reread.hatches.first?.rows,changed.hatches.first?.rows)
+            XCTAssertEqual(reread.hatches.first?.original?.links,source.links)
+            XCTAssertEqual(reread.circles,check.circles)
+        }
+        XCTAssertEqual(try Data(contentsOf:item.url),copy.bytes)
+        XCTAssertEqual(try Data(contentsOf:base.url),try Data(contentsOf:url))
+        var different = spec
+        different.firstRGB = 0x102030
+        for change in [HatchChange(boundary:source.id,spec:different),
+                       HatchChange(boundary:0x32,spec:HatchSpec(style:.solid))] {
+            let unsupported = try d.replay(History(done:[Edit(hatch:change)]))
+            do {
+                _ = try await Library.shared.export(base,scene:unsupported,target:"dwg")
+                XCTFail("Unverified DWG hatch change was exported")
+            } catch is CADFailure {}
+        }
+    }
+
+    func testR2000HatchRetainsCurvedEdges() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Profiles",withExtension:"dwg"))
+        let (base,d) = try await Library.shared.importFile(url)
+        var state = History()
+        for fill in d.hatches {
+            let source = try XCTUnwrap(fill.original)
+            var spec = source.spec
+            spec.style = .lines
+            spec.angle = 23
+            state.done.append(Edit(hatch:HatchChange(boundary:source.id,spec:spec)))
+        }
+        let scene = try d.replay(state)
+        let copy = try await Library.shared.export(base,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try copy.bytes.write(to:temp)
+        let check = try Drawing.load(temp)
+        XCTAssertEqual(check.hatches.count,4)
+        for (old,new) in zip(d.hatches,check.hatches) {
+            XCTAssertEqual(old.original?.loops,new.original?.loops)
+            XCTAssertEqual(old.firstRGB,new.firstRGB)
+            XCTAssertEqual(new.rows.count,1)
+        }
+    }
+
     func testCircleHatchLinkedRoundTrip() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dxf"))
         let (base,d) = try await Library.shared.importFile(url)

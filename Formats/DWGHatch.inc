@@ -1,0 +1,199 @@
+// R2000 only. This pass never creates, removes or redirects a handle.
+// Verify the complete old pattern suffix before touching any bits.
+static int hatch_budget(const OCAddition *a,size_t *total){
+    if(a->rows>128 || (a->rows && (!a->pattern || !a->restyle)))return 0;
+    for(unsigned i=0;i<a->rows;i++){
+        const OCHatchRow *r=a->pattern+i;
+        if(!isfinite(r->angle)||!isfinite(r->x)||!isfinite(r->y)||!isfinite(r->dx)||!isfinite(r->dy)||
+           r->count>64 || (r->count && !r->dashes) || (!r->dx && !r->dy))return 0;
+        for(unsigned j=0;j<r->count;j++)if(!isfinite(r->dashes[j]))return 0;
+        *total+=48+9*r->count;
+    }
+    return *total<=16000000;
+}
+
+static const OCCurveUpdate *hatch_update(const Dwg_HATCH_Path *path,const OCCurveUpdate *curves,size_t count){
+    if(!count || path->num_boundary_handles!=1 || !path->boundary_handles || !path->boundary_handles[0])return NULL;
+    OCCurveUpdate key={.handle=path->boundary_handles[0]->absolute_ref};
+    return bsearch(&key,curves,count,sizeof *curves,compare_curve);
+}
+
+static int check_hatch_links(Dwg_Data *d,const Record *records,const OCCurveUpdate *curves,
+                             size_t count,const OCAddition *targets,size_t num){
+    if(!count)return 1;
+    uint8_t *seen=calloc(count,1);
+    if(!seen)return 0;
+    size_t found=0;
+    for(size_t i=0;i<d->num_objects;i++){
+        const Dwg_Object *o=d->object+i;
+        if(o->fixedtype!=DWG_TYPE_HATCH)continue;
+        const Dwg_Entity_HATCH *h=o->tio.entity?o->tio.entity->tio.HATCH:NULL;
+        if(!h || !h->paths || h->num_paths>512)goto fail;
+        for(unsigned j=0;j<h->num_paths;j++){
+            const Dwg_HATCH_Path *path=h->paths+j;
+            if(path->num_boundary_handles>1)goto fail;
+            const OCCurveUpdate *u=hatch_update(path,curves,count);
+            if(!u)continue;
+            OCAddition key={.target=o->handle.value};
+            if(seen[u-curves] || u->arc || !h->is_associative || !records[i].model ||
+               !bsearch(&key,targets,num,sizeof *targets,compare_path))goto fail;
+            const Dwg_Object *circle=dwg_resolve_handle(d,u->handle);
+            if(!circle || circle->index>=d->num_objects || !records[circle->index].model ||
+               circle->fixedtype!=DWG_TYPE_CIRCLE || !circle->tio.entity)goto fail;
+            const Dwg_Object_Entity *e=circle->tio.entity;
+            if(e->num_reactors!=1 || !e->reactors || !e->reactors[0] ||
+               e->reactors[0]->absolute_ref!=o->handle.value || !e->tio.CIRCLE)goto fail;
+            const Dwg_Entity_CIRCLE *c=e->tio.CIRCLE;
+            const Dwg_HATCH_PathSeg *s=path->segs;
+            if((path->flag&2) || path->num_segs_or_paths!=1 || !s || s->curve_type!=2 ||
+               !s->is_ccw || s->start_angle!=0 || fabs(s->end_angle-2*acos(-1.))>1e-12 ||
+               s->center.x!=c->center.x || s->center.y!=c->center.y ||
+               c->center.z!=h->elevation || c->radius!=s->radius)goto fail;
+            seen[u-curves]=1;
+            found++;
+        }
+    }
+    free(seen);
+    return found==count;
+fail:
+    free(seen);
+    return 0;
+}
+
+static void hatch_bs(uint8_t *p,size_t *pos,unsigned n){
+    if(n)emit(p,pos,10,256+n);
+    else emit(p,pos,2,2);
+}
+static void hatch_bl(uint8_t *p,size_t *pos,unsigned n){
+    if(n)emit_count(p,pos,n);
+    else emit(p,pos,2,2);
+}
+static void hatch_row(uint8_t *p,size_t *pos,const OCHatchRow *r){
+    emit_bd(p,pos,r->angle);
+    emit_bd(p,pos,r->x);
+    emit_bd(p,pos,r->y);
+    emit_bd(p,pos,r->dx);
+    emit_bd(p,pos,r->dy);
+    hatch_bs(p,pos,r->count);
+    for(unsigned j=0;j<r->count;j++)emit_bd(p,pos,r->dashes[j]);
+}
+static int hatch_match(const uint8_t *old,size_t at,const uint8_t *buf,size_t n){
+    for(size_t i=0;i<n;i++)if(bits(old,at+i,1)!=bits(buf,i,1))return 0;
+    return 1;
+}
+
+static int hatch_suffix(const uint8_t *old,const Dwg_Entity_HATCH *h,size_t end,size_t *begin,size_t *tail){
+    if(h->num_deflines>128 || (h->num_deflines && !h->deflines) || h->style>2 ||
+       h->pattern_type>2 || h->num_seeds>2000 || (h->num_seeds && !h->seeds))return 0;
+    uint8_t *buf=calloc(1,32768);
+    if(!buf)return 0;
+    size_t n=0;
+    hatch_bs(buf,&n,h->style);
+    hatch_bs(buf,&n,h->pattern_type);
+    if(!h->is_solid_fill){
+        emit_bd(buf,&n,h->angle);
+        emit_bd(buf,&n,h->scale_spacing);
+        emit(buf,&n,1,h->double_flag);
+        hatch_bs(buf,&n,h->num_deflines);
+        for(unsigned i=0;i<h->num_deflines;i++){
+            const Dwg_HATCH_DefLine *r=h->deflines+i;
+            if(r->num_dashes>64 || (r->num_dashes && !r->dashes) || n+4600>32768*8)goto fail;
+            OCHatchRow row={r->angle,r->pt0.x,r->pt0.y,r->offset.x,r->offset.y,r->num_dashes,r->dashes};
+            hatch_row(buf,&n,&row);
+        }
+    }
+    size_t style=n;
+    if(n+100+128*h->num_seeds>32768*8)goto fail;
+    if(h->has_derived)emit_bd(buf,&n,h->pixel_size);
+    hatch_bl(buf,&n,h->num_seeds);
+    for(unsigned i=0;i<h->num_seeds;i++){
+        emit_double(buf,&n,h->seeds[i].x);
+        emit_double(buf,&n,h->seeds[i].y);
+    }
+    if(n>end || !hatch_match(old,end-n,buf,n))goto fail;
+    *begin=end-n;
+    *tail=*begin+style;
+    free(buf);
+    return 1;
+fail:
+    free(buf);
+    return 0;
+}
+
+static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const OCCurveUpdate *curves,size_t count){
+    if(h->num_paths>512 || !h->paths)return 0;
+    hatch_bl(out,pos,h->num_paths);
+    for(unsigned i=0;i<h->num_paths;i++){
+        const Dwg_HATCH_Path *path=h->paths+i;
+        if((path->flag&2) || path->num_segs_or_paths!=1 || !path->segs ||
+           path->segs->curve_type!=2 || path->num_boundary_handles!=1)return 0;
+        const Dwg_HATCH_PathSeg *s=path->segs;
+        const OCCurveUpdate *u=hatch_update(path,curves,count);
+        hatch_bl(out,pos,path->flag);
+        hatch_bl(out,pos,1);
+        emit(out,pos,8,2);
+        emit_double(out,pos,u?u->center.x:s->center.x);
+        emit_double(out,pos,u?u->center.y:s->center.y);
+        emit_bd(out,pos,u?u->radius:s->radius);
+        emit_bd(out,pos,s->start_angle);
+        emit_bd(out,pos,s->end_angle);
+        emit(out,pos,1,s->is_ccw);
+        hatch_bl(out,pos,1);
+    }
+    return 1;
+}
+
+static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a,
+                         const OCCurveUpdate *curves,size_t count){
+    if(o->fixedtype!=DWG_TYPE_HATCH || !o->tio.entity || o->bitsize>o->size*8 ||
+       o->bitsize!=o->hdlpos || o->common_size+10>=o->bitsize || bits(old,0,10)!=0x14e)return 0;
+    const Dwg_Object_Entity *e=o->tio.entity;
+    const Dwg_Entity_HATCH *h=e->tio.HATCH;
+    if(!h || !h->name || !h->paths || !h->num_paths || h->num_paths>512 || e->entmode!=2 ||
+       e->num_eed || e->num_reactors || (e->xdicobjhandle && e->xdicobjhandle->absolute_ref))return 0;
+    size_t start=10+o->common_size,stop,tail;
+    for(unsigned i=0;i<4;i++)if(!skip_bd(old,&start,o->bitsize))return 0;
+    if(!hatch_suffix(old,h,o->bitsize,&stop,&tail))return 0;
+    size_t at=start;
+    unsigned length;
+    if(!read_bs(old,&at,stop,&length) || length!=strlen(h->name) || length>255 || at+8*length+2>stop)return 0;
+    for(unsigned i=0;i<length;i++,at+=8)if(bits(old,at,8)!=(unsigned char)h->name[i])return 0;
+    if(bits(old,at++,1)!=h->is_solid_fill || bits(old,at++,1)!=h->is_associative)return 0;
+    uint8_t *p=record+2;
+    size_t pos=at;
+    if(a->restyle){
+        const char *name=a->rows?"OPENCAD":"SOLID";
+        pos=start;
+        hatch_bs(p,&pos,(unsigned)strlen(name));
+        while(*name)emit(p,&pos,8,*name++);
+        emit(p,&pos,1,!a->rows);
+        emit(p,&pos,1,h->is_associative);
+    }
+    int changed=0;
+    for(unsigned i=0;i<h->num_paths;i++)if(hatch_update(h->paths+i,curves,count))changed=1;
+    if(changed){
+        // At most 512 paths of fewer than 440 bits each.
+        uint8_t *buf=calloc(1,32768);
+        if(!buf)return 0;
+        size_t n=0;
+        int valid=hatch_rings(buf,&n,h,NULL,0) && n==stop-at && hatch_match(old,at,buf,n);
+        free(buf);
+        if(!valid || !hatch_rings(p,&pos,h,curves,count))return 0;
+    }else{
+        if(!a->restyle)return 0;
+        for(;at<stop;at++)emit(p,&pos,1,bits(old,at,1));
+    }
+    if(a->restyle){
+        hatch_bs(p,&pos,h->style);
+        hatch_bs(p,&pos,a->rows?2:1);
+        if(a->rows){
+            emit_bd(p,&pos,0);
+            emit_bd(p,&pos,1);
+            emit(p,&pos,1,0);
+            hatch_bs(p,&pos,a->rows);
+            for(unsigned i=0;i<a->rows;i++)hatch_row(p,&pos,a->pattern+i);
+        }
+    }else tail=stop;
+    for(;tail<o->bitsize;tail++)emit(p,&pos,1,bits(old,tail,1));
+    return finish_entity(record,old,o,pos);
+}

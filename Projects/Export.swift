@@ -276,12 +276,7 @@ extension Library {
                 }
                 continue
             }
-            if edit.hatch != nil {
-                guard ext == "dxf" || scene.hatchSpecs.isEmpty else {
-                    throw CADFailure(reason:"无法保留填充关联，已阻止导出并保留本地项目。")
-                }
-                continue
-            }
+            if edit.hatch != nil { continue }
             if let poly = edit.poly {
                 for id in poly.remove {
                     if scene.basePolylines[id] != nil {
@@ -426,7 +421,16 @@ extension Library {
             }
             var names = [UnsafeMutablePointer<CChar>]()
             defer { for name in names { free(name) } }
-            var entries = [OCAddition]()
+            let fills = DWGHatchBatch()
+            try fills.prepare(scene,curves:curves)
+            defer { withExtendedLifetime(fills) {} }
+            if !fills.entries.isEmpty {
+                guard geometryCount == 0, changed.isEmpty, attributes.isEmpty, texts.isEmpty,
+                      !blockChanges, removals.isEmpty else {
+                    throw CADFailure(reason:"当前 DWG 填充导出不能混合无关编辑。已保留本地修改。")
+                }
+            }
+            var entries = fills.entries
             for shape in shapes.values.sorted(by:{ $0.id < $1.id }) {
                 var entry = try pathEntry(shape)
                 entry.target = shape.id

@@ -148,7 +148,7 @@ struct HatchPanel: View {
                         }
                     }
                 }
-                Text("部分文本 DXF 支持导出关联填充。无法核对边界与样式时，修改仅保存在本地。").font(.footnote)
+                Text("部分文本 DXF 支持导出关联填充。部分 R2000 DWG 可修改已有填充的实心、图案样式和关联整圆，需保留原色。无法核对时，修改仅保存在本地。").font(.footnote)
             }
             .navigationTitle("边界填充").navigationBarTitleDisplayMode(.inline)
             .toolbar {

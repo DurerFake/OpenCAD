@@ -14,9 +14,14 @@ typedef struct { double x,y,bulge,start,end; } OCVertexData;
 size_t oc_offset_polyline(const OCVertexData *input,size_t count,int closed,double distance,
                           int round_join,OCVertexData *output,size_t capacity);
 typedef struct {
+    double angle,x,y,dx,dy;
+    unsigned count;
+    const double *dashes;
+} OCHatchRow;
+typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT, 9 MTEXT
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT, 9 MTEXT, 10 HATCH
     // New INSERT uses parent for the source reference, a.xy for insertion,
     // b.xy and start/end for X and Y basis vectors.
     // Shared LINE and existing INSERT use parent for the referenced definition, a.xy for local
@@ -27,6 +32,8 @@ typedef struct {
     unsigned vertex_count,closed;
     uint64_t target; // Nonzero for existing paths, inserts and block lines, sorted before all new objects.
     const char *value; // ATTRIB replacement, parent identifies the owning INSERT.
+    unsigned restyle,rows; // kind 10 only. Zero rows with restyle means SOLID.
+    const OCHatchRow *pattern;
 } OCAddition;
 typedef struct { uint64_t old_id,new_id; } OCBlockPart;
 typedef struct { uint64_t handle; unsigned kind; } OCRemoval; // LINE, CIRCLE, ARC, LWPOLYLINE
@@ -58,11 +65,6 @@ typedef void (*OCBlockVisitor)(void*, int entering, uint64_t reference, uint64_t
 typedef void (*OCVertexVisitor)(void *, uint64_t, const char *layer, unsigned index,
                                 int closed, OCPoint point, double bulge, double startWidth, double endWidth);
 typedef struct { double x,y,bulge; unsigned loop; uint64_t boundary; } OCHatchVertex;
-typedef struct {
-    double angle,x,y,dx,dy;
-    unsigned count;
-    const double *dashes;
-} OCHatchRow;
 typedef struct {
     double z,angle;
     unsigned gradient,vertices,rows;

@@ -152,11 +152,11 @@ static int patch_member(uint8_t *record,size_t size,Dwg_Data *d,Dwg_Object *o,
 
 // A bit-double stores 0 and 1 as short tags, other values as raw doubles.
 // Reallocate the available raw slots only within this object's geometry.
-static int patch_curve(uint8_t *data,size_t size,const Dwg_Object *o,const OCCurveUpdate *change,size_t *growth){
+static int patch_curve(uint8_t *data,size_t size,const Dwg_Object *o,const OCCurveUpdate *change,size_t *growth,int linked){
     int arc=change->arc;
     if(o->fixedtype!=(arc?DWG_TYPE_ARC:DWG_TYPE_CIRCLE)) return 0;
     Dwg_Object_Entity *e=o->tio.entity;
-    if(!e || e->num_reactors || e->num_eed || (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
+    if(!e || (linked ? e->num_reactors!=1 : e->num_reactors!=0) || e->num_eed || (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
     size_t addr=o->address,n=o->size,begin=10+o->common_size;
     if(addr<2 || addr>size || n<8 || n>=32768 || size-addr<n+2 ||
        o->bitsize>n*8 || o->bitsize!=o->hdlpos || begin>=o->bitsize) return 0;
@@ -259,7 +259,7 @@ int oc_patch_geometry(const char *path,uint8_t *bytes,size_t size,const OCLineUp
         const OCCurveUpdate *curve=curve_count?bsearch(&ck,curves,curve_count,sizeof *curves,compare_curve):NULL;
         const OCLineUpdate *update=count?bsearch(&key,updates,count,sizeof *updates,compare_update):NULL;
         if(curve){
-            if(update || !patch_curve(bytes,size,o,curve,NULL)) goto finish;
+            if(update || !patch_curve(bytes,size,o,curve,NULL,0)) goto finish;
             found++;
             continue;
         }
@@ -881,6 +881,7 @@ int oc_repack_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,uint8_t **output,size_t *length){
     return oc_append_dwg(path,bytes,size,updates,count,curves,curve_count,NULL,0,NULL,output,length);
 }
+#include "DWGHatch.inc"
 #include "DWGClone.inc"
 #include "DWGErase.inc"
 
@@ -897,10 +898,14 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
 
     const OCAddition *paths=added;
-    size_t path_count=0,vertex_total=0,text_total=0;
+    size_t path_count=0,vertex_total=0,text_total=0,hatch_total=0,hatches=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || (added[i].kind<3 || added[i].kind>9) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind<3 || added[i].kind>10) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(added[i].kind==10){
+                if(!hatch_budget(added+i,&hatch_total))return 1;
+                hatches++;
+            }
             if(added[i].kind==9){
                 if(!added[i].value || strlen(added[i].value)>16384)return 1;
                 text_total+=strlen(added[i].value);
@@ -911,6 +916,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
         vertex_total+=added[i].vertex_count;
     }
+    if(hatches && (hatches!=num || count || clone || erase))return 1;
     if(vertex_total>2000000) return 1;
     if(path_count) added+=path_count;
     num-=path_count;
@@ -952,7 +958,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
-           o->fixedtype==DWG_TYPE_HATCH || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
+           (o->fixedtype==DWG_TYPE_HATCH && !hatches) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
         if(o->address<2 || o->size>=32768 || o->address>=map) goto done;
         if(num && o->fixedtype==DWG_TYPE_LAYER){
             const char *name=o->tio.object->tio.LAYER->name;
@@ -975,6 +981,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         records[o->index].model=1;
         last=o;
     }
+    if(hatches && !check_hatch_links(d,records,curves,curve_count,paths,path_count))goto done;
     if(erase && !plan_erase(erase,d,model,records)) goto done;
     qsort(records,total,sizeof *records,compare_record);
     if(write_map(index,records,total)!=sz[2] || memcmp(bytes+map,index,sz[2])) goto done;
@@ -1016,7 +1023,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             refs[j++]=(BlockRef){(unsigned)r->block_header->absolute_ref,(unsigned)i};
         }
     }
-    candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+320*path_count+42*vertex_total+6*ref_count+12);
+    candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+hatch_total+320*path_count+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
@@ -1092,7 +1099,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(!redirect_insert(candidate+pos,&local,clone->definition,seed)) goto done;
         } else if(shape){
             if(curve || line) goto done;
-            if(shape->kind==9){
+            if(shape->kind==10){
+                if(!records[i].model || !replace_hatch(candidate+pos,bytes+cursor+2,&local,shape,curves,curve_count))goto done;
+            } else if(shape->kind==9){
                 if(!records[i].model || !replace_mtext(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
             } else if(shape->kind==7){
                 if(!records[i].model || !trim_circle(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
@@ -1109,7 +1118,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(!records[i].model || (curve && line) || ++found>count+curve_count) goto done;
             local.address=2;
             if(curve){
-                if(!patch_curve(candidate+pos,record_size,&local,curve,&growth)) goto done;
+                if(!patch_curve(candidate+pos,record_size,&local,curve,&growth,hatches!=0)) goto done;
             } else if(o->fixedtype!=DWG_TYPE_LINE || !patch(candidate+pos,record_size,&local,line,&growth)) goto done;
         }
         if(num && o==model && !replace_last(candidate+pos+2,model,seed+(unsigned)num-1,&growth)) goto done;
