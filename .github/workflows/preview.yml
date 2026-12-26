@@ -13,11 +13,11 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(gh run view 51987555273 -R DurerFake/OpenCAD --json status -q .status)" = in_progress ]; then
-            gh run cancel 51987555273 -R DurerFake/OpenCAD
+          if [ "$(gh run view 51988587220 -R DurerFake/OpenCAD --json status -q .status)" != completed ]; then
+            gh run cancel 51988587220 -R DurerFake/OpenCAD
           fi
   preview:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v6
         with:
