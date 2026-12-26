@@ -10,6 +10,20 @@ struct Camera {
     var wireframe = false
 }
 
+// Two float4 values per gradient vertex. The negative tag in the position
+// stream indexes this compact side buffer only for painted triangles.
+struct GradientVertex {
+    let mapping: SIMD4<Float>
+    let colors: SIMD4<Float>
+
+    init(_ hatch: Hatch,_ index: Int,_ preset: GradientPreset) {
+        mapping = .init(Float(hatch.triangles[index].w),Float(hatch.gradientV[index]),
+                        preset.shaderCode,Float(hatch.gradientShift))
+        // Integers through 0xFFFFFF are represented exactly as Float.
+        colors = .init(Float(hatch.firstRGB),Float(hatch.lastRGB),0,0)
+    }
+}
+
 struct Viewport: UIViewRepresentable {
     let drawing: Drawing
     let hidden: Set<String>
@@ -50,10 +64,16 @@ struct Viewport: UIViewRepresentable {
                 }
             }
             r.count = points.count
+            var gradients = [GradientVertex]()
             for h in drawing.hatches where drawing.visible(h.layer,block:h.block,hidden:hidden) {
-                for p in h.triangles {
+                for (i,p) in h.triangles.enumerated() {
                     let q = (SIMD3(p.x,p.y,p.z)-drawing.center)/drawing.extent
-                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),h.colorTag(p.w)))
+                    let color: Float
+                    if let preset = h.gradientPreset {
+                        color = Float(bitPattern:0xc2000000 | UInt32(gradients.count))
+                        gradients.append(GradientVertex(h,i,preset))
+                    } else { color = h.colorTag(p.w) }
+                    points.append(.init(Float(q.x),Float(q.y),Float(q.z),color))
                 }
             }
             let surfaces = camera.wireframe ? [] : drawing.faces
@@ -75,6 +95,16 @@ struct Viewport: UIViewRepresentable {
                 }
             }
             r.faceCount = points.count-r.count
+            r.gradients = gradients.withUnsafeBytes { bytes in
+                guard let data = bytes.baseAddress, bytes.count > 0 else { return nil }
+                return view.device?.makeBuffer(bytes:data,length:bytes.count,options:.storageModeShared)
+            }
+            if !gradients.isEmpty && r.gradients == nil {
+                // Never issue an indexed read from an unbound side buffer.
+                r.buffer = nil
+                view.setNeedsDisplay()
+                return
+            }
             r.buffer = points.withUnsafeBytes { bytes in
                 guard let data = bytes.baseAddress, bytes.count > 0 else { return nil }
                 return view.device?.makeBuffer(bytes:data,length:bytes.count,options:.storageModeShared)
@@ -88,6 +118,7 @@ struct Viewport: UIViewRepresentable {
         var hidden = Set<String>()
         var camera = Camera()
         var buffer: MTLBuffer?
+        var gradients: MTLBuffer?
         var count = 0
         var faceCount = 0
         var depth: MTLDepthStencilState?
@@ -121,6 +152,12 @@ struct Viewport: UIViewRepresentable {
                 encoder.setRenderPipelineState(pipeline)
                 encoder.setDepthStencilState(depth)
                 encoder.setVertexBuffer(buffer,offset:0,index:0)
+                if let gradients {
+                    encoder.setVertexBuffer(gradients,offset:0,index:2)
+                } else {
+                    var empty = SIMD8<Float>.zero
+                    encoder.setVertexBytes(&empty,length:MemoryLayout<SIMD8<Float>>.stride,index:2)
+                }
                 params.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!,length:$0.count,index:1) }
                 if faceCount > 0 {
                     encoder.drawPrimitives(type:.triangle,vertexStart:count,vertexCount:faceCount)

@@ -69,6 +69,18 @@ for style, rows in [("solid", 0), ("gradient", 0), ("lines", 1), ("grid", 2), ("
             assert h.gradient.color2 == (68, 85, 102)
         else:
             assert h.gradient is None
+doc, gallery = read("gradient-gallery", 9)
+profiles = ["LINEAR", "CYLINDER", "INVCYLINDER", "SPHERICAL", "HEMISPHERICAL",
+            "CURVED", "INVSPHERICAL", "INVHEMISPHERICAL", "INVCURVED"]
+for i, paint in enumerate(gallery):
+    g = paint.gradient
+    assert g.name == profiles[(i + 1) % 9]
+    assert isclose(g.rotation, 30+i) and isclose(g.centered, i/8)
+    assert g.color1 == (30, 61, 130)
+    assert g.one_color == int(i == 8)
+    assert isclose(g.tint, .75 if i == 8 else 0)
+    assert g.color2 == ((143, 158, 193) if i == 8 else (75, 236, 195))
+    assert len(paint.paths) == 1 and len(paint.paths[0].vertices) == 4
 doc, profiles = read("profiles", 4)
 source = ezdxf.readfile(Path(__file__).resolve().parents[1] / "Fixtures" / "Profiles.dxf")
 for h in profiles:

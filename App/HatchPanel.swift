@@ -72,6 +72,7 @@ struct HatchPanel: View {
             func channel(_ x: CGFloat) -> UInt32 { UInt32((min(1,max(0,x))*255).rounded()) }
             let selected = (channel(r) << 16) | (channel(g) << 8) | channel(b)
             rgb.wrappedValue = selected
+            if primary && spec.style == .gradient && spec.gradientTint != nil { spec.lastRGB = nil }
             if layerRGB != nil && primary {
                 spec.colorIndex = (1...255).first { oc_aci_rgb(UInt32($0)) == selected }
             }
@@ -99,6 +100,42 @@ struct HatchPanel: View {
         } catch { self.error = error.localizedDescription }
     }
 
+    @ViewBuilder private var gradientControls: some View {
+        Picker("渐变图案",selection:Binding(get:{ spec.gradientPreset ?? .linear },
+                                           set:{ spec.gradientPreset = $0 })) {
+            ForEach(GradientPreset.allCases,id:\.self) { Text($0.title).tag($0) }
+        }
+        LabeledContent("中心偏移",value:String(format:"%.0f%%",(spec.gradientShift ?? 0)*100))
+        Slider(value:Binding(get:{ spec.gradientShift ?? 0 },set:{ spec.gradientShift = $0 }),
+               in:0...1,step:0.01).accessibilityLabel("渐变中心偏移")
+        Toggle("单色明暗渐变",isOn:Binding(get:{ spec.gradientTint != nil },set:{ enabled in
+            if enabled {
+                spec.gradientTint = 0.8
+                spec.lastRGB = nil
+            } else {
+                spec.lastRGB = spec.lastRGB ?? HatchSpec.tinted(spec.firstRGB ?? 0x19387a,spec.gradientTint ?? 0.8)
+                spec.gradientTint = nil
+            }
+        }))
+        if let tint = spec.gradientTint {
+            LabeledContent("明暗",value:String(format:"%.0f%%",tint*100))
+            Slider(value:Binding(get:{ spec.gradientTint ?? 0.8 },set:{
+                spec.lastRGB = nil
+                spec.gradientTint = $0
+            }),in:0...1,step:0.01).accessibilityLabel("渐变明暗")
+        } else {
+            ColorPicker("终止色",selection:color($spec.lastRGB,fallback:0x2ecc99),supportsOpacity:false)
+            Button("交换起止色") {
+                let start = spec.firstRGB ?? 0x19387a
+                spec.firstRGB = spec.lastRGB ?? 0x2ecc99
+                spec.lastRGB = start
+                spec.colorIndex = nil
+            }
+        }
+        Text("渐变为近似预览。支持部分文本 DXF 写回。R2000 DWG 仅保留在本机工作副本。")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -120,7 +157,7 @@ struct HatchPanel: View {
                         }
                     }
                     if spec.style == .gradient {
-                        ColorPicker("终止色",selection:color($spec.lastRGB,fallback:0x2ecc99),supportsOpacity:false)
+                        gradientControls
                     }
                     if spec.style != .solid { field("角度 (°)",$spec.angle) }
                     if spec.style == .lines || spec.style == .grid { field("间距",$spec.spacing) }

@@ -103,6 +103,9 @@ typedef struct {
     uint32_t hasColors, firstRGB, lastRGB;
     OCPoint origin, axisX, axisY;
     unsigned colorIndex,verifiedReactors;
+    const char *gradientName; // UTF-8, valid only during the callback
+    double gradientShift,gradientTint;
+    unsigned singleColor;
 } OCHatch;
 uint32_t oc_aci_rgb(unsigned index);
 typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);

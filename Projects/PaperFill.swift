@@ -5,7 +5,21 @@ import simd
 // gradient coordinate, including at intersections introduced by clipping.
 struct PaperFill {
     typealias V = SIMD2<Double>
-    typealias P = SIMD4<Double>
+    private struct P {
+        let xyzu: SIMD4<Double>
+        let v: Double
+        var x: Double { xyzu.x }
+        var y: Double { xyzu.y }
+        var z: Double { xyzu.z }
+        init(_ x: Double,_ y: Double,_ z: Double,_ u: Double,_ v: Double = 0) {
+            xyzu = SIMD4(x,y,z,u)
+            self.v = v
+        }
+        func mix(_ next: P,_ t: Double) -> P {
+            let q = xyzu + (next.xyzu-xyzu)*t
+            return P(q.x,q.y,q.z,q.w,v+(next.v-v)*t)
+        }
+    }
     let viewport: PaperProjection
     let mask: PaperMask
     private let rectangle: [V]
@@ -60,8 +74,8 @@ struct PaperFill {
                 guard next.isFinite else { throw Hatch.invalid }
                 if (distance < 0) != (next < 0) {
                     let t = distance/(distance-next)
-                    let cut = previous + (point-previous)*t
-                    guard cut.x.isFinite, cut.y.isFinite, cut.z.isFinite, cut.w.isFinite else { throw Hatch.invalid }
+                    let cut = previous.mix(point,t)
+                    guard cut.x.isFinite, cut.y.isFinite, cut.z.isFinite, cut.xyzu.w.isFinite, cut.v.isFinite else { throw Hatch.invalid }
                     output.append(cut)
                 }
                 if next >= 0 { output.append(point) }
@@ -130,6 +144,7 @@ struct PaperFill {
         result.original = nil
         result.followsLayer = false
         result.triangles = []
+        result.gradientV = []
         result.strokes = []
         result.area = 0
         var low = V(repeating:.infinity), high = V(repeating:-.infinity)
@@ -146,7 +161,8 @@ struct PaperFill {
                 if cross == 0 { continue }
                 guard cross.isFinite, result.vertexCount+3 <= limit else { throw Hatch.dense }
                 result.area += abs(cross)*0.5
-                result.triangles += [a,b,c]
+                result.triangles += [a.xyzu,b.xyzu,c.xyzu]
+                if fill.gradientPreset != nil { result.gradientV += [a.v,b.v,c.v] }
                 include(a.x,a.y)
                 include(b.x,b.y)
                 include(c.x,c.y)
@@ -154,10 +170,11 @@ struct PaperFill {
         }
         for i in stride(from:0,to:fill.triangles.count,by:3) {
             if i % 3072 == 0 { try Task.checkCancellation() }
-            let projected = fill.triangles[i..<(i+3)].map { p -> P in
+            let projected = (i..<(i+3)).map { j -> P in
+                let p = fill.triangles[j]
                 let point = SIMD3(p.x,p.y,p.z)
                 let q = viewport.project(point)
-                return P(q.x,q.y,viewport.depth(point),p.w)
+                return P(q.x,q.y,viewport.depth(point),p.w,fill.gradientPreset == nil ? 0 : fill.gradientV[j])
             }
             try clippedTriangle(projected,budget:&budget,emit:emit)
         }

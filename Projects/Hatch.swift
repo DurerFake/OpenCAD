@@ -45,6 +45,43 @@ enum HatchStyle: String, Codable, CaseIterable {
     case solid = "实心", gradient = "渐变", lines = "斜线", grid = "网格", pat = "PAT"
 }
 
+enum GradientPreset: String, CaseIterable, Codable {
+    case linear = "LINEAR"
+    case cylinder = "CYLINDER", inverseCylinder = "INVCYLINDER"
+    case sphere = "SPHERICAL", inverseSphere = "INVSPHERICAL"
+    case hemisphere = "HEMISPHERICAL", inverseHemisphere = "INVHEMISPHERICAL"
+    case curved = "CURVED", inverseCurved = "INVCURVED"
+
+    var title: String {
+        switch self {
+        case .linear: return "线性"
+        case .cylinder: return "柱面"
+        case .inverseCylinder: return "反向柱面"
+        case .sphere: return "球面"
+        case .inverseSphere: return "反向球面"
+        case .hemisphere: return "半球面"
+        case .inverseHemisphere: return "反向半球面"
+        case .curved: return "曲面"
+        case .inverseCurved: return "反向曲面"
+        }
+    }
+    // Positive values select the shape in Lines.metal. Negative values
+    // reverse the interpolation while retaining the two source colors.
+    var shaderCode: Float {
+        switch self {
+        case .linear: return 1
+        case .cylinder: return 2
+        case .inverseCylinder: return -2
+        case .sphere: return 3
+        case .inverseSphere: return -3
+        case .hemisphere: return 4
+        case .inverseHemisphere: return -4
+        case .curved: return 5
+        case .inverseCurved: return -5
+        }
+    }
+}
+
 struct HatchSpec: Codable, Equatable {
     var style = HatchStyle.lines
     var angle = 45.0
@@ -55,6 +92,24 @@ struct HatchSpec: Codable, Equatable {
     var firstRGB: UInt32?
     var lastRGB: UInt32?
     var colorIndex: Int? // R2000 only, 256 means BYLAYER.
+
+    // Optional for histories saved before gradient profiles were recorded.
+    var gradientPreset: GradientPreset?
+    var gradientShift: Double?
+    var gradientTint: Double?
+
+    // Retain a supplied second stop on import. Regenerate it only when
+    // the user adjusts the base color or moves the tint slider.
+    static func tinted(_ rgb: UInt32,_ amount: Double) -> UInt32 {
+        guard (0...1).contains(amount) else { return rgb }
+        var value: UInt32 = 0
+        for shift in [0,8,16] {
+            let c = Double((rgb >> shift) & 255)
+            let channel = amount < 0.5 ? c*amount*2 : c+(255-c)*(amount-0.5)*2
+            value |= UInt32(channel.rounded()) << shift
+        }
+        return value
+    }
 
     mutating func selectColor(_ index: Int,layerRGB: UInt32) {
         guard (1...256).contains(index) else { return }
@@ -87,10 +142,17 @@ struct HatchSpec: Codable, Equatable {
         case .pat: rows = try originalRows ?? HatchRow.parse(pattern,scale:scale,rotation:a)
         default: break
         }
-        var hatch = try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true)
+        var hatch = try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true,
+                              preset:gradientPreset ?? .linear,shift:gradientShift ?? 0)
         hatch.followsLayer = colorIndex == 256 && style != .gradient
         hatch.firstRGB = firstRGB ?? (style == .gradient ? 0x19387a : 0x39b7a6)
-        hatch.lastRGB = style == .gradient ? (lastRGB ?? 0x2ecc99) : hatch.firstRGB
+        if style == .gradient, let tint = gradientTint {
+            guard (0...1).contains(tint) else { throw Hatch.invalid }
+            hatch.gradientTint = tint
+            hatch.lastRGB = lastRGB ?? Self.tinted(hatch.firstRGB,tint)
+        } else {
+            hatch.lastRGB = style == .gradient ? (lastRGB ?? 0x2ecc99) : hatch.firstRGB
+        }
         return hatch
     }
 }
@@ -106,6 +168,12 @@ struct Hatch {
     var vertexCount: Int { triangles.count+strokes.count }
     var bounds: [SIMD3<Double>]
     var triangles = [SIMD4<Double>]()
+    let gradientPreset: GradientPreset?
+    let gradientShift: Double
+    var gradientTint: Double?
+    // U stays in triangle.w. Store V separately so clipping and transformed
+    // instances retain the original gradient frame rather than fitting anew.
+    var gradientV = [Double]()
     var strokes = [SIMD3<Double>]()
     var area = 0.0
     var firstRGB: UInt32 = 0x19387a
@@ -159,7 +227,11 @@ struct Hatch {
         func crosses(_ y: Double) -> Bool { (a.y <= y && b.y > y) || (b.y <= y && a.y > y) }
     }
 
-    init(layer: String,paths: [Polyline],gradient: Bool,angle: Double,rows: [HatchRow],validateHoles: Bool = false) throws {
+    init(layer: String,paths: [Polyline],gradient: Bool,angle: Double,rows: [HatchRow],validateHoles: Bool = false,
+         preset: GradientPreset = .linear, shift: Double = 0) throws {
+        gradientPreset = gradient ? preset : nil
+        gradientShift = gradient ? shift : 0
+        guard (0...1).contains(gradientShift) else { throw Self.invalid }
         self.layer = layer
         self.rows = rows
         guard let outer = paths.first, angle.isFinite else { throw Self.invalid }
@@ -237,6 +309,13 @@ struct Hatch {
             }
         }
         guard area.isFinite, area > 0 else { throw Self.invalid }
+        if gradient {
+            let across = edges.map { $0.a.y*c-$0.a.x*s }
+            let bottom = across.min() ?? 0
+            let height = max((across.max() ?? 0)-bottom,1e-12)
+            guard bottom.isFinite, height.isFinite, span.isFinite else { throw Self.invalid }
+            gradientV = triangles.map { min(1,max(0,($0.y*c-$0.x*s-bottom)/height)) }
+        }
         var budget = 8000000
         for row in rows {
             let u = HatchPoint(cos(row.angle),sin(row.angle)), v = HatchPoint(-u.y,u.x)
@@ -327,7 +406,19 @@ extension Drawing {
             let dashes = Array(UnsafeBufferPointer(start:row.dashes,count:Int(row.count)))
             rows.append(HatchRow(angle:row.angle,origin:.init(row.x,row.y),offset:.init(row.dx,row.dy),dashes:dashes))
         }
-        var h = try Hatch(layer:layer,paths:paths,gradient:source.gradient != 0,angle:source.angle,rows:rows)
+        var preset = GradientPreset.linear
+        if source.gradient != 0 {
+            guard let name = source.gradientName, let parsed = GradientPreset(rawValue:String(cString:name).uppercased()),
+                  source.hasColors != 0, rows.isEmpty, (0...1).contains(source.gradientShift),
+                  source.singleColor == 0 || (source.singleColor == 1 && (0...1).contains(source.gradientTint))
+            else {
+                omissions[layer+" · 不支持的渐变填充",default:0] += 1
+                return
+            }
+            preset = parsed
+        }
+        var h = try Hatch(layer:layer,paths:paths,gradient:source.gradient != 0,angle:source.angle,rows:rows,
+                          preset:preset,shift:source.gradientShift)
         if source.hasColors != 0 {
             h.firstRGB = source.firstRGB
             h.lastRGB = source.lastRGB
@@ -336,6 +427,7 @@ extension Drawing {
             h.firstRGB = rgb ?? layerInfo[layer]?.rgb ?? 0x39b7a6
             h.lastRGB = h.firstRGB
         }
+        if source.gradient != 0 && source.singleColor == 1 { h.gradientTint = source.gradientTint }
         if let block {
             let x = source.axisX, y = source.axisY, o = source.origin
             h.block = block
@@ -346,6 +438,11 @@ extension Drawing {
         guard let outer = paths.first else { throw Hatch.invalid }
         var spec = HatchSpec(style:source.gradient != 0 ? .gradient : (rows.isEmpty ? .solid : .pat))
         spec.angle = source.gradient == 0 ? 0 : source.angle * 180 / Double.pi
+        if source.gradient != 0 {
+            spec.gradientPreset = preset
+            spec.gradientShift = source.gradientShift
+            spec.gradientTint = h.gradientTint
+        }
         if source.colorIndex != 0 { spec.colorIndex = Int(source.colorIndex) }
         spec.firstRGB = h.firstRGB
         spec.lastRGB = h.lastRGB
@@ -412,7 +509,9 @@ extension Drawing {
                         return path
                     }
                     current = try Hatch(layer:fill.layer,paths:paths,gradient:source.spec.style == .gradient,
-                                        angle:source.spec.angle * .pi / 180,rows:fill.rows,validateHoles:true)
+                                        angle:source.spec.angle * .pi / 180,rows:fill.rows,validateHoles:true,
+                                        preset:source.spec.gradientPreset ?? .linear,shift:source.spec.gradientShift ?? 0)
+                    current.gradientTint = fill.gradientTint
                     current.firstRGB = fill.firstRGB
                     current.lastRGB = fill.lastRGB
                     current.followsLayer = fill.followsLayer

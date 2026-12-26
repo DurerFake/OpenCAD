@@ -13,6 +13,9 @@ enum DXFHatch {
             let b = check.hatches[i]
             guard a.block == b.block, a.layer == b.layer, near(a.area,b.area),
                   a.firstRGB == b.firstRGB, a.lastRGB == b.lastRGB,
+                  a.gradientPreset == b.gradientPreset, a.gradientTint == b.gradientTint, near(a.gradientShift,b.gradientShift),
+                  a.gradientV.count == b.gradientV.count,
+                  zip(a.gradientV,b.gradientV).allSatisfy({ near($0.0,$0.1) }),
                   a.rows.count == b.rows.count, a.triangles.count == b.triangles.count,
                   a.strokes.count == b.strokes.count else { throw invalid }
             if a.block != nil {
@@ -172,8 +175,10 @@ enum DXFHatch {
             var gradient = ""
             if spec.style == .gradient {
                 gradient = pair(450,1)+pair(451,0)+pair(460,spec.angle * Double.pi / 180)
-                gradient += pair(461,0.0)+pair(452,0)+pair(462,0.0)+pair(453,2)
-                gradient += pair(463,0.0)+pair(421,hatch.firstRGB)+pair(463,1.0)+pair(421,hatch.lastRGB)+pair(470,"LINEAR")
+                gradient += pair(461,hatch.gradientShift)+pair(452,hatch.gradientTint == nil ? 0 : 1)
+                gradient += pair(462,hatch.gradientTint ?? 0.0)+pair(453,2)
+                gradient += pair(463,0.0)+pair(421,hatch.firstRGB)+pair(463,1.0)+pair(421,hatch.lastRGB)
+                gradient += pair(470,(spec.gradientPreset ?? .linear).rawValue)
             }
             if existing {
                 guard let f = records[key], f.map({ $0.code }).starts(with:[5,330,100,8]),

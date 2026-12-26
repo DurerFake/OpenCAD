@@ -204,7 +204,7 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
     value.origin=world(s,(OCPoint){0,0,p->elevation});
     value.axisX=world_vector(s,(OCPoint){1,0,0});
     value.axisY=world_vector(s,(OCPoint){0,1,0});
-    if(p->is_gradient_fill && !p->single_color_gradient && p->num_colors==2 && p->colors){
+    if(p->is_gradient_fill && p->num_colors==2 && p->colors){
         int first=p->colors[0].shift_value>p->colors[1].shift_value;
         value.hasColors=1;
         value.firstRGB=p->colors[first].color.rgb & 0xffffff;
@@ -223,7 +223,17 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
                e->reactors[0]->absolute_ref!=s->id){value.verifiedReactors=0;break;}
         }
     }
+    char *gradient=NULL;
+    int allocated=0;
+    if(p->is_gradient_fill){
+        if(p->gradient_name && dwg_dynapi_entity_utf8text(p,"HATCH","gradient_name",&gradient,&allocated,NULL))
+            value.gradientName=gradient;
+        value.gradientShift=p->gradient_shift;
+        value.gradientTint=p->gradient_tint;
+        value.singleColor=p->single_color_gradient;
+    }
     s->hatch(s->context,s->id,s->layer,&value);
+    if(allocated)free(gradient);
     free(points);
     return 1;
 }

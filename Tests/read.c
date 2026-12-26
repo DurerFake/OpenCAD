@@ -25,6 +25,13 @@ static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigne
 static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
+    if(strstr((const char*)ctx,"Gradients.dxf")){
+        const char *names[]={"LINEAR","CYLINDER","INVCYLINDER","SPHERICAL","HEMISPHERICAL",
+                             "CURVED","INVSPHERICAL","INVHEMISPHERICAL","INVCURVED"};
+        assert(fills<=9 && h->gradient && h->gradientName && !strcmp(h->gradientName,names[fills-1]));
+        assert(h->hasColors && !h->singleColor && h->firstRGB==0x1e3d82 && h->lastRGB==0x4becc3);
+        assert(h->gradientShift==.25 && fabs(h->angle-acos(-1)/12)<1e-10);
+    }
     if(strstr((const char*)ctx,"assoc-")){
         assert(h->verifiedReactors && (h->colorIndex==30 || h->colorIndex==256 || h->colorIndex==5));
     }
@@ -81,6 +88,7 @@ static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
         else if(!strcmp(layer,"Pattern")) assert(h->rows==1 && fabs(h->pattern->angle-acos(-1)/4)<1e-8);
         else {
             assert(!strcmp(layer,"Gradient") && h->gradient && fabs(h->angle-25*acos(-1)/180)<1e-8);
+            assert(h->gradientName && !strcmp(h->gradientName,"LINEAR") && !h->singleColor && !h->gradientShift);
             assert(h->hasColors && h->firstRGB==0x143c82 && h->lastRGB==0x32d2a0);
         }
     }
@@ -250,6 +258,7 @@ int main(int argc,char **argv){
         styles=unusedLayer=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
         assert(!next_triangle);
+        if(strstr(argv[i],"Gradients.dxf"))assert(!code && fills==9 && labels==9 && !unsupported);
         if(strstr(argv[i],"Mesh.")) assert(polygons==1 && faces==2);
         if(strstr(argv[i],"Paragraph.")) assert(!code && labels==3 && !unsupported);
         if(strstr(argv[i],"Stroke.")) assert(!code && labels==3 && !unsupported);
@@ -274,8 +283,8 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Layers.")) assert(unusedLayer && styles==11 && segments==9 && !unsupported);
         if(strstr(argv[i],"Studio.")) assert(vertices==4 && closedVertices==4);
         if(strstr(argv[i],"Plan.dxf")) assert(vertices==3 && closedVertices==3);
-        printf("%s status=%d segments=%d faces=%d unsupported=%d\n",argv[i],code,segments,faces,unsupported);
-        if(code<0 || !segments) failed++;
+        printf("%s status=%d segments=%d faces=%d unsupported=%d fills=%u labels=%d\n",argv[i],code,segments,faces,unsupported,fills,labels);
+        if(code<0 || (!segments && !faces && !fills && !labels)) failed++;
         if(strstr(argv[i],"Studio.") && (code!=0 || segments!=661 || unsupported!=0 || studio!=1 || faces!=1)) failed++;
         if(strstr(argv[i],"Nested.") && (code!=0 || segments!=2 || unsupported!=0 || nested!=2)) failed++;
         if(strstr(argv[i],"Mesh.dxf") && (code!=0 || segments!=4 || unsupported!=0 || faces!=2)) failed++;
