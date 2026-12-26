@@ -247,6 +247,11 @@ assert quarter.construction_tool().point(.5).isclose((50**.5, 50**.5, 0))
 assert cubic.dxf.degree == 3 and list(cubic.knots) == [0, 0, 0, 0, 1, 2, 2, 2, 2]
 assert list(cubic.control_points[3]) == [30, 10, 0]
 assert fit.dxf.degree == 3 and len(fit.control_points) == 7
-assert fit.construction_tool().point(200**.5 / 2).isclose((205, 6.875, 0))
+# Check stored chord lengths before ezdxf rounds to the declared knot tolerance.
+expected_knots = [0] * 4 + [200**.5] * 3 + [2 * 200**.5] * 4
+assert len(fit.knots) == len(expected_knots)
+assert all(isclose(a, b, rel_tol=1e-14) for a, b in zip(fit.knots, expected_knots))
+tool = fit.construction_tool()
+assert tool.point(tool.knots()[4] / 2).isclose((205, 6.875, 0))
 assert all(s.dxf.layer == "Walls" for s in (quarter, cubic, fit))
 print(f"ezdxf verified {len(verified)} copies including MTEXT spacing, native dimensions and anonymous blocks")
