@@ -10,7 +10,7 @@ extension Edit {
 extension Drawing {
     func erase(_ ids: [UInt64]) throws {
         let selected = Set(ids)
-        let invalid = CADFailure(reason:"无法唯一识别同一标高的直线、圆、圆弧或轻量多段线。")
+        let invalid = CADFailure(reason:"无法唯一识别同一标高的直线、圆、圆弧、开放样条或轻量多段线。")
         guard !selected.isEmpty, selected.count == ids.count, ids.count <= 10000,
               !selected.contains(0) else { throw invalid }
         var found = Set<UInt64>()
@@ -30,6 +30,7 @@ extension Drawing {
         }
         lines.removeAll { selected.contains($0.id) }
         for id in ids {
+            splines.removeValue(forKey:id)
             polylines.removeValue(forKey:id)
             circles.removeValue(forKey:id)
             arcs.removeValue(forKey:id)
@@ -44,7 +45,7 @@ extension DWGLinePatch {
         guard !targets.isEmpty else { return data }
         let invalid = CADFailure(reason:"无法确认 DWG 对象引用和索引安全。删除写回只支持部分 R2000 图纸，工作副本已保留。")
         guard targets.count <= 10000, data.starts(with:Data("AC1015".utf8)) else { throw invalid }
-        let types: [String:UInt32] = ["LINE":0,"CIRCLE":1,"ARC":2,"LWPOLYLINE":3]
+        let types: [String:UInt32] = ["LINE":0,"CIRCLE":1,"ARC":2,"LWPOLYLINE":3,"SPLINE":4]
         let items = try targets.sorted(by:{ $0.key < $1.key }).map { id,name in
             guard let kind = types[name] else { throw invalid }
             return OCRemoval(handle:id,kind:kind)
@@ -90,6 +91,7 @@ enum DXFErase {
         let expected = ["LINE":["AcDbEntity","AcDbLine"],
                         "CIRCLE":["AcDbEntity","AcDbCircle"],
                         "ARC":["AcDbEntity","AcDbCircle","AcDbArc"],
+                        "SPLINE":["AcDbEntity","AcDbSpline"],
                         "LWPOLYLINE":["AcDbEntity","AcDbPolyline"]]
         func finish(_ end: Int) throws {
             guard let id = handle, let target = targets[id] else { return }

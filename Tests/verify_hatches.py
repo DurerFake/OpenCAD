@@ -254,4 +254,15 @@ assert all(isclose(a, b, rel_tol=1e-14) for a, b in zip(fit.knots, expected_knot
 tool = fit.construction_tool()
 assert tool.point(tool.knots()[4] / 2).isclose((205, 6.875, 0))
 assert all(s.dxf.layer == "Walls" for s in (quarter, cubic, fit))
+revised, _ = read("spline-revised", 0)
+changed = {s.dxf.handle: s for s in revised.modelspace().query("SPLINE")}
+assert fit.dxf.handle not in changed and len(changed) == 3
+moved = changed.pop(quarter.dxf.handle)
+weighted = changed.pop(cubic.dxf.handle)
+duplicate = next(iter(changed.values()))
+assert list(moved.control_points[1]) == [18, 7, 0]
+assert list(duplicate.control_points[1]) == [68, 7, 0]
+assert list(moved.weights) == list(duplicate.weights) == list(quarter.weights)
+assert list(weighted.weights) == [1, 2, 1, 1, 1] and weighted.dxf.flags == 12
+assert list(weighted.knots) == list(cubic.knots)
 print(f"ezdxf verified {len(verified)} copies including MTEXT spacing, native dimensions and anonymous blocks")

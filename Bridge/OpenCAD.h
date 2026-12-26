@@ -50,7 +50,7 @@ typedef struct {
     OCSplineData spline;
 } OCAddition;
 typedef struct { uint64_t old_id,new_id; } OCBlockPart;
-typedef struct { uint64_t handle; unsigned kind; } OCRemoval; // LINE, CIRCLE, ARC, LWPOLYLINE
+typedef struct { uint64_t handle; unsigned kind; } OCRemoval; // LINE, CIRCLE, ARC, LWPOLYLINE, SPLINE
 int oc_erase_dwg(const char *path,const uint8_t *bytes,size_t size,
                  const OCRemoval *items,size_t count,uint8_t **output,size_t *length);
 int oc_clone_dwg(const char *path,const uint8_t *bytes,size_t size,unsigned reference,

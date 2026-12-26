@@ -44,7 +44,7 @@ enum DXFAppend {
         var references = [UInt64:DXFInsert]()
         var geometryStart: Int?
         var sources = [UInt64:(UInt64,String)]()
-        let copyable: Set<String> = ["LINE","ARC","CIRCLE","LWPOLYLINE","INSERT"]
+        let copyable: Set<String> = ["LINE","ARC","CIRCLE","LWPOLYLINE","INSERT","SPLINE"]
         func finish(_ end: Int) throws {
             guard copyable.contains(record), section == "ENTITIES",
                   let pos = codes.firstIndex(of:5), let id = UInt64(values[pos],radix:16),
@@ -65,6 +65,10 @@ enum DXFAppend {
             case "ARC":
                 guard values[4] == "AcDbCircle", fields == [10,20,30,40,100,50,51],
                       values[9] == "AcDbArc" else { throw invalid }
+            case "SPLINE":
+                guard values[4] == "AcDbSpline",
+                      fields.allSatisfy({ [210,220,230,70,71,72,73,74,42,43,44,40,41,10,20,30].contains($0) })
+                else { throw invalid }
             case "LWPOLYLINE":
                 guard values[4] == "AcDbPolyline", fields.starts(with:[90,70]),
                       values[6] == "0" || values[6] == "1",

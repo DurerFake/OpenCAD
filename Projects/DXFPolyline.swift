@@ -1,12 +1,12 @@
 import Foundation
 
-// Rewrite simple model-space LWPOLYLINE and linked CIRCLE geometry.
+// Rewrite simple model-space LWPOLYLINE, SPLINE and linked CIRCLE geometry.
 // Preserve the handle, owner, layer and every other object byte-for-byte.
 enum DXFPolyline {
-    static func patch(_ data: Data, shapes: [UInt64:Polyline], circles: [UInt64:CADCircle] = [:], fills: [ImportedFill] = []) throws -> Data {
-        let targets = Set(shapes.keys).union(circles.keys)
+    static func patch(_ data: Data, shapes: [UInt64:Polyline], circles: [UInt64:CADCircle] = [:], fills: [ImportedFill] = [], splines: [UInt64:CADSpline] = [:]) throws -> Data {
+        let targets = Set(shapes.keys).union(circles.keys).union(splines.keys)
         guard !targets.isEmpty else { return data }
-        let invalid = CADFailure(reason:"多段线或圆包含引用、特殊属性或不支持的记录，无法安全写回。")
+        let invalid = CADFailure(reason:"多段线、样条或圆包含引用、特殊属性或不支持的记录，无法安全写回。")
         guard !data.contains(0) else { throw invalid }
         // Only allow references proven in both directions. The reactor on
         // the boundary and the source handle in its HATCH must agree.
@@ -99,8 +99,62 @@ enum DXFPolyline {
         }
         func close(_ end: Int) throws {
             if section == "ENTITIES", kind == "HATCH" { try updateHatch(); return }
-            guard section == "ENTITIES", kind == "LWPOLYLINE" || kind == "CIRCLE",
+            guard section == "ENTITIES", kind == "LWPOLYLINE" || kind == "CIRCLE" || kind == "SPLINE",
                   let h = codes.firstIndex(of:5), let id = UInt64(values[h],radix:16), targets.contains(id) else { return }
+            if let curve = splines[id] {
+                try curve.validate()
+                guard kind == "SPLINE", expected[id] == nil, id == curve.id, seen.insert(id).inserted,
+                      codes.starts(with:[5,330,100,8,100]), let owner, UInt64(values[1],radix:16) == owner,
+                      values[2] == "AcDbEntity", values[3] == curve.layer, values[4] == "AcDbSpline",
+                      codes.dropFirst(5).allSatisfy({ [210,220,230,70,71,72,73,74,42,43,44,40,41,10,20,30].contains($0) })
+                else { throw invalid }
+                func fields(_ code: Int) -> [Int] { codes.indices.filter { codes[$0] == code } }
+                func single(_ code: Int) throws -> Int {
+                    let matches = fields(code)
+                    guard matches.count == 1, let i = matches.first else { throw invalid }
+                    return i
+                }
+                let f = try single(70)
+                let n = curve.controls.count
+                let weights = fields(41)
+                let knots = fields(40)
+                let coords = codes.indices.filter { [10,20,30].contains(codes[$0]) }
+                guard let flags = Int(values[f]), [0,4,8,12].contains(flags),
+                      try Int(values[single(71)]) == curve.degree,
+                      try Int(values[single(72)]) == curve.knots.count,
+                      try Int(values[single(73)]) == n,
+                      fields(74).allSatisfy({ values[$0] == "0" }),
+                      knots.count == curve.knots.count, coords.count == 3*n,
+                      weights.isEmpty ? (flags & 4 == 0) : (weights.count == n && curve.weights != nil && flags & 4 != 0)
+                else { throw invalid }
+                for (i,t) in zip(knots,curve.knots) where Double(values[i]) != t { throw invalid }
+                // Rewrite coordinate/weight fields only. Retain native tolerances,
+                // order, flags, elevation and the exact knot tokens.
+                var changes = [Int:String]()
+                for (i,p) in curve.controls.enumerated() {
+                    let x = coords[3*i], y = coords[3*i+1], z = coords[3*i+2]
+                    guard codes[x] == 10, codes[y] == 20, codes[z] == 30,
+                          Double(values[z]) == p.z else { throw invalid }
+                    changes[x] = String(p.x)
+                    changes[y] = String(p.y)
+                }
+                if let w = curve.weights {
+                    if weights.isEmpty { changes[f] = String(flags | 4) }
+                    else { for (i,v) in zip(weights,w) { changes[i] = String(v) } }
+                }
+                let eol = starts[f] > 1 && data[starts[f]-2] == 13 ? "\r\n" : "\n"
+                for i in changes.keys.sorted() {
+                    var body = ""
+                    if weights.isEmpty, i == coords.first, let w = curve.weights {
+                        for v in w { body += " 41\(eol)\(v)\(eol)" }
+                    }
+                    guard let v = changes[i] else { throw invalid }
+                    body += " \(codes[i])\(eol)\(v)\(eol)"
+                    let stop = i+1 == starts.count ? end : starts[i+1]
+                    replacements.append((starts[i]..<stop,Data(body.utf8)))
+                }
+                return
+            }
             if let required = expected[id] {
                 guard codes.starts(with:[5,102]), values[1] == "{ACAD_REACTORS",
                       let stop = codes.dropFirst(2).firstIndex(of:102), values[stop] == "}",
@@ -179,8 +233,8 @@ enum DXFPolyline {
                 }
             }
             if (code == 5 || code == 105), let id = UInt64(v,radix:16), targets.contains(id),
-               !(section == "ENTITIES" && kind == (circles[id] == nil ? "LWPOLYLINE" : "CIRCLE") && code == 5) { throw invalid }
-            if section == "ENTITIES", kind == "LWPOLYLINE" || (!circles.isEmpty && kind == "CIRCLE") || (kind == "HATCH" && !linked.isEmpty) {
+               !(section == "ENTITIES" && kind == (splines[id] != nil ? "SPLINE" : (circles[id] == nil ? "LWPOLYLINE" : "CIRCLE")) && code == 5) { throw invalid }
+            if section == "ENTITIES", kind == "LWPOLYLINE" || (!splines.isEmpty && kind == "SPLINE") || (!circles.isEmpty && kind == "CIRCLE") || (kind == "HATCH" && !linked.isEmpty) {
                 starts.append(start)
                 guard codes.count < 500010 else { throw invalid }
                 if code == 90 { geometryStart = start }

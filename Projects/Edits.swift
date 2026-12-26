@@ -69,7 +69,9 @@ struct Edit: Codable {
     var pattern: LinePattern?
     var blockEdit: BlockEdit?
     var spline: CADSpline?
-    init(spline: CADSpline) {
+    var replacesSpline: Bool?
+    init(spline: CADSpline, replacingOriginal: Bool = false) {
+        replacesSpline = replacingOriginal
         id = spline.id
         self.spline = spline
         x = 0
@@ -278,7 +280,7 @@ extension Drawing {
             } else if let hatch = edit.hatch {
                 d.hatchSpecs[hatch.boundary] = hatch.spec
             } else if let spline = edit.spline {
-                try d.applySpline(spline)
+                try d.applySpline(spline,replacingOriginal:edit.replacesSpline == true)
             } else if let poly = edit.poly {
                 try d.replacePolylines(poly)
             } else if let pair = edit.pair {

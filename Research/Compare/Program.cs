@@ -87,7 +87,15 @@ if (args.Length == 3 && args[0] == "--verify-spline")
         curves[0].ControlPoints[1].X != 10 || curves[0].ControlPoints[1].Y != 10 ||
         curves[1].ControlPoints[4].X != 40 || curves[1].ControlPoints[4].Y != 5)
         throw new InvalidDataException("Spline definition mismatch");
-    Console.WriteLine("ACadSharp verified weighted and polynomial DWG SPLINE definitions");
+    var revised = DwgReader.Read(args[2]+".revised.dwg");
+    var edited = revised.Entities.OfType<Spline>().OrderBy(s => s.Handle).ToArray();
+    if (edited.Length != 3 || !edited.Take(2).Select(s => s.Handle).SequenceEqual(curves.Select(s => s.Handle)) ||
+        edited[0].ControlPoints[1].X != 13 || edited[2].ControlPoints[1].X != 13 ||
+        !edited[0].Weights.SequenceEqual(curves[0].Weights) || !edited[2].Weights.SequenceEqual(curves[0].Weights) ||
+        !edited[1].Weights.SequenceEqual(new double[]{1,2,1,1,1}) ||
+        !edited[1].Knots.SequenceEqual(curves[1].Knots))
+        throw new InvalidDataException("Revised spline definition mismatch");
+    Console.WriteLine("ACadSharp verified weighted and polynomial DWG SPLINE definitions, replacements and copy");
     return;
 }
 if (args.Length == 3 && args[0] == "--verify-mtext")

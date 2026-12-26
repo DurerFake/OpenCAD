@@ -116,7 +116,7 @@ struct CADSpline: Codable, Identifiable, Equatable {
         }
     }
 
-    func geometry() throws -> [Segment] {
+    func geometry(rgb: UInt32? = nil) throws -> [Segment] {
         let storage = try SplineBuffer(self)
         var points = [OCPoint](repeating:OCPoint(),count:96*(controls.count-degree)+1)
         let capacity = points.count
@@ -125,7 +125,7 @@ struct CADSpline: Codable, Identifiable, Equatable {
         var lines = [Segment]()
         for i in 1..<count {
             let a = points[i-1], b = points[i]
-            lines.append(Segment(id:id,layer:layer,kind:"SPLINE",a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z)))
+            lines.append(Segment(id:id,layer:layer,kind:"SPLINE",a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),rgb:rgb))
         }
         return lines
     }
@@ -157,13 +157,28 @@ final class SplineBuffer {
 }
 
 extension Drawing {
-    func applySpline(_ curve: CADSpline) throws {
-        guard baseSplines[curve.id] == nil,
-              splines[curve.id] != nil || !lines.contains(where:{ $0.id == curve.id }) else { throw CADSpline.invalid }
-        let geometry = try curve.geometry()
-        if splines[curve.id] != nil { lines.removeAll { $0.id == curve.id } }
-        guard lines.count+geometry.count <= 1000000 else { throw CADSpline.invalid }
-        splines[curve.id] = curve
-        lines += geometry
+    func applySpline(_ curve: CADSpline, replacingOriginal: Bool) throws {
+        let id = curve.id
+        guard replacingOriginal == (baseSplines[id] != nil) else { throw CADSpline.invalid }
+        if let old = splines[id] {
+            guard curve.layer == old.layer, curve.knots == old.knots, curve.degree == old.degree,
+                  curve.controls.count == old.controls.count, curve.controls.first?.z == old.controls.first?.z,
+                  old.weights == nil || curve.weights != nil,
+                  let start = lines.firstIndex(where:{ $0.id == id }),
+                  !importedHatches.contains(where:{ $0.original?.links.contains(id) == true })
+            else { throw CADSpline.invalid }
+            let geometry = try curve.geometry(rgb:lines[start].rgb)
+            let end = start+geometry.count
+            guard end <= lines.count, lines[start..<end].allSatisfy({
+                $0.id == id && $0.block == nil && $0.kind == "SPLINE" && $0.layer == old.layer
+            }), !lines[end...].contains(where:{ $0.id == id }) else { throw CADSpline.invalid }
+            lines.replaceSubrange(start..<end,with:geometry)
+        } else {
+            guard !replacingOriginal, !lines.contains(where:{ $0.id == id }) else { throw CADSpline.invalid }
+            let geometry = try curve.geometry()
+            guard lines.count+geometry.count <= 1000000 else { throw CADSpline.invalid }
+            lines += geometry
+        }
+        splines[id] = curve
     }
 }

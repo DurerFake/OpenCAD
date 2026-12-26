@@ -211,7 +211,7 @@ extension Library {
             guard !scene.lines.contains(where:{ gone.contains($0.id) && $0.block == nil }) else { throw DXFErase.invalid }
             for edge in scene.base where gone.contains(edge.id) {
                 let kind = scene.basePolylines[edge.id] != nil ? "LWPOLYLINE" : edge.kind
-                guard edge.block == nil, ["LINE","CIRCLE","ARC","LWPOLYLINE"].contains(kind),
+                guard edge.block == nil, ["LINE","CIRCLE","ARC","LWPOLYLINE","SPLINE"].contains(kind),
                       removals[edge.id] == nil || (kind != "LINE" && removals[edge.id] == kind) else { throw DXFErase.invalid }
                 removals[edge.id] = kind
             }
@@ -239,6 +239,7 @@ extension Library {
             if let group = edit.group {
                 for id in group.ids where !gone.contains(id) && !created.contains(id) && parents[id] == nil {
                     guard let source = finalObjects[id], source.block == nil else { throw unsupported }
+                    if scene.baseSplines[id] != nil, scene.splines[id] != nil { continue }
                     if let path = scene.polylines[id] { shapes[id] = path }
                     else if let curve = CurveEdit(in:scene,id:id) { curves[id] = curve }
                     else if source.kind == "LINE" { changed[id] = source }
@@ -267,7 +268,7 @@ extension Library {
                 continue
             }
             if let spline = edit.spline {
-                guard scene.baseSplines[spline.id] == nil, scene.splines[spline.id] != nil else { throw unsupported }
+                if scene.baseSplines[spline.id] != nil || parents[spline.id] != nil { continue }
                 created.insert(spline.id)
                 continue
             }
@@ -383,22 +384,24 @@ extension Library {
         if blockChanges {
             guard scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFInsert.invalid }
         }
-        let newSplines = scene.splines.filter { created.contains($0.key) }
+        let newSplines = scene.splines.filter { created.contains($0.key) || parents[$0.key] != nil }
+        let revised = scene.splines.filter { scene.baseSplines[$0.key] != nil && scene.baseSplines[$0.key] != $0.value }
+        guard revised.isEmpty || (scene.omissions.isEmpty && scene.invisibleCount == 0) else { throw unsupported }
         let newPaths = scene.polylines.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newArcs = scene.arcs.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newCircles = scene.circles.filter { created.contains($0.key) || parents[$0.key] != nil }
-        if (!removals.isEmpty || !changed.isEmpty || !shapes.isEmpty || !curves.isEmpty || blockChanges) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
+        if (!revised.isEmpty || !removals.isEmpty || !changed.isEmpty || !shapes.isEmpty || !curves.isEmpty || blockChanges) && scene.base.contains(where:{ $0.kind == "DIMENSION" }) {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if removals.isEmpty && scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && texts.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if revised.isEmpty && removals.isEmpty && scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && texts.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
         var dimensions = DXFDimensions()
         let patched: Data
         var handles = [UInt64:UInt64]()
         let converted = curves.filter { scene.baseCircles[$0.key] != nil && $0.value.angles != nil }
         if !converted.isEmpty && (!scene.omissions.isEmpty || scene.invisibleCount != 0) { throw unsupported }
         if ext == "dwg" {
-            let geometryCount = converted.count + additions.count + shapes.count + dwgTransforms.count
+            let geometryCount = revised.count + converted.count + additions.count + shapes.count + dwgTransforms.count
             guard scene.omissions.isEmpty, geometryCount + attributes.count + texts.count <= 10000 else {
                 throw CADFailure(reason:"DWG 修改导出要求预览无缺失，新增图元、修剪的整圆与更改的多段线、图块引用、文字、属性和块内直线合计不超过 10,000 个。")
             }
@@ -436,7 +439,23 @@ extension Library {
                     throw CADFailure(reason:"当前 DWG 填充导出不能混合无关编辑。已保留本地修改。")
                 }
             }
+            var splineBuffers = [SplineBuffer]()
+            defer { withExtendedLifetime(splineBuffers) {} }
+            func splineEntry(_ curve: CADSpline) throws -> OCAddition {
+                let buffer = try SplineBuffer(curve)
+                splineBuffers.append(buffer)
+                var entry = OCAddition()
+                entry.kind = 11
+                entry.spline = buffer.value
+                entry.vertex_count = buffer.value.count
+                return entry
+            }
             var entries = fills.entries
+            for curve in revised.values {
+                var entry = try splineEntry(curve)
+                entry.target = curve.id
+                entries.append(entry)
+            }
             for shape in shapes.values.sorted(by:{ $0.id < $1.id }) {
                 var entry = try pathEntry(shape)
                 entry.target = shape.id
@@ -486,8 +505,6 @@ extension Library {
                 updates[id] = nil
             }
             entries.sort { $0.target < $1.target }
-            var splineBuffers = [SplineBuffer]()
-            defer { withExtendedLifetime(splineBuffers) {} }
             for line in additions {
                 guard line.rgb == nil, !line.layer.utf8.contains(0),
                       let name = strdup(line.layer) else { throw unsupported }
@@ -503,11 +520,7 @@ extension Library {
                     entry.start = matrix.columns.1.x
                     entry.end = matrix.columns.1.y
                 } else if let spline = newSplines[line.id] {
-                    let buffer = try SplineBuffer(spline)
-                    splineBuffers.append(buffer)
-                    entry.kind = 11
-                    entry.spline = buffer.value
-                    entry.vertex_count = buffer.value.count
+                    entry = try splineEntry(spline)
                 } else if let path = newPaths[line.id] {
                     entry = try pathEntry(path)
                 } else if let curve = CurveEdit(in:scene,id:line.id)?.native {
@@ -550,7 +563,7 @@ extension Library {
             for id in shapes.keys {
                 if let source = scene.basePolylines[id] { geometry[id]?.layer = source.layer }
             }
-            let paths = try DXFPolyline.patch(updated,shapes:geometry,circles:linked,fills:fills)
+            let paths = try DXFPolyline.patch(updated,shapes:geometry,circles:linked,fills:fills,splines:revised)
             let newLayers = Set(properties.filter { $0.create }.map { $0.layer })
             let appended = try DXFAppend.write(paths,additions:additions,parents:parents,
                                                paths:newPaths,circles:newCircles,arcs:newArcs,splines:newSplines,created:created,newLayers:newLayers,inserts:inserts)

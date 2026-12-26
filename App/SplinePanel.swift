@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SplinePanel: View {
     let drawing: Drawing
+    let initial: CADSpline?
     let commit: (CADSpline) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft: CADSpline?
@@ -31,6 +32,13 @@ struct SplinePanel: View {
         return curve
     }
 
+    private func choose(_ curve: CADSpline) {
+        notice = drawing.baseSplines[curve.id] == nil
+            ? "修改本地曲线，可撤销。"
+            : "在工作副本中修改，保留对象编号。原始文件不变。"
+        select(curve,at:0)
+    }
+
     private func fit(_ path: Polyline) {
         draft = nil
         let nodes = path.fitNodes ?? path.vertices
@@ -49,15 +57,9 @@ struct SplinePanel: View {
             Form {
                 Section("选择起点") {
                     Menu("从样条曲线选取") {
-                        ForEach(drawing.splines.values.sorted { $0.id < $1.id }) { source in
+                        ForEach(drawing.splines.values.filter { drawing.owners[$0.id] == nil }.sorted { $0.id < $1.id }) { source in
                             Button("\(source.layer) · #\(String(source.id,radix:16))") {
-                                var curve = source
-                                notice = "修改本地曲线，可撤销。"
-                                if drawing.baseSplines[source.id] != nil {
-                                    curve.id = Polyline.newID
-                                    notice = "保留原曲线，新增独立的随层副本。"
-                                }
-                                select(curve,at:0)
+                                choose(source)
                             }
                         }
                     }.disabled(drawing.splines.isEmpty)
@@ -72,7 +74,12 @@ struct SplinePanel: View {
                 if let curve = draft {
                     Section("\(curve.layer) · \(curve.degree) 次样条") {
                         if let result = updated, let lines = try? result.geometry() {
-                            PatternPreview(group:result.controlEdges,copies:lines).frame(height:180)
+                            SplineHandles(curve:result,lines:lines,selected:index) { i,position in
+                                var next = result
+                                next.controls[i] = position
+                                if (try? next.validate()) != nil { select(next,at:i) }
+                            }.frame(height:220)
+                            Text("轻点控制点进行选择，拖动可调整位置。").font(.caption).foregroundStyle(.secondary)
                             Stepper("控制点 \(index+1) / \(curve.controls.count)",
                                     value:Binding(get:{ index },set:{ select(result,at:$0) }),
                                     in:0...(curve.controls.count-1))
@@ -93,10 +100,18 @@ struct SplinePanel: View {
                             Button(drawing.splines[result.id] == nil ? "添加到工作副本" : "保存控制点") {
                                 commit(result)
                             }.disabled(drawing.splines[result.id] == result)
+                            if drawing.splines[result.id] != nil {
+                                Button("另存为独立随层样条") {
+                                    var copy = result
+                                    copy.id = Polyline.newID
+                                    commit(copy)
+                                }
+                            }
                         }
                     }
                 }
             }.navigationTitle("样条曲线").navigationBarTitleDisplayMode(.inline)
+                .onAppear { if draft == nil, let initial { choose(initial) } }
                 .toolbar { Button("取消") { dismiss() } }
         }
     }

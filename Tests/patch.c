@@ -52,8 +52,46 @@ int main(int argc,char **argv){
         assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,2,&seed,&output,&length));
         FILE *f=fopen(argv[3],"wbx");
         assert(f && fwrite(output,1,length,f)==length && !fclose(f));
-        free(input); free(output);
+        free(input);
+        uint8_t *edited=NULL;
+        size_t edited_size=0;
+        unsigned next=0;
+        OCAddition op[]={a[0],a[1],a[0]};
+        op[0].target=seed;
+        op[1].target=seed+1;
+        op[2].parent=seed;
+        arc[1].x=13;
+        double extra[]={1,2,1,1,1};
+        op[1].spline.weights=extra;
+        wk[4]=1.5;
+        assert(oc_append_dwg(argv[3],output,length,NULL,0,NULL,0,op,3,&next,&edited,&edited_size));
+        wk[4]=1;
+        int rc=oc_append_dwg(argv[3],output,length,NULL,0,NULL,0,op,3,&next,&edited,&edited_size);
+        fprintf(stderr,"Spline edit status %d, %zu bytes, next %u\n",rc,edited_size,next);
+        assert(!rc && edited && next==seed+2);
+        char temp[1024];
+        assert(strlen(argv[3])<1000);
+        snprintf(temp,sizeof temp,"%s.revised.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(edited,1,edited_size,f)==edited_size && !fclose(f));
         Dwg_Data d={0};
+        assert(!dwg_read_file(temp,&d));
+        for(unsigned i=0;i<3;i++){
+            Dwg_Object *obj=dwg_resolve_handle(&d,seed+i);
+            assert(obj && obj->fixedtype==DWG_TYPE_SPLINE);
+            Dwg_Entity_SPLINE *s=obj->tio.entity->tio.SPLINE;
+            assert(s && s->weighted && s->rational);
+            if(i==1)assert(s->ctrl_pts[1].w==2);
+            else assert(s->ctrl_pts[1].x==13 && s->ctrl_pts[1].w==sqrt(.5));
+        }
+        dwg_free(&d);
+        OCRemoval rm={seed+1,4};
+        uint8_t *cut=NULL;
+        size_t cut_size=0;
+        assert(!oc_erase_dwg(temp,edited,edited_size,&rm,1,&cut,&cut_size));
+        free(cut);free(edited);free(output);
+        arc[1].x=10;
+        memset(&d,0,sizeof d);
         assert(!dwg_read_file(argv[3],&d));
         for(unsigned i=0;i<2;i++){
             Dwg_Object *obj=dwg_resolve_handle(&d,seed+i);

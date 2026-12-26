@@ -44,7 +44,7 @@ struct GroupTransform: Codable {
         if tool == .erase {
             guard tokens.count == 1 else { throw invalid }
             guard group.allSatisfy({ $0.block == nil }) else {
-                throw CADFailure(reason:"多选删除仅支持独立直线、圆、圆弧与轻量多段线，请取消选择图块。")
+                throw CADFailure(reason:"多选删除仅支持独立直线、圆、圆弧、开放样条与轻量多段线，请取消选择图块。")
             }
             let ids = group.map { $0.id }
             let selected = Set(ids)
@@ -131,7 +131,12 @@ struct GroupTransform: Codable {
                 else { throw Self.invalid }
                 i += 1
             }
-            if var path = d.polylines[id] {
+            if var spline = d.splines[id] {
+                guard !d.importedHatches.contains(where:{ $0.original?.links.contains(id) == true }) else { throw Self.invalid }
+                spline.controls = try spline.controls.map { try point($0) }
+                output += try spline.geometry(rgb:edge.rgb)
+                d.splines[id] = spline
+            } else if var path = d.polylines[id] {
                 path.mapVertices { v in
                     PolyVertex(point:transform(v.point),bulge:v.bulge,start:v.start*factor,end:v.end*factor)
                 }

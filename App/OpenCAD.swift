@@ -156,6 +156,7 @@ struct Viewer: View {
     @State private var editingText = false
     @State private var adding = false
     @State private var editingSpline = false
+    @State private var pickedSpline: CADSpline?
     @State private var exporting = false
     @State private var confirmDimensions = false
     @State private var exportCopy: CADCopy?
@@ -254,7 +255,10 @@ struct Viewer: View {
                     Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)
                     Button("多选变换") { pick(.group) }
                     Button("单条直线") { pick(.line) }
-                    Button("样条曲线") { editingSpline = true }
+                    Menu("样条曲线") {
+                        Button("点选编辑") { pick(.spline) }.disabled(drawing.splines.isEmpty)
+                        Button("列表选择与拟合") { pickedSpline = nil; editingSpline = true }
+                    }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("尺寸标注") { pick(.dimension) }
                     Button("创建或修改填充") { pick(.hatch) }.disabled(drawing.circles.isEmpty && !drawing.polylines.values.contains { $0.closed })
@@ -378,6 +382,9 @@ struct Viewer: View {
                             dimensionSource = picked
                         } else if picking == .hatch {
                             hatchSource = drawing.polylines[picked.id] ?? drawing.circles[picked.id]?.boundary(id:picked.id,layer:picked.layer)
+                        } else if picking == .spline {
+                            pickedSpline = drawing.splines[picked.id]
+                            editingSpline = true
                         } else if picking == .poly {
                             polySource = drawing.polylines[picked.id]
                         } else if picking == .block {
@@ -520,10 +527,10 @@ struct Viewer: View {
                 editingText = false
             }
         }
-        .sheet(isPresented:$editingSpline) {
-            SplinePanel(drawing:drawing) { spline in
+        .sheet(isPresented:$editingSpline,onDismiss:{ pick(nil); pickedSpline = nil }) {
+            SplinePanel(drawing:drawing,initial:pickedSpline) { spline in
                 var state = drawing.history
-                state.done.append(Edit(spline:spline))
+                state.done.append(Edit(spline:spline,replacingOriginal:drawing.baseSplines[spline.id] != nil))
                 state.redo.removeAll()
                 editingSpline = false
                 hidden.remove(spline.layer)

@@ -49,8 +49,8 @@ static int plan_erase(ErasePlan *plan,Dwg_Data *d,Dwg_Object *model,Record *reco
         if(!item) continue;
         if(!records[i].model || o->supertype!=DWG_SUPERTYPE_ENTITY) return 0;
         const Dwg_Object_Entity *e=o->tio.entity;
-        const unsigned types[]={DWG_TYPE_LINE,DWG_TYPE_CIRCLE,DWG_TYPE_ARC,DWG_TYPE_LWPOLYLINE};
-        if(item->kind>=4 || o->fixedtype!=types[item->kind] || e->num_reactors ||
+        const unsigned types[]={DWG_TYPE_LINE,DWG_TYPE_CIRCLE,DWG_TYPE_ARC,DWG_TYPE_LWPOLYLINE,DWG_TYPE_SPLINE};
+        if(item->kind>=5 || o->fixedtype!=types[item->kind] || e->num_reactors ||
            e->invisible || (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
         records[i].erase=1;
         found++;

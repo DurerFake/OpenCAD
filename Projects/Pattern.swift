@@ -12,6 +12,7 @@ struct PatternGeometry {
     var faces = [Face]()
     var labels = [CADLabel]()
     var lines = [Segment]()
+    var splines = [UInt64:CADSpline]()
     var paths = [UInt64:Polyline]()
     var arcs = [UInt64:CADArc]()
     var circles = [UInt64:CADCircle]()
@@ -150,6 +151,14 @@ struct LinePattern: Codable {
                     let v = rotate ? s : 0.0
                     let matrix = simd_double3x3(columns:(.init(u,v,0),.init(-v,u,0),.init(t.x,t.y,1)))
                     try tree.append(to:&result,from:drawing,id:id,matrix:matrix,limit:limit)
+                } else if var spline = drawing?.splines[member.id] {
+                    spline.id = id
+                    spline.controls = spline.controls.map { point in
+                        let xy = transform(point)
+                        return SIMD3(xy.x,xy.y,point.z)
+                    }
+                    result.lines += try spline.geometry(rgb:member.rgb)
+                    result.splines[id] = spline
                 } else if var path = drawing?.polylines[member.id] {
                     path.id = id
                     let z = path.z
@@ -195,12 +204,14 @@ extension Drawing {
         switch line.kind {
         case "LINE": return true
         case "CIRCLE": return circles[line.id] != nil
+        case "SPLINE": return splines[line.id] != nil
         case "ARC": return arcs[line.id] != nil
         default: return polylines[line.id] != nil
         }
     }
 
     func arrayAnchor(_ line: Segment) -> SIMD3<Double> {
+        if let start = splines[line.id]?.controls.first { return start }
         if let c = circles[line.id] { return c.center }
         if let a = arcs[line.id] { return a.point(0) }
         if let path = polylines[line.id], let p = path.vertices.first?.point {
@@ -250,6 +261,7 @@ extension Drawing {
         labels += result.labels
         faces += result.faces
         lines += result.lines
+        for (id,curve) in result.splines { splines[id] = curve }
         for (id,path) in result.paths { polylines[id] = path }
         for (id,arc) in result.arcs { arcs[id] = arc }
         for (id,circle) in result.circles { circles[id] = circle }

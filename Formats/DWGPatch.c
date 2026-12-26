@@ -794,13 +794,13 @@ static int update_refs(uint8_t *record,const uint8_t *old,Dwg_Object *o,
 }
 
 // R2000 scenario 1, open planar curve with explicit knots and controls.
-static int spline_data(uint8_t *p,size_t *pos,const OCSplineData *s){
+static int spline_data(uint8_t *p,size_t *pos,const OCSplineData *s,double kt,double ct){
     const unsigned n=s->count,d=s->degree;
     if(!s->controls || !s->knots || d<2 || d>10 || n<=d || n>1024)return 0;
     emit_count(p,pos,1);
     emit_count(p,pos,d);
     emit(p,pos,3,s->weights?4:0);
-    emit_bd(p,pos,1e-7);emit_bd(p,pos,1e-7);
+    emit_bd(p,pos,kt);emit_bd(p,pos,ct);
     emit_count(p,pos,n+d+1);
     emit_count(p,pos,n);
     emit(p,pos,1,s->weights!=NULL);
@@ -822,6 +822,27 @@ static int spline_data(uint8_t *p,size_t *pos,const OCSplineData *s){
         }
     }
     return 1;
+}
+
+// Keep model ownership, style, handle stream, knots and native tolerances.
+static int replace_spline(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
+    if(o->fixedtype!=DWG_TYPE_SPLINE || o->size<12 || o->bitsize>o->size*8 ||
+       o->bitsize!=o->hdlpos || o->common_size+10>=o->bitsize || bits(old,0,10)!=0x124)return 0;
+    const Dwg_Object_Entity *e=o->tio.entity;
+    if(!e || e->num_reactors || e->num_eed || e->entmode!=2 ||
+       (e->xdicobjhandle && e->xdicobjhandle->absolute_ref))return 0;
+    const Dwg_Entity_SPLINE *src=e->tio.SPLINE;
+    const OCSplineData *s=&a->spline;
+    if(!src || src->scenario!=1 || src->closed_b || src->periodic || src->num_fit_pts ||
+       !src->knots || !src->ctrl_pts || !s->knots || !s->controls ||
+       src->degree!=s->degree || src->num_ctrl_pts!=s->count ||
+       src->num_knots!=s->count+s->degree+1 || src->weighted!=src->rational ||
+       (src->weighted && !s->weights) || !isfinite(src->knot_tol+src->ctrl_tol))return 0;
+    for(unsigned i=0;i<src->num_knots;i++)if(s->knots[i]!=src->knots[i])return 0;
+    for(unsigned i=0;i<src->num_ctrl_pts;i++)if(s->controls[i].z!=src->ctrl_pts[i].z)return 0;
+    size_t pos=10+o->common_size;
+    if(!spline_data(record+2,&pos,s,src->knot_tol,src->ctrl_tol))return 0;
+    return finish_entity(record,old,o,pos);
 }
 
 // Reserve 128 bytes for fixed-size additions including four-byte handles.
@@ -855,6 +876,10 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
             const Dwg_Entity_ARC *arc=e->tio.ARC;
             if(!arc || arc->center.z || arc->thickness || arc->extrusion.x ||
                arc->extrusion.y || arc->extrusion.z!=1) return 0;
+        } else if(a->kind==11 && o->fixedtype==DWG_TYPE_SPLINE){
+            const Dwg_Entity_SPLINE *s=e->tio.SPLINE;
+            if(!s || s->scenario!=1 || s->closed_b || s->periodic || s->num_fit_pts ||
+               s->degree!=a->spline.degree || s->num_ctrl_pts!=a->spline.count)return 0;
         } else if(a->kind==3 && o->fixedtype==DWG_TYPE_LWPOLYLINE){
             const Dwg_Entity_LWPOLYLINE *path=e->tio.LWPOLYLINE;
             if(!path || (path->flag&~(512|32|16|8|4)) || path->thickness ||
@@ -876,7 +901,7 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
            hypot(a->b.x/sx-a->end/sy,a->b.y/sx+a->start/sy)>1e-12) return 0;
         insert_fields(p,&pos,insert,a->a.x,a->a.y,sx,sy,atan2(a->b.y/sx,a->b.x/sx));
     } else if(a->kind==11){
-        if(!spline_data(p,&pos,&a->spline))return 0;
+        if(!spline_data(p,&pos,&a->spline,1e-7,1e-7))return 0;
     } else if(a->kind==3){
         if(!path_data(p,&pos,a,0)) return 0;
     } else if(!a->kind){
@@ -934,7 +959,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     size_t path_count=0,vertex_total=0,text_total=0,hatch_total=0,hatches=0,spline_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
-            if(i!=path_count || (added[i].kind<3 || added[i].kind>10) || (i && added[i-1].target>=added[i].target)) return 1;
+            if(i!=path_count || (added[i].kind<3 || added[i].kind>11) || (i && added[i-1].target>=added[i].target)) return 1;
             if(added[i].kind==10){
                 if(!hatch_budget(added+i,&hatch_total))return 1;
                 hatches++;
@@ -947,7 +972,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             path_count++;
         }
         if(added[i].kind==11){
-            if(added[i].parent || added[i].spline.count!=added[i].vertex_count || added[i].vertex_count>1024)return 1;
+            if((added[i].target && added[i].parent) || added[i].spline.count!=added[i].vertex_count || added[i].vertex_count>1024)return 1;
             spline_total+=256;
         }else if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count))return 1;
         vertex_total+=added[i].vertex_count;
@@ -1135,7 +1160,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(!redirect_insert(candidate+pos,&local,clone->definition,seed)) goto done;
         } else if(shape){
             if(curve || line) goto done;
-            if(shape->kind==10){
+            if(shape->kind==11){
+                if(!records[i].model || !replace_spline(candidate+pos,bytes+cursor+2,&local,shape))goto done;
+            } else if(shape->kind==10){
                 if(!records[i].model || !replace_hatch(candidate+pos,bytes+cursor+2,&local,shape,curves,curve_count))goto done;
             } else if(shape->kind==9){
                 if(!records[i].model || !replace_mtext(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
