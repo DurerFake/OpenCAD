@@ -129,7 +129,8 @@ extension Drawing {
         for i in faces.indices {
             let f = faces[i]
             guard let node = f.block, let m = transforms[node] else { continue }
-            faces[i] = try Face(layer:f.layer,a:point(f.a,m),b:point(f.b,m),c:point(f.c,m),block:node,rgb:f.rgb)
+            faces[i] = try Face(layer:f.layer,a:point(f.a,m),b:point(f.b,m),c:point(f.c,m),block:node,rgb:f.rgb,
+                                triangleIndex:f.triangleIndex,triangleCount:f.triangleCount)
         }
         for i in labels.indices {
             let label = labels[i]

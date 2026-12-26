@@ -83,7 +83,9 @@ typedef struct {
 } OCTextFrame;
 typedef void (*OCTextVisitor)(void*, uint64_t, const char*, const void*, int,
                               OCPoint, double, double, unsigned attachment, const void *attributeTag, int codepage, int independentText, double boxWidth,OCTextFrame frame);
-typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint);
+// The last fields describe a contiguous run within one source polygon.
+// Never infer the original perimeter from a display triangle alone.
+typedef void (*OCFaceVisitor)(void*, const char*, OCPoint, OCPoint, OCPoint, uint16_t index, uint16_t count);
 // Balanced events around the contents of each resolved INSERT. Axes include
 // ancestor transforms and scale. Handles are local to the source document.
 typedef void (*OCBlockVisitor)(void*, int entering, uint64_t reference, uint64_t definition,

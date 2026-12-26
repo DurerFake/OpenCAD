@@ -52,6 +52,8 @@ struct Face: Equatable {
     var block: Int?
     var rgb: UInt32?
     var paperLight: Double?
+    var triangleIndex: UInt16 = 0
+    var triangleCount: UInt16 = 1
 }
 
 final class Drawing {
@@ -150,7 +152,7 @@ final class Drawing {
                                      textID:independentText != 0 && id != 0 && d.activeBlock == nil && d.layoutID == 0 ? id : nil,
                                      mtextWidth:boxWidth >= 0 && boxWidth.isFinite ? boxWidth : nil,frame:TextFrame(frame),
                                      font:DrawingFont(frame,decode:decode),mtext:boxWidth >= 0 ? MTextInfo(frame) : nil))
-        }, { raw,layer,a,b,c in
+        }, { raw,layer,a,b,c,index,count in
             guard let raw,let layer else { return }
             let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             guard (a.x+a.y+a.z+b.x+b.y+b.z+c.x+c.y+c.z).isFinite else {
@@ -158,7 +160,8 @@ final class Drawing {
                 return
             }
             scene.faces.append(Face(layer:String(validatingUTF8:layer) ?? "未知图层",
-                                    a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z),block:scene.activeBlock,rgb:scene.activeRGB))
+                                    a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z),block:scene.activeBlock,rgb:scene.activeRGB,
+                                    triangleIndex:index,triangleCount:count))
         }, { raw,enter,ref,definition,origin,x,y in
             guard let raw else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()

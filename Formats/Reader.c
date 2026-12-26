@@ -159,11 +159,11 @@ static void emit_text(Sink *s,const void *text,OCPoint p,double height,double an
              height*hypot(y.x,y.y),atan2(x.y,x.x),attachment,s->tag,s->codepage,s->depth || s->dimension ? 0 : type,
              box_width>0 && isfinite(box_width) ? box_width*hypot(x.x,x.y) : 0,frame);
 }
-static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c) {
+static void triangle(Sink *s,OCPoint a,OCPoint b,OCPoint c,unsigned index,unsigned count) {
     if(!s->face || !s->remaining) return;
     if(b.x==c.x && b.y==c.y && b.z==c.z) return;
     --s->remaining;
-    s->face(s->context,s->layer,world(s,a),world(s,b),world(s,c));
+    s->face(s->context,s->layer,world(s,a),world(s,b),world(s,c),(uint16_t)index,(uint16_t)count);
 }
 static void poly_edge(Sink *s, OCPoint a, OCPoint b, double k) {
     if(fabs(k)<1e-12) { line(s,a,b); return; }
@@ -452,7 +452,9 @@ static void geometry(Sink *s, Dwg_Object *o) {
         OCPoint c={p->corner3.x,p->corner3.y,p->elevation};
         OCPoint d={p->corner4.x,p->corner4.y,p->elevation};
         line(s,a,b); line(s,b,d); line(s,d,c); line(s,c,a);
-        triangle(s,a,b,c); triangle(s,b,c,d);
+        unsigned count=(c.x==d.x && c.y==d.y && c.z==d.z)?1:2;
+        triangle(s,a,b,c,0,count);
+        if(count==2)triangle(s,b,c,d,1,2);
         return;
     }
     case DWG_TYPE_ARC: {
@@ -468,8 +470,9 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if (!p) break;
         OCPoint v[]={POINT(p->corner1),POINT(p->corner2),POINT(p->corner3),POINT(p->corner4)};
         for(int i=0;i<4;i++) if(!(p->invis_flags&(1<<i))) line(s,v[i],v[(i+1)%4]);
-        triangle(s,v[0],v[1],v[2]);
-        triangle(s,v[0],v[2],v[3]);
+        unsigned count=(v[2].x==v[3].x && v[2].y==v[3].y && v[2].z==v[3].z)?1:2;
+        triangle(s,v[0],v[1],v[2],0,count);
+        if(count==2)triangle(s,v[0],v[2],v[3],1,2);
         return;
     }
     case DWG_TYPE_POLYLINE_2D: {

@@ -2,7 +2,7 @@ import SwiftUI
 import simd
 
 enum SnapKind: String, CaseIterable {
-    case endpoint = "端点", midpoint = "中点", center = "圆心", quadrant = "象限点", intersection = "交点"
+    case endpoint = "端点", midpoint = "中点", center = "圆心", quadrant = "象限点", intersection = "交点", surface = "面上点"
 }
 
 struct CircularFeature {
@@ -129,12 +129,13 @@ extension Drawing {
 
 struct MeasurementBar: View {
     @Binding var ruler: Measurement
+    let hasFaces: Bool
     var body: some View {
         HStack(spacing:12) {
-            if ruler.mode != .curve {
+            if ruler.mode != .curve && ruler.mode != .surface {
                 Menu {
                     Picker("捕捉",selection:$ruler.snap) {
-                        ForEach(SnapKind.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                        ForEach(SnapKind.allCases.filter { hasFaces || $0 != .surface },id:\.self) { Text($0.rawValue).tag($0) }
                     }
                 } label: {
                     Label(ruler.snap.rawValue,systemImage:"scope").font(.footnote)

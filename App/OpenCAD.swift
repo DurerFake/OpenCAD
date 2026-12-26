@@ -413,12 +413,12 @@ struct Viewer: View {
                 }
             }
             if ruler.mode != .off {
-                MeasurementBar(ruler:$ruler)
+                MeasurementBar(ruler:$ruler,hasFaces:!drawing.faces.isEmpty)
             }
             editBar
             if pen == nil {
             Picker("测量",selection:$ruler.mode) {
-                ForEach(MeasureMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                ForEach(MeasureMode.allCases.filter { !drawing.faces.isEmpty || $0 != .surface },id:\.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).padding(.horizontal).padding(.top,8)
                 .onChange(of:ruler.mode) { mode in
                     if mode != .off { pick(nil) }

@@ -78,6 +78,7 @@ struct DXFInsert {
     static func sameFace(_ a: Face,_ b: Face) -> Bool {
         if a == b { return true }
         return a.block != nil && a.block == b.block && a.layer == b.layer && a.rgb == b.rgb &&
+            a.triangleIndex == b.triangleIndex && a.triangleCount == b.triangleCount &&
             close(a.a,b.a) && close(a.b,b.b) && close(a.c,b.c)
     }
 }

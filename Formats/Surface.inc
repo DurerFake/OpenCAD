@@ -11,7 +11,7 @@ static int mesh_cross(MeshXY a,MeshXY b,MeshXY c,MeshXY d){
 }
 static int mesh_face(Sink *s,const OCPoint *v,unsigned n){
     if(n<3 || n>2048) return 0;
-    if(n==3){ triangle(s,v[0],v[1],v[2]); return 1; }
+    if(n==3){ triangle(s,v[0],v[1],v[2],0,1); return 1; }
     double size=0;
     for(unsigned i=0;i<n;i++){
         double m=fmax(fabs(v[i].x-v[0].x),fmax(fabs(v[i].y-v[0].y),fabs(v[i].z-v[0].z)));
@@ -41,8 +41,8 @@ static int mesh_face(Sink *s,const OCPoint *v,unsigned n){
     if(n==4){
         if(mesh_cross(p[0],p[1],p[2],p[3]) || mesh_cross(p[1],p[2],p[3],p[0])) return 0;
         unsigned k=(sign*mesh_side(p[0],p[1],p[2])<=0 || sign*mesh_side(p[0],p[2],p[3])<=0);
-        triangle(s,v[k],v[k+1],v[k+2]);
-        triangle(s,v[k],v[k+2],v[(k+3)%4]);
+        triangle(s,v[k],v[k+1],v[k+2],0,2);
+        triangle(s,v[k],v[k+2],v[(k+3)%4],1,2);
         return 1;
     }
     unsigned *ring=malloc(4*n*sizeof *ring);
@@ -81,7 +81,7 @@ static int mesh_face(Sink *s,const OCPoint *v,unsigned n){
         }
         if(!found) goto done;
     }
-    for(unsigned i=0;i<count;i+=3) triangle(s,v[tri[i]],v[tri[i+1]],v[tri[i+2]]);
+    for(unsigned i=0;i<count;i+=3) triangle(s,v[tri[i]],v[tri[i+1]],v[tri[i+2]],i/3,count/3);
     ok=1;
 done:
     free(ring);

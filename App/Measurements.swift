@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MeasureMode: String, CaseIterable {
-    case off = "浏览", length = "距离", angle = "角度", area = "面积", curve = "曲线"
+    case off = "浏览", length = "距离", angle = "角度", area = "面积", curve = "曲线", surface = "选面"
     var limit: Int { self == .length ? 2 : self == .angle ? 3 : Int.max }
 }
 struct Measurement {
@@ -10,8 +10,15 @@ struct Measurement {
     var hint: String?
     var snap = SnapKind.endpoint
     var curve: CircularFeature?
+    var surface = SurfaceSelection()
     mutating func tap(_ point: CGPoint,camera: Camera,drawing: Drawing,size: CGSize,hidden: Set<String>) {
-        if mode == .curve {
+        if mode == .surface {
+            guard let hit = camera.surfaceHit(point,in:drawing,size:size,hidden:hidden) else {
+                hint = "未点中面，请点选面内或旋转视图"
+                return
+            }
+            hint = surface.toggle(hit,in:drawing)
+        } else if mode == .curve {
             curve = camera.curve(at:point,in:drawing,size:size,hidden:hidden)
             hint = curve == nil ? "请点选可见的圆、圆弧、椭圆或多段线弧段" : nil
         } else if let p = camera.nearest(point,in:drawing,size:size,hidden:hidden,snap:snap) {
@@ -26,10 +33,13 @@ struct Measurement {
     }
     var label: String {
         if let hint { return hint }
+        if mode == .surface { return surface.label }
         if mode == .curve { return curve?.label ?? "点选圆、椭圆或弧线，尺寸使用图纸单位" }
         let v = vertices.map { OCPoint(x:$0.x,y:$0.y,z:$0.z) }
         if mode == .length && v.count == 2 {
-            return String(format:"%.5g 图纸单位",oc_distance(v[0],v[1]))
+            let delta = vertices[1]-vertices[0]
+            return String(format:"%.7g 图纸单位\nΔX %.6g · ΔY %.6g · ΔZ %.6g",
+                          oc_distance(v[0],v[1]),delta.x,delta.y,delta.z)
         }
         if mode == .angle && v.count == 3 {
             let a = oc_angle(v[0],v[1],v[2])
@@ -55,7 +65,8 @@ extension Camera {
     }
     func nearest(_ tap: CGPoint, in d: Drawing, size: CGSize, hidden: Set<String>,
                  snap: SnapKind = .endpoint) -> SIMD3<Double>? {
-        measurementHit(tap,in:d,size:size,hidden:hidden,snap:snap)?.point
+        if snap == .surface { return surfaceHit(tap,in:d,size:size,hidden:hidden)?.point }
+        return measurementHit(tap,in:d,size:size,hidden:hidden,snap:snap)?.point
     }
 
     func curve(at tap: CGPoint,in d: Drawing,size: CGSize,hidden: Set<String>) -> CircularFeature? {
@@ -109,6 +120,7 @@ extension Camera {
             let feature = d.curves[index]
             guard d.visible(feature.layer,block:feature.block,hidden:hidden) else { continue }
             switch snap {
+            case .surface: return nil
             case .center: add(feature.center)
             case .quadrant: feature.quadrants { add($0) }
             case .midpoint:
@@ -221,6 +233,26 @@ struct Ruler: View {
     let value: Measurement
     var body: some View {
         Canvas { context,size in
+            if value.mode == .surface {
+                func project(_ p: SIMD3<Double>) -> CGPoint { camera.screen(p,in:drawing,size:size) }
+                var fill = Path(), border = Path()
+                for polygon in value.surface.polygons.values {
+                    for i in polygon.range where drawing.faces.indices.contains(i) {
+                        let f = drawing.faces[i]
+                        fill.move(to:project(f.a))
+                        fill.addLine(to:project(f.b))
+                        fill.addLine(to:project(f.c))
+                        fill.closeSubpath()
+                    }
+                }
+                for edge in value.surface.boundary {
+                    border.move(to:project(edge.a))
+                    border.addLine(to:project(edge.b))
+                }
+                context.fill(fill,with:.color(.yellow.opacity(0.28)))
+                context.stroke(border,with:.color(.yellow),lineWidth:2.5)
+                return
+            }
             if let curve = value.curve {
                 func project(_ p: SIMD3<Double>) -> CGPoint { camera.screen(p,in:drawing,size:size) }
                 var outline = Path()

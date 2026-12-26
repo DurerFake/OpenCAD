@@ -112,7 +112,11 @@ static void block(void *ctx,int enter,uint64_t ref,uint64_t def,OCPoint p,OCPoin
 }
 static int faces,chinese;
 static double bracket,wall,fold;
-static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c) {
+static unsigned polygons,next_triangle;
+static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c,uint16_t index,uint16_t count) {
+    assert(index==next_triangle && index<count && count<=2046);
+    if(!index)++polygons;
+    next_triangle=(index+1)%count;
     ++faces;
     if(strstr((const char*)ctx,"Facets.")){
         OCPoint points[]={a,b,c};
@@ -233,7 +237,7 @@ int main(int argc,char **argv){
     int failed=0;
     for(int i=1;i<argc;i++){
         segments=unsupported=labels=studio=nested=0;
-        faces=chinese=0;
+        faces=chinese=polygons=next_triangle=0;
         bracket=wall=fold=0;
         depth=leaves=0;
         vertices=closedVertices=0;
@@ -242,6 +246,8 @@ int main(int argc,char **argv){
         conics=0;
         styles=unusedLayer=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
+        assert(!next_triangle);
+        if(strstr(argv[i],"Mesh.")) assert(polygons==1 && faces==2);
         if(strstr(argv[i],"Paragraph.")) assert(!code && labels==3 && !unsupported);
         if(strstr(argv[i],"Stroke.")) assert(!code && labels==3 && !unsupported);
         if(strstr(argv[i],"Alignment.")) assert(!code && labels==6 && !unsupported);
@@ -250,11 +256,11 @@ int main(int argc,char **argv){
         assert(!depth && (!strstr(argv[i],"Nested.") || leaves==2));
         if(strstr(argv[i],"Facets.")){
             printf("Mesh areas %g %g %g\n",bracket,wall,fold);
-            assert(faces==11 && segments==17 && !unsupported && code==0);
+            assert(polygons==3 && faces==11 && segments==17 && !unsupported && code==0);
             assert(fabs(bracket-120)<1e-8 && fabs(wall-100)<1e-8 && fabs(fold-42)<1e-8);
         }
         if(strstr(argv[i],"Splines.")) assert(fills==1 && segments==1056 && !unsupported && code==0);
-        if(strstr(argv[i],"Classic.")) assert(faces==15 && segments==23 && !unsupported && code==0);
+        if(strstr(argv[i],"Classic.")) assert(polygons==8 && faces==15 && segments==23 && !unsupported && code==0);
         if(strstr(argv[i],"Surfaces.")) assert(faces==4 && vertices==2 && !unsupported && code==0);
         if(strstr(argv[i],"Tiles.")) assert(fills==6 && segments==3 && !unsupported && code==0);
         if(strstr(argv[i],"Profiles.")) assert(fills==4 && !unsupported && code==0);
