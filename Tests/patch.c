@@ -180,7 +180,29 @@ int main(int argc,char **argv){
                revised->paths[0].polyline_paths[0].bulge==-.1 &&
                revised->paths[1].segs->radius==7 && revised->paths[1].segs->center.x==231);
         dwg_free(&d);
-        free(res);
+        OCAddition more={.kind=1,.layer="Walls",.a={310,25,0},.radius=5};
+        uint8_t *third=NULL,*fourth=NULL;
+        size_t tsize=0,fsize=0;
+        assert(!oc_append_dwg(temp,res,size,NULL,0,NULL,0,&more,1,&seed,&third,&tsize) && seed==0x4e);
+        snprintf(temp,sizeof temp,"%s.circle.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(third,1,tsize,f)==tsize && !fclose(f));
+        uint64_t key=seed;
+        OCAddition fresh={.kind=12,.layer="Walls",.loop_count=1,.loops=&key,.hatch_color=5};
+        assert(!oc_append_dwg(temp,third,tsize,NULL,0,NULL,0,&fresh,1,&seed,&fourth,&fsize) && seed==0x4f);
+        snprintf(temp,sizeof temp,"%s.more.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(fourth,1,fsize,f)==fsize && !fclose(f));
+        memset(&d,0,sizeof d);
+        assert(!dwg_read_file(temp,&d));
+        assert(dwg_resolve_handle(&d,0x4e)->tio.entity->reactors[0]->absolute_ref==0x4f);
+        assert(dwg_resolve_handle(&d,0x4f)->tio.entity->tio.HATCH->paths[0].boundary_handles[0]->absolute_ref==0x4e);
+        assert(dwg_resolve_handle(&d,0x4b)->tio.entity->reactors[0]->absolute_ref==0x4c);
+        assert(dwg_resolve_handle(&d,0x40)->tio.entity->reactors[0]->absolute_ref==0x4d);
+        assert(dwg_resolve_handle(&d,0x4c)->tio.entity->tio.HATCH->paths[1].segs[0].radius==7);
+        dwg_free(&d);
+        fprintf(stderr,"Third fill appended with original links intact\n");
+        free(third);free(fourth);free(res);
         free(input);free(mid);free(out);
         return 0;
     }

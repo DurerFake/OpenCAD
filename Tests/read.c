@@ -26,7 +26,7 @@ static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
     if(strstr((const char*)ctx,"assoc-")){
-        assert(h->verifiedReactors && (h->colorIndex==30 || h->colorIndex==256));
+        assert(h->verifiedReactors && (h->colorIndex==30 || h->colorIndex==256 || h->colorIndex==5));
     }
     if(strstr((const char*)ctx,"Gasket.")){
         assert(h->vertices==4 && id==0x31);
@@ -267,7 +267,7 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Surfaces.")) assert(faces==4 && vertices==2 && !unsupported && code==0);
         if(strstr(argv[i],"Tiles.")) assert(fills==6 && segments==3 && !unsupported && code==0);
         if(strstr(argv[i],"Profiles.")) assert(fills==4 && !unsupported && code==0);
-        if(strstr(argv[i],"assoc-")) assert(fills==2 && !unsupported && code==0);
+        if(strstr(argv[i],"assoc-")) assert(fills==(strstr(argv[i],".more.dwg")?3:2) && !unsupported && code==0);
         if(strstr(argv[i],"Gasket.")) assert(fills==1 && !unsupported && code==0);
         if(strstr(argv[i],"Hatch.dxf")) assert(fills==3 && !unsupported && vertices==10);
         if(strstr(argv[i],"Dimensions.")) assert(dimensionEdges==28 && dimensionLabels==7 && faces==5 && !unsupported);

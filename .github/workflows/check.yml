@@ -36,6 +36,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: bash Scripts/check-build.sh test
-        env:
-          OPENCAD_VERIFY_DXF: "1"
+      - name: Boot iPhone simulator
+        timeout-minutes: 15
+        run: bash Scripts/simulator.sh boot
+      - name: Run OpenCAD XCTest suite
+        timeout-minutes: 35
+        run: bash Scripts/check-build.sh test test
+      - name: Audit exported DXF copies with ezdxf
+        timeout-minutes: 10
+        run: bash Scripts/simulator.sh verify

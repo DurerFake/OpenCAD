@@ -135,7 +135,7 @@ Confirm-OpenCADStep
 $newFill = Join-Path .build ("assoc-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --new-fill Fixtures/Studio.dwg $newFill
 Confirm-OpenCADStep
-& .build/read.exe $newFill "$newFill.revised.dwg"
+& .build/read.exe $newFill "$newFill.revised.dwg" "$newFill.more.dwg"
 Confirm-OpenCADStep
 $newSpline = Join-Path .build ("nurbs-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --spline Fixtures/Studio.dwg $newSpline

@@ -4,7 +4,7 @@ log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 build() {
   if [[ "$1" == test ]]; then
-    bash Scripts/simulator.sh
+    bash Scripts/simulator.sh "${2:-all}"
   elif [[ "$1" == *Simulator* ]]; then
     xcodebuild -quiet -project OpenCAD.xcodeproj -scheme OpenCAD -destination "$1" ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
   else

@@ -102,7 +102,13 @@ if (args.Length == 3 && args[0] == "--verify-new-fill")
         circle.Center.X != 231 || !edited.IsAssociative ||
         circle.Reactors.Single().Handle != edited.Handle || outline.Reactors.Single().Handle != edited.Handle)
         throw new InvalidDataException("Edited HATCH geometry and references diverge");
-    Console.WriteLine("ACadSharp verified two new associative DWG fills, hole, pattern and boundary reactors, then revised both boundaries");
+    var expanded = DwgReader.Read(args[2]+".more.dwg");
+    if (expanded.Entities.OfType<Hatch>().Count()!=3 ||
+        expanded.Entities.Single(e => e.Handle==0x4e).Reactors.Single().Handle!=0x4f ||
+        expanded.Entities.Single(e => e.Handle==0x4b).Reactors.Single().Handle!=edited.Handle ||
+        expanded.Entities.Single(e => e.Handle==0x40).Reactors.Single().Handle!=fills[1].Handle)
+        throw new InvalidDataException("Re-append changed old HATCH links");
+    Console.WriteLine("ACadSharp verified two new associative DWG fills, revised boundaries and a third fill");
     return;
 }
 if (args.Length == 3 && args[0] == "--verify-spline")
