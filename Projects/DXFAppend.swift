@@ -11,6 +11,7 @@ enum DXFAppend {
     static func write(_ data: Data, additions: [Segment], parents: [UInt64:UInt64],
                       paths: [UInt64:Polyline] = [:], circles: [UInt64:CADCircle] = [:],
                       arcs: [UInt64:CADArc] = [:],
+                      splines: [UInt64:CADSpline] = [:],
                       created: Set<UInt64> = [], newLayers: Set<String> = [],
                       inserts: [UInt64:BlockInstance] = [:]) throws -> Output {
         if additions.isEmpty && inserts.isEmpty { return Output(data:data,handles:[:]) }
@@ -141,6 +142,7 @@ enum DXFAppend {
                   version >= "AC1021" || line.layer.utf8.allSatisfy({ $0 < 127 }) else { throw invalid }
             let kind: String
             if inserts[line.id] != nil { kind = "INSERT" }
+            else if splines[line.id] != nil { kind = "SPLINE" }
             else if paths[line.id] != nil { kind = "LWPOLYLINE" }
             else if arcs[line.id] != nil { kind = "ARC" }
             else if circles[line.id] != nil { kind = "CIRCLE" }
@@ -159,6 +161,18 @@ enum DXFAppend {
                 guard let parent = parents[line.id], let source = references[parent] else { throw invalid }
                 write(["100","AcDbBlockReference","  2",source.name])
                 write(try source.geometry(insert))
+            } else if let spline = splines[line.id] {
+                try spline.validate()
+                guard line.kind == "SPLINE", spline.layer == line.layer else { throw invalid }
+                write(["100","AcDbSpline","210","0","220","0","230","1",
+                       " 70",spline.weights == nil ? "8" : "12"," 71",String(spline.degree),
+                       " 72",String(spline.knots.count)," 73",String(spline.controls.count),
+                       " 74","0"," 42","1e-7"," 43","1e-7"])
+                for t in spline.knots { write([" 40",String(t)]) }
+                for w in spline.weights ?? [] { write([" 41",String(w)]) }
+                for p in spline.controls {
+                    write([" 10",String(p.x)," 20",String(p.y)," 30",String(p.z)])
+                }
             } else if let p = paths[line.id] {
                 guard p.id == line.id, p.layer == line.layer, p.z.isFinite,
                       (2...100000).contains(p.vertices.count) else { throw invalid }

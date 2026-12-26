@@ -35,6 +35,42 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--spline")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        unsigned seed=0;
+        OCPoint arc[]={{10,0,0},{10,10,0},{0,10,0}},wave[]={{0,0,0},{10,20,0},{20,0,0},{30,10,0},{40,5,0}};
+        double ak[]={0,0,0,1,1,1},w[]={1,sqrt(.5),1},wk[]={0,0,0,0,1,2,2,2,2};
+        OCAddition a[]={{.kind=11,.layer="Walls",.vertex_count=3,.spline={2,3,arc,ak,w}},
+                        {.kind=11,.layer="Walls",.vertex_count=5,.spline={3,5,wave,wk,NULL}}};
+        w[1]=0;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,2,&seed,&output,&length));
+        w[1]=sqrt(.5);
+        wk[4]=2;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,2,&seed,&output,&length));
+        wk[4]=1;
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,2,&seed,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        free(input); free(output);
+        Dwg_Data d={0};
+        assert(!dwg_read_file(argv[3],&d));
+        for(unsigned i=0;i<2;i++){
+            Dwg_Object *obj=dwg_resolve_handle(&d,seed+i);
+            assert(obj && obj->fixedtype==DWG_TYPE_SPLINE);
+            Dwg_Entity_SPLINE *s=obj->tio.entity->tio.SPLINE;
+            OCSplineData v=a[i].spline;
+            assert(s && s->degree==v.degree && s->scenario==1 && s->weighted==!i && s->rational==!i);
+            assert(s->num_ctrl_pts==v.count && s->num_knots==v.count+v.degree+1);
+            for(unsigned j=0;j<s->num_knots;j++)assert(s->knots[j]==v.knots[j]);
+            for(unsigned j=0;j<v.count;j++){
+                assert(s->ctrl_pts[j].x==v.controls[j].x && s->ctrl_pts[j].y==v.controls[j].y);
+                if(!i)assert(s->ctrl_pts[j].w==w[j]);
+            }
+        }
+        dwg_free(&d);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--profiles")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

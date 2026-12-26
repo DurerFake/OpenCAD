@@ -47,6 +47,7 @@ typedef struct {
     const void *tag;
     int codepage;
     unsigned mesh_budget;
+    OCSplineVisitor spline;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -604,9 +605,9 @@ static int index_attributes(Sink *s,Dwg_Data *d){
     return 1;
 }
 int oc_read_blocks(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve, OCConicVisitor conic) {
-    return oc_read_space(path,isDXF,context,visit,label,face,instance,vertex,fill,style,circle,curve,conic,0,NULL,NULL);
+    return oc_read_space(path,isDXF,context,visit,label,face,instance,vertex,fill,style,circle,curve,conic,0,NULL,NULL,NULL);
 }
-int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve, OCConicVisitor conic,uint64_t layout_id,OCLayoutVisitor layout,OCWindowVisitor window) {
+int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face, OCBlockVisitor instance, OCVertexVisitor vertex, OCHatchVisitor fill, OCStyleVisitor style, OCCircleVisitor circle, OCArcVisitor curve, OCConicVisitor conic,uint64_t layout_id,OCLayoutVisitor layout,OCWindowVisitor window,OCSplineVisitor spline) {
     if(!path || !visit) return -1;
     Dwg_Data *d=calloc(1,sizeof *d);
     if(!d) return -1;
@@ -618,6 +619,7 @@ int oc_read_space(const char *path, int isDXF, void *context, OCVisitor visit, O
     s.circle=circle;
     s.curve=curve;
     s.conic=conic;
+    s.spline=spline;
     if(err>=0 && err<DWG_ERR_CRITICAL){
         Dwg_Object *model=dwg_model_space_object(d);
         Dwg_Object *space=layout_id?NULL:model;

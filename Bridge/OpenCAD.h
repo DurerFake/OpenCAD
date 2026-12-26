@@ -23,9 +23,17 @@ typedef struct {
     const double *dashes;
 } OCHatchRow;
 typedef struct {
+    unsigned degree,count;
+    const OCPoint *controls;
+    const double *knots; // count + degree + 1
+    const double *weights; // NULL for a polynomial B-spline
+} OCSplineData;
+typedef void (*OCSplineVisitor)(void *,uint64_t,const char *,const OCSplineData *);
+size_t oc_spline_points(OCSplineData spline,OCPoint *output,size_t capacity);
+typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT, 9 MTEXT, 10 HATCH
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT, 9 MTEXT, 10 HATCH, 11 SPLINE
     // New INSERT uses parent for the source reference, a.xy for insertion,
     // b.xy and start/end for X and Y basis vectors.
     // Shared LINE and existing INSERT use parent for the referenced definition, a.xy for local
@@ -39,6 +47,7 @@ typedef struct {
     unsigned hatch_color; // R2000 HATCH, 0 preserves original, 1..255 ACI, 256 BYLAYER
     unsigned restyle,rows; // kind 10 only. Zero rows with restyle means SOLID.
     const OCHatchRow *pattern;
+    OCSplineData spline;
 } OCAddition;
 typedef struct { uint64_t old_id,new_id; } OCBlockPart;
 typedef struct { uint64_t handle; unsigned kind; } OCRemoval; // LINE, CIRCLE, ARC, LWPOLYLINE
@@ -111,7 +120,7 @@ typedef struct {
 } OCSheetWindow;
 // Frozen layer names and the window are borrowed for the callback only.
 typedef void (*OCWindowVisitor)(void *,const OCSheetWindow *,const char *const *,unsigned);
-int oc_read_space(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor, OCConicVisitor, uint64_t, OCLayoutVisitor, OCWindowVisitor);
+int oc_read_space(const char *, int, void *, OCVisitor, OCTextVisitor, OCFaceVisitor, OCBlockVisitor, OCVertexVisitor, OCHatchVisitor, OCStyleVisitor, OCCircleVisitor, OCArcVisitor, OCConicVisitor, uint64_t, OCLayoutVisitor, OCWindowVisitor, OCSplineVisitor);
 int oc_read(const char *path, int isDXF, void *context, OCVisitor visit, OCTextVisitor label, OCFaceVisitor face);
 // XY ellipses are center + u*cos(t) + v*sin(t), including reflected bases.
 // Output capacity must be 2 for a segment and 4 for two ellipses.

@@ -70,6 +70,8 @@ final class Drawing {
     var curves = [CircularFeature]() { didSet { curveIndex = nil } }
     var circles = [UInt64:CADCircle]()
     var arcs = [UInt64:CADArc]()
+    var splines = [UInt64:CADSpline]()
+    var baseSplines = [UInt64:CADSpline]()
     var baseArcs = [UInt64:CADArc]()
     var baseCircles = [UInt64:CADCircle]()
     var polylines: [UInt64:Polyline] = [:] {
@@ -230,6 +232,20 @@ final class Drawing {
                 frozen.insert(decoded)
             }
             scene.windows.append(PaperWindow(value:window.pointee,frozen:frozen))
+        }, { raw,id,layer,data in
+            guard let raw, let layer, let native = data?.pointee,
+                  let pts = native.controls, let knots = native.knots else { return }
+            let scene = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
+            let n = Int(native.count), degree = Int(native.degree)
+            let controls = (0..<n).map { i -> SIMD3<Double> in
+                let p = pts[i]
+                return SIMD3(p.x,p.y,p.z)
+            }
+            let curve = CADSpline(id:id,layer:String(validatingUTF8:layer) ?? "未知图层",
+                                  degree:degree,controls:controls,
+                                  knots:Array(UnsafeBufferPointer(start:knots,count:n+degree+1)),
+                                  weights:native.weights.map { Array(UnsafeBufferPointer(start:$0,count:n)) })
+            if (try? curve.validate()) != nil { scene.splines[id] = curve }
         })
         d.layouts.sort { ($0.order,$0.id) < ($1.order,$1.id) }
         guard d.warning >= 0 else {
@@ -243,6 +259,7 @@ final class Drawing {
         d.refreshLayers()
         d.base = d.lines
         d.baseCircles = d.circles
+        d.baseSplines = d.splines
         d.baseArcs = d.arcs
         d.basePolylines = d.polylines
         d.refreshWidths()

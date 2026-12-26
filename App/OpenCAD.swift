@@ -155,6 +155,7 @@ struct Viewer: View {
     @State private var secondLine: Segment?
     @State private var editingText = false
     @State private var adding = false
+    @State private var editingSpline = false
     @State private var exporting = false
     @State private var confirmDimensions = false
     @State private var exportCopy: CADCopy?
@@ -253,6 +254,7 @@ struct Viewer: View {
                     Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)
                     Button("多选变换") { pick(.group) }
                     Button("单条直线") { pick(.line) }
+                    Button("样条曲线") { editingSpline = true }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("尺寸标注") { pick(.dimension) }
                     Button("创建或修改填充") { pick(.hatch) }.disabled(drawing.circles.isEmpty && !drawing.polylines.values.contains { $0.closed })
@@ -516,6 +518,16 @@ struct Viewer: View {
                 camera = Camera.focused(label,in:drawing,size:canvasSize)
                 orbit = false
                 editingText = false
+            }
+        }
+        .sheet(isPresented:$editingSpline) {
+            SplinePanel(drawing:drawing) { spline in
+                var state = drawing.history
+                state.done.append(Edit(spline:spline))
+                state.redo.removeAll()
+                editingSpline = false
+                hidden.remove(spline.layer)
+                save(state)
             }
         }
         .sheet(isPresented:$adding) {

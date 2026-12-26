@@ -793,6 +793,37 @@ static int update_refs(uint8_t *record,const uint8_t *old,Dwg_Object *o,
     return 1;
 }
 
+// R2000 scenario 1, open planar curve with explicit knots and controls.
+static int spline_data(uint8_t *p,size_t *pos,const OCSplineData *s){
+    const unsigned n=s->count,d=s->degree;
+    if(!s->controls || !s->knots || d<2 || d>10 || n<=d || n>1024)return 0;
+    emit_count(p,pos,1);
+    emit_count(p,pos,d);
+    emit(p,pos,3,s->weights?4:0);
+    emit_bd(p,pos,1e-7);emit_bd(p,pos,1e-7);
+    emit_count(p,pos,n+d+1);
+    emit_count(p,pos,n);
+    emit(p,pos,1,s->weights!=NULL);
+    double lo=s->knots[0],hi=s->knots[n];
+    if(!(lo<hi))return 0;
+    for(unsigned i=0;i<=n+d;i++){
+        double t=s->knots[i];
+        if(!isfinite(t) || (i && t<s->knots[i-1]) || (i<=d && t!=lo) ||
+           (i>=n && t!=hi) || (i>d && i<n && (t<=lo || t>=hi || t==s->knots[i-d])))return 0;
+        emit_bd(p,pos,t);
+    }
+    for(unsigned i=0;i<n;i++){
+        OCPoint q=s->controls[i];
+        if(!isfinite(q.x+q.y+q.z) || q.z!=s->controls[0].z)return 0;
+        emit_bd(p,pos,q.x);emit_bd(p,pos,q.y);emit_bd(p,pos,q.z);
+        if(s->weights){
+            if(!isfinite(s->weights[i]) || !(s->weights[i]>0))return 0;
+            emit_bd(p,pos,s->weights[i]);
+        }
+    }
+    return 1;
+}
+
 // Reserve 128 bytes for fixed-size additions including four-byte handles.
 static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const OCAddition *a,
                          unsigned id,unsigned prev,unsigned next,unsigned layer){
@@ -830,10 +861,10 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
                path->elevation!=a->a.z || (path->const_width && path->num_widths)) return 0;
         } else return 0;
     }
-    memset(record,255,128+42*a->vertex_count);
+    memset(record,255,128+42*a->vertex_count+(a->kind==11?256:0));
     uint8_t *p=record+2;
     size_t pos=0;
-    emit(p,&pos,10,insert?0x107:a->kind==3?0x14d:0x113-a->kind);
+    emit(p,&pos,10,insert?0x107:a->kind==11?0x124:a->kind==3?0x14d:0x113-a->kind);
     pos+=32;
     emit_handle(p,&pos,0,id);
     emit(p,&pos,8,0x94); // no EED/preview, model space, no reactors, explicit links
@@ -844,6 +875,8 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
         if(!sx || !sy || !isfinite(sx) || !isfinite(sy) ||
            hypot(a->b.x/sx-a->end/sy,a->b.y/sx+a->start/sy)>1e-12) return 0;
         insert_fields(p,&pos,insert,a->a.x,a->a.y,sx,sy,atan2(a->b.y/sx,a->b.x/sx));
+    } else if(a->kind==11){
+        if(!spline_data(p,&pos,&a->spline))return 0;
     } else if(a->kind==3){
         if(!path_data(p,&pos,a,0)) return 0;
     } else if(!a->kind){
@@ -898,7 +931,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
 
     const OCAddition *paths=added;
-    size_t path_count=0,vertex_total=0,text_total=0,hatch_total=0,hatches=0;
+    size_t path_count=0,vertex_total=0,text_total=0,hatch_total=0,hatches=0,spline_total=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
             if(i!=path_count || (added[i].kind<3 || added[i].kind>10) || (i && added[i-1].target>=added[i].target)) return 1;
@@ -913,7 +946,10 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             }
             path_count++;
         }
-        if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count)) return 1;
+        if(added[i].kind==11){
+            if(added[i].parent || added[i].spline.count!=added[i].vertex_count || added[i].vertex_count>1024)return 1;
+            spline_total+=256;
+        }else if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count))return 1;
         vertex_total+=added[i].vertex_count;
     }
     if(hatches && (hatches!=num || count || clone || erase))return 1;
@@ -1023,7 +1059,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             refs[j++]=(BlockRef){(unsigned)r->block_header->absolute_ref,(unsigned)i};
         }
     }
-    candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+hatch_total+320*path_count+42*vertex_total+6*ref_count+12);
+    candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+hatch_total+spline_total+320*path_count+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
     memcpy(candidate,bytes,start);
     size_t header_growth=0;

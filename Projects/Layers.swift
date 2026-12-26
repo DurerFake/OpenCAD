@@ -93,6 +93,11 @@ extension Drawing {
             if !editable(shape.layer) { throw failure }
             return
         }
+        if let spline = edit.spline {
+            guard editable(spline.layer) else { throw failure }
+            if let old = splines[spline.id], !editable(old.layer) { throw failure }
+            return
+        }
         if let poly = edit.poly {
             let affected = Set(poly.remove)
             for fill in importedHatches where !editable(fill.layer) {

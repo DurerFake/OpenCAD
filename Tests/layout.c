@@ -65,7 +65,7 @@ static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h) {
 }
 static int load(const char *path,Check *c,uint64_t layout){
     return oc_read_space(path,strstr(path,".dxf")!=NULL,c,edge,title,NULL,NULL,NULL,fill,NULL,
-                         NULL,NULL,NULL,layout,sheet,viewport);
+                         NULL,NULL,NULL,layout,sheet,viewport,NULL);
 }
 int main(int argc,char **argv){
     assert(argc==3 || argc==6 || argc==8 || argc==10);

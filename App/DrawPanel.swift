@@ -43,6 +43,10 @@ struct DrawPanel: View {
                         Picker("图形",selection:$kind) {
                             ForEach(ShapeKind.allCases,id:\.self) { Text($0.title).tag($0) }
                         }.pickerStyle(.segmented)
+                        Button("绘制样条曲线") {
+                            command = "SPLINE FIT 0,0 50,30 100,0"
+                            manual = true
+                        }
                         Button("绘制多段线") {
                             command = "PLINE 0,0 100,0 100,50 C"
                             manual = true
@@ -66,7 +70,7 @@ struct DrawPanel: View {
                         }
                     }
                 } footer: {
-                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
+                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nSPLINE FIT 0,0 50,30 100,0\nSPLINE CV 2 10,0 10,10,0.7071 0,10\nCV 的第三个数为权重。\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
                 }
                 if let primitive = try? Primitive(text,layer:layer) {
                     Section("预览") {
@@ -84,6 +88,12 @@ struct DrawPanel: View {
                             context.stroke(path,with:.color(.mint),lineWidth:2)
                         }.frame(height:130)
                         Button("添加到本地工作副本") { close(); commit(Edit(create:primitive),layer) }
+                    }
+                } else if manual, let spline = try? CADSpline.parse(text,layer:layer),
+                          let lines = try? spline.geometry() {
+                    Section("样条曲线预览") {
+                        PatternPreview(group:spline.controlEdges,copies:lines).frame(height:180)
+                        Button("添加到本地工作副本") { close(); commit(Edit(spline:spline),layer) }
                     }
                 } else if manual, let poly = try? Polyline.parse(text,layer:layer) {
                     Section("多段线预览") {

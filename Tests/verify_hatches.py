@@ -238,4 +238,15 @@ for m in paragraphs:
     assert m.dxf.style == "OpenStroke" and m.dxf.char_height == 6
     assert m.dxf.line_spacing_style == 2 and m.dxf.line_spacing_factor == 1.5
 assert doc.styles.get("OpenStroke").dxf.font == "OpenStroke.shx"
+doc, _ = read("spline-new", 0)
+quarter, cubic, fit = sorted(doc.modelspace().query("SPLINE"), key=lambda s: len(s.control_points))
+assert quarter.dxf.degree == 2 and quarter.dxf.flags == 12
+assert list(quarter.knots) == [0, 0, 0, 1, 1, 1]
+assert list(quarter.weights) == [1, .5**.5, 1]
+assert quarter.construction_tool().point(.5).isclose((50**.5, 50**.5, 0))
+assert cubic.dxf.degree == 3 and list(cubic.knots) == [0, 0, 0, 0, 1, 2, 2, 2, 2]
+assert list(cubic.control_points[3]) == [30, 10, 0]
+assert fit.dxf.degree == 3 and len(fit.control_points) == 7
+assert fit.construction_tool().point(200**.5 / 2).isclose((205, 6.875, 0))
+assert all(s.dxf.layer == "Walls" for s in (quarter, cubic, fit))
 print(f"ezdxf verified {len(verified)} copies including MTEXT spacing, native dimensions and anonymous blocks")

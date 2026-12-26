@@ -68,6 +68,13 @@ struct Edit: Codable {
     var duplicate: UInt64?
     var pattern: LinePattern?
     var blockEdit: BlockEdit?
+    var spline: CADSpline?
+    init(spline: CADSpline) {
+        id = spline.id
+        self.spline = spline
+        x = 0
+        y = 0
+    }
     var poly: PolyChange?
     var hatch: HatchChange?
     var dimension: DimensionChange?
@@ -160,7 +167,7 @@ struct Edit: Codable {
     }
 
     func apply(to lines: inout [Segment]) throws {
-        guard textChanges == nil, attribute == nil, cut == nil, removal == nil, group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
+        guard spline == nil, textChanges == nil, attribute == nil, cut == nil, removal == nil, group == nil, curve == nil, properties == nil, pattern == nil, blockEdit == nil, poly == nil, hatch == nil, dimension == nil else { throw CADFailure(reason:"请在项目中重放复合编辑。") }
         if let pair { try pair.apply(to:&lines,newID:id); return }
         if let primitive {
             guard !lines.contains(where:{ $0.id == id }) else {
@@ -222,6 +229,8 @@ extension Drawing {
         d.layouts = layouts
         d.layoutID = layoutID
         d.base = base
+        d.baseSplines = baseSplines
+        d.splines = baseSplines
         d.arcs = baseArcs
         d.baseArcs = baseArcs
         d.baseCircles = baseCircles
@@ -268,6 +277,8 @@ extension Drawing {
                 try d.applyDimension(dimension)
             } else if let hatch = edit.hatch {
                 d.hatchSpecs[hatch.boundary] = hatch.spec
+            } else if let spline = edit.spline {
+                try d.applySpline(spline)
             } else if let poly = edit.poly {
                 try d.replacePolylines(poly)
             } else if let pair = edit.pair {

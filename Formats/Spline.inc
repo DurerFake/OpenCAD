@@ -45,6 +45,24 @@ static int nurbs(unsigned p,unsigned n,const double *u,unsigned knots,
     return count;
 }
 
+size_t oc_spline_points(OCSplineData s,OCPoint *output,size_t capacity){
+    if(!output || capacity<2 || s.count>1024 || s.count<=s.degree || s.degree<2 ||
+       s.degree>10 || !s.controls || !s.knots)return 0;
+    Homogeneous *v=malloc(s.count*sizeof *v);
+    if(!v)return 0;
+    for(unsigned i=0;i<s.count;i++){
+        OCPoint p=s.controls[i];
+        v[i]=(Homogeneous){p.x,p.y,p.z,s.weights?s.weights[i]:1};
+    }
+    OCPoint *points=NULL;
+    int n=nurbs(s.degree,s.count,s.knots,s.count+s.degree+1,v,&points,
+                capacity>100001?100000:(unsigned)capacity-1);
+    if(n)memcpy(output,points,(n+1)*sizeof *points);
+    free(points);
+    free(v);
+    return n?(size_t)n+1:0;
+}
+
 static OCPoint spline_sum(OCPoint a,double x,OCPoint b,double y) {
     return (OCPoint){a.x*x+b.x*y,a.y*x+b.y*y,a.z*x+b.z*y};
 }
@@ -105,6 +123,21 @@ static int spline(Sink *s,const Dwg_Entity_SPLINE *a) {
             v[i]=(Homogeneous){c->x,c->y,c->z,(a->weighted || a->rational)?c->w:1};
         }
         count=nurbs(a->degree,n,a->knots,a->num_knots,v,&points,limit);
+        if(count && s->spline && !s->depth && !s->dimension && !a->closed_b && !a->periodic &&
+           !a->num_fit_pts && n<=1024 && a->degree>=2){
+            OCPoint *controls=malloc(n*sizeof *controls);
+            double *weights=malloc(n*sizeof *weights);
+            if(!controls || !weights)count=0;
+            else{
+                for(unsigned i=0;i<n;i++){
+                    controls[i]=(OCPoint){v[i].x,v[i].y,v[i].z};
+                    weights[i]=v[i].w;
+                }
+                OCSplineData value={a->degree,n,controls,a->knots,(a->weighted||a->rational)?weights:NULL};
+                s->spline(s->context,s->id,s->layer,&value);
+            }
+            free(controls);free(weights);
+        }
         free(v);
     }
     const char *kind=s->kind;

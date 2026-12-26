@@ -266,6 +266,11 @@ extension Library {
                 }
                 continue
             }
+            if let spline = edit.spline {
+                guard scene.baseSplines[spline.id] == nil, scene.splines[spline.id] != nil else { throw unsupported }
+                created.insert(spline.id)
+                continue
+            }
             if edit.primitive != nil {
                 guard created.insert(edit.id).inserted else { throw unsupported }
                 continue
@@ -378,6 +383,7 @@ extension Library {
         if blockChanges {
             guard scene.omissions.isEmpty, scene.invisibleCount == 0 else { throw DXFInsert.invalid }
         }
+        let newSplines = scene.splines.filter { created.contains($0.key) }
         let newPaths = scene.polylines.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newArcs = scene.arcs.filter { created.contains($0.key) || parents[$0.key] != nil }
         let newCircles = scene.circles.filter { created.contains($0.key) || parents[$0.key] != nil }
@@ -480,6 +486,8 @@ extension Library {
                 updates[id] = nil
             }
             entries.sort { $0.target < $1.target }
+            var splineBuffers = [SplineBuffer]()
+            defer { withExtendedLifetime(splineBuffers) {} }
             for line in additions {
                 guard line.rgb == nil, !line.layer.utf8.contains(0),
                       let name = strdup(line.layer) else { throw unsupported }
@@ -494,6 +502,12 @@ extension Library {
                     entry.b = OCPoint(x:matrix.columns.0.x,y:matrix.columns.0.y,z:0)
                     entry.start = matrix.columns.1.x
                     entry.end = matrix.columns.1.y
+                } else if let spline = newSplines[line.id] {
+                    let buffer = try SplineBuffer(spline)
+                    splineBuffers.append(buffer)
+                    entry.kind = 11
+                    entry.spline = buffer.value
+                    entry.vertex_count = buffer.value.count
                 } else if let path = newPaths[line.id] {
                     entry = try pathEntry(path)
                 } else if let curve = CurveEdit(in:scene,id:line.id)?.native {
@@ -539,7 +553,7 @@ extension Library {
             let paths = try DXFPolyline.patch(updated,shapes:geometry,circles:linked,fills:fills)
             let newLayers = Set(properties.filter { $0.create }.map { $0.layer })
             let appended = try DXFAppend.write(paths,additions:additions,parents:parents,
-                                               paths:newPaths,circles:newCircles,arcs:newArcs,created:created,newLayers:newLayers,inserts:inserts)
+                                               paths:newPaths,circles:newCircles,arcs:newArcs,splines:newSplines,created:created,newLayers:newLayers,inserts:inserts)
             handles = appended.handles
             if !properties.isEmpty {
                 for line in additions where line.rgb != nil {
@@ -583,6 +597,14 @@ extension Library {
         func mismatch(_ field: String) -> CADFailure {
             CADFailure(reason:"导出复核不一致（\(field)），未生成副本。")
         }
+        var expectedSplines = scene.splines
+        for (id,var curve) in newSplines {
+            guard let mappedID = handles[id] else { throw unsupported }
+            expectedSplines[id] = nil
+            curve.id = mappedID
+            expectedSplines[mappedID] = curve
+        }
+        guard check.splines == expectedSplines else { throw mismatch("样条控制点、节点或权重") }
         guard check.warning == 0, check.omissions == scene.omissions,
               check.invisibleCount == scene.invisibleCount else { throw mismatch("解析报告") }
         guard check.layouts == scene.layouts else { throw mismatch("布局列表") }

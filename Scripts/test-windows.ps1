@@ -132,6 +132,11 @@ $fixedHatch = Join-Path .build ("fixed-" + [Guid]::NewGuid().ToString() + ".dwg"
 Confirm-OpenCADStep
 & .build/patch.exe --hatch-fixed $layerHatch $fixedHatch
 Confirm-OpenCADStep
+$newSpline = Join-Path .build ("nurbs-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --spline Fixtures/Studio.dwg $newSpline
+Confirm-OpenCADStep
+& .build/read.exe $newSpline
+Confirm-OpenCADStep
 $editedNotes = Join-Path .build ("notes-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --mtext Fixtures/Notes.dwg $editedNotes
 Confirm-OpenCADStep
@@ -171,6 +176,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-hatch Fixtures/Gasket.dwg $editedHatch
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-fixed $layerHatch $fixedHatch
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-spline Fixtures/Studio.dwg $newSpline
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-mtext Fixtures/Notes.dwg $editedNotes
     Confirm-OpenCADStep

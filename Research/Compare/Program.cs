@@ -72,6 +72,24 @@ if (args.Length == 3 && (args[0] == "--verify-hatch" || args[0] == "--verify-fix
     Console.WriteLine("ACadSharp verified associative DWG HATCH, circle edges and dash pattern");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-spline")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var curves = after.Entities.OfType<Spline>().OrderBy(s => s.Handle).ToArray();
+    if (curves.Length != 2 || curves.Any(s => s.IsClosed || s.IsPeriodic || s.Layer.Name != "Walls") ||
+        !before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Where(e => e is not Spline).Select(e => e.Handle)) ||
+        curves[0].Degree != 2 || curves[1].Degree != 3 ||
+        curves[0].ControlPoints.Count != 3 || curves[1].ControlPoints.Count != 5 ||
+        !curves[0].Weights.SequenceEqual(new double[]{1, Math.Sqrt(0.5), 1}) ||
+        !curves[0].Knots.SequenceEqual(new double[]{0,0,0,1,1,1}) ||
+        !curves[1].Knots.SequenceEqual(new double[]{0,0,0,0,1,2,2,2,2}) ||
+        curves[0].ControlPoints[1].X != 10 || curves[0].ControlPoints[1].Y != 10 ||
+        curves[1].ControlPoints[4].X != 40 || curves[1].ControlPoints[4].Y != 5)
+        throw new InvalidDataException("Spline definition mismatch");
+    Console.WriteLine("ACadSharp verified weighted and polynomial DWG SPLINE definitions");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-mtext")
 {
     var before = DwgReader.Read(args[1]);
