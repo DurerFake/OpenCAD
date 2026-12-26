@@ -132,6 +132,11 @@ $fixedHatch = Join-Path .build ("fixed-" + [Guid]::NewGuid().ToString() + ".dwg"
 Confirm-OpenCADStep
 & .build/patch.exe --hatch-fixed $layerHatch $fixedHatch
 Confirm-OpenCADStep
+$newFill = Join-Path .build ("assoc-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --new-fill Fixtures/Studio.dwg $newFill
+Confirm-OpenCADStep
+& .build/read.exe $newFill "$newFill.revised.dwg"
+Confirm-OpenCADStep
 $newSpline = Join-Path .build ("nurbs-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --spline Fixtures/Studio.dwg $newSpline
 Confirm-OpenCADStep
@@ -176,6 +181,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-hatch Fixtures/Gasket.dwg $editedHatch
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-fixed $layerHatch $fixedHatch
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-new-fill Fixtures/Studio.dwg $newFill
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-spline Fixtures/Studio.dwg $newSpline
     Confirm-OpenCADStep

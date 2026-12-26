@@ -298,7 +298,7 @@ typedef struct {
     const Dwg_Object *object;
     size_t offset;
     int model,erase,repair;
-    unsigned previous,next;
+    unsigned previous,next,fill_index;
     uint64_t handle;
 } Record;
 
@@ -708,11 +708,11 @@ static int replace_insert(uint8_t *record,const uint8_t *old,Dwg_Object *o,const
 
 // Preserve common properties, the original object ID and the complete
 // handle stream. Its bit alignment may change as vertices are inserted.
-static int replace_path(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a){
+static int replace_path(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a,int linked){
     if(o->fixedtype!=DWG_TYPE_LWPOLYLINE || o->size<12 || o->bitsize>o->size*8 ||
        o->bitsize!=o->hdlpos || o->common_size+10>=o->bitsize || bits(old,0,10)!=0x14d) return 0;
     Dwg_Object_Entity *e=o->tio.entity;
-    if(!e || e->num_reactors || e->num_eed || e->entmode!=2 ||
+    if(!e || e->num_reactors!=(unsigned)linked || e->num_eed || e->entmode!=2 ||
        (e->xdicobjhandle && e->xdicobjhandle->absolute_ref)) return 0;
     Dwg_Entity_LWPOLYLINE *path=e->tio.LWPOLYLINE;
     if(!path || (path->flag&~(512|256|32|16|8|4)) || path->thickness ||
@@ -940,6 +940,7 @@ int oc_repack_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
     return oc_append_dwg(path,bytes,size,updates,count,curves,curve_count,NULL,0,NULL,output,length);
 }
 #include "DWGHatch.inc"
+#include "DWGNewHatch.inc"
 #include "DWGClone.inc"
 #include "DWGErase.inc"
 
@@ -956,7 +957,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
 
     const OCAddition *paths=added;
-    size_t path_count=0,vertex_total=0,text_total=0,hatch_total=0,hatches=0,spline_total=0;
+    size_t path_count=0,vertex_total=0,text_total=0,hatch_total=0,hatches=0,spline_total=0,new_fills=0;
     for(size_t i=0;i<num;i++){
         if(added[i].target){
             if(i!=path_count || (added[i].kind<3 || added[i].kind>11) || (i && added[i-1].target>=added[i].target)) return 1;
@@ -971,13 +972,23 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             }
             path_count++;
         }
+        if(added[i].kind==12){
+            if(!added[i].hatch_color || added[i].parent || !added[i].loops || !added[i].loop_count ||
+               added[i].loop_count>512 || !hatch_budget(added+i,&hatch_total))return 1;
+            new_fills++;
+        }
         if(added[i].kind==11){
             if((added[i].target && added[i].parent) || added[i].spline.count!=added[i].vertex_count || added[i].vertex_count>1024)return 1;
             spline_total+=256;
         }else if(added[i].vertex_count>20000 || (added[i].kind!=3 && added[i].vertex_count))return 1;
         vertex_total+=added[i].vertex_count;
     }
-    if(hatches && (hatches!=num || count || clone || erase))return 1;
+    if(new_fills && (new_fills!=num || count || curve_count || clone || erase))return 1;
+    if(hatches){
+        if(path_count!=num || count || clone || erase)return 1;
+        for(size_t i=0;i<num;i++)if(added[i].kind!=10 && added[i].kind!=3)return 1;
+        hatch_total+=25*vertex_total;
+    }
     if(vertex_total>2000000) return 1;
     if(path_count) added+=path_count;
     num-=path_count;
@@ -1019,7 +1030,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
-           (o->fixedtype==DWG_TYPE_HATCH && !hatches) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
+           (o->fixedtype==DWG_TYPE_HATCH && !hatches && !new_fills) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
         if(o->address<2 || o->size>=32768 || o->address>=map) goto done;
         if(num && o->fixedtype==DWG_TYPE_LAYER){
             const char *name=o->tio.object->tio.LAYER->name;
@@ -1042,6 +1053,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         records[o->index].model=1;
         last=o;
     }
+    if(new_fills && !plan_fills(d,records,added,num,&hatch_total))goto done;
     if(hatches && !check_hatch_links(d,records,curves,curve_count,paths,path_count))goto done;
     if(erase && !plan_erase(erase,d,model,records)) goto done;
     qsort(records,total,sizeof *records,compare_record);
@@ -1086,6 +1098,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     }
     candidate=malloc(size+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+hatch_total+spline_total+320*path_count+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
+    if(new_fills)memset(candidate,0,size+128*num+hatch_total+12);
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
     unsigned seed=0;
@@ -1163,7 +1176,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(shape->kind==11){
                 if(!records[i].model || !replace_spline(candidate+pos,bytes+cursor+2,&local,shape))goto done;
             } else if(shape->kind==10){
-                if(!records[i].model || !replace_hatch(candidate+pos,bytes+cursor+2,&local,shape,curves,curve_count))goto done;
+                if(!records[i].model || !replace_hatch(candidate+pos,bytes+cursor+2,&local,shape,curves,curve_count,paths,path_count))goto done;
             } else if(shape->kind==9){
                 if(!records[i].model || !replace_mtext(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
             } else if(shape->kind==7){
@@ -1175,7 +1188,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
                 if(records[i].model || !patch_member(candidate+pos,record_size,d,&local,shape,&growth)) goto done;
             } else if(shape->kind==4){
                 if(!replace_insert(candidate+pos,bytes+cursor+2,&local,shape,records[i].model)) goto done;
-            } else if(!records[i].model || !replace_path(candidate+pos,bytes+cursor+2,&local,shape)) goto done;
+            } else if(!records[i].model || !replace_path(candidate+pos,bytes+cursor+2,&local,shape,hatches!=0)) goto done;
             paths_found++;
         } else if(curve || line){
             if(!records[i].model || (curve && line) || ++found>count+curve_count) goto done;
@@ -1188,6 +1201,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(num && o==last){
             if(!link_next(candidate+pos+2,&local,&growth,seed)) goto done;
         }
+        if(records[i].fill_index && !attach_fill(candidate+pos,&local,&growth,seed+records[i].fill_index-1))goto done;
         cursor+=record_size;
         pos+=local.size+4+growth;
     }
@@ -1206,8 +1220,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(!key.name) goto done;
         const LayerEntry *layer=bsearch(&key,layers,layer_count,sizeof *layers,compare_layer);
         if(!layer) goto done;
-        size_t added_size=encode_new(candidate+pos,d,bytes,added+i,id,
-                                     i?id-1:(unsigned)last->handle.value,i+1<num?id+1:0,layer->handle);
+        unsigned prev=i?id-1:(unsigned)last->handle.value,next=i+1<num?id+1:0;
+        size_t added_size=new_fills?encode_fill(candidate+pos,d,added+i,id,prev,next,layer->handle):
+                                    encode_new(candidate+pos,d,bytes,added+i,id,prev,next,layer->handle);
         if(!added_size) goto done;
         pos+=added_size;
     }

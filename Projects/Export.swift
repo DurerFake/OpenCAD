@@ -431,10 +431,10 @@ extension Library {
             var names = [UnsafeMutablePointer<CChar>]()
             defer { for name in names { free(name) } }
             let fills = DWGHatchBatch()
-            try fills.prepare(scene,curves:curves)
+            try fills.prepare(scene,curves:curves,shapes:shapes)
             defer { withExtendedLifetime(fills) {} }
             if !fills.entries.isEmpty {
-                guard geometryCount == 0, changed.isEmpty, attributes.isEmpty, texts.isEmpty,
+                guard geometryCount == shapes.count, changed.isEmpty, attributes.isEmpty, texts.isEmpty,
                       !blockChanges, removals.isEmpty else {
                     throw CADFailure(reason:"当前 DWG 填充导出不能混合无关编辑。已保留本地修改。")
                 }
@@ -546,7 +546,8 @@ extension Library {
                 handles[line.id] = UInt64(first) + UInt64(index)
             }
             let isolated = try definitions.isolateDWG(shared,scene:scene,handles:handles)
-            patched = try DWGLinePatch.erasing(isolated,targets:removals)
+            let erased = try DWGLinePatch.erasing(isolated,targets:removals)
+            patched = try fills.appending(to:erased,drawing:scene,handles:handles)
         } else {
             let fills = scene.importedHatches.compactMap { $0.original }
             var ordinary = curves

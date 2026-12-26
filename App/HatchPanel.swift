@@ -15,15 +15,17 @@ struct HatchPanel: View {
     @State private var importing = false
     @Environment(\.dismiss) private var dismiss
 
-    init(path: Polyline, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
+    init(path: Polyline, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
         imported = false
-        layerRGB = nil
+        layerRGB = dwg ? drawing.layerInfo[path.layer]?.rgb : nil
         self.path = path
         paths = drawing.fillPaths().filter { drawing.owners[$0.key] == nil }
         circles = drawing.circles
         self.commit = commit
         existing = drawing.hatchSpecs[path.id] != nil
-        _spec = State(initialValue:drawing.hatchSpecs[path.id] ?? HatchSpec())
+        var initial = drawing.hatchSpecs[path.id] ?? HatchSpec()
+        if !existing, let layerRGB { initial.selectColor(256,layerRGB:layerRGB) }
+        _spec = State(initialValue:initial)
     }
 
     init(source: ImportedFill, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
@@ -165,7 +167,7 @@ struct HatchPanel: View {
                         }
                     }
                 }
-                Text("部分文本 DXF 支持导出关联填充。部分 R2000 DWG 可修改已有填充的实心、图案样式、索引色和关联整圆。无法核对时，修改仅保存在本地。").font(.footnote)
+                Text("部分文本 DXF 支持导出关联填充。部分 R2000 DWG 支持为闭合多段线与圆新增关联填充，以及修改已有样式、索引色和关联整圆。每条新边界只能关联一处填充。无法核对时，修改仅保存在本地。").font(.footnote)
             }
             .navigationTitle("边界填充").navigationBarTitleDisplayMode(.inline)
             .toolbar {

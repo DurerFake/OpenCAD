@@ -109,6 +109,81 @@ int main(int argc,char **argv){
         dwg_free(&d);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--new-fill")){
+        size_t n,length=0,m=0;
+        uint8_t *input=load(argv[2],&n),*out=NULL,*mid=NULL;
+        unsigned seed=0;
+        OCVertexData rect[]={{200,0,.25},{260,0},{260,50},{200,50}};
+        OCAddition shapes[]={{.layer="Walls",.kind=3,.vertices=rect,.vertex_count=4,.closed=1},
+                             {.layer="Walls",.kind=1,.a={230,25,0},.radius=6}};
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,shapes,2,&seed,&mid,&m) && seed==0x4a);
+        char temp[1024];
+        assert(strlen(argv[3])<1000);
+        snprintf(temp,sizeof temp,"%s.boundaries.dwg",argv[3]);
+        FILE *f=fopen(temp,"wbx");
+        assert(f && fwrite(mid,1,m,f)==m && !fclose(f));
+        uint64_t loops[]={0x4a,0x4b,0x40};
+        double dash[]={3,-2};
+        OCHatchRow row={0,0,0,0,6,2,dash};
+        OCAddition a[]={{.kind=12,.layer="Walls",.hatch_color=30,.loop_count=2,.loops=loops,
+                         .restyle=1,.rows=1,.pattern=&row},
+                        {.kind=12,.layer="Symbols",.hatch_color=256,.loop_count=1,.loops=loops+2}};
+        loops[2]=0x4b;
+        assert(oc_append_dwg(temp,mid,m,NULL,0,NULL,0,a,2,&seed,&out,&length) && !out);
+        loops[2]=0x3f;
+        assert(oc_append_dwg(temp,mid,m,NULL,0,NULL,0,a,2,&seed,&out,&length) && !out);
+        loops[2]=0x40;
+        int rc=oc_append_dwg(temp,mid,m,NULL,0,NULL,0,a,2,&seed,&out,&length);
+        fprintf(stderr,"New fill status=%d, seed=%x, bytes=%zu\n",rc,seed,length);
+        assert(!rc && seed==0x4c);
+        f=fopen(argv[3],"wbx");
+        assert(f && fwrite(out,1,length,f)==length && !fclose(f));
+        Dwg_Data d={0};
+        rc=dwg_read_file(argv[3],&d);
+        fprintf(stderr,"New fill reread status=%d\n",rc);
+        assert(!rc);
+        for(unsigned i=0;i<2;i++){
+            Dwg_Object *o=dwg_resolve_handle(&d,seed+i);
+            assert(o && o->fixedtype==DWG_TYPE_HATCH && o->tio.entity->color.index==a[i].hatch_color);
+            Dwg_Entity_HATCH *h=o->tio.entity->tio.HATCH;
+            assert(h && h->is_associative && h->num_paths==a[i].loop_count && h->is_solid_fill==i);
+            for(unsigned j=0;j<h->num_paths;j++){
+                Dwg_HATCH_Path *path=h->paths+j;
+                assert(path->num_boundary_handles==1 && path->boundary_handles[0]->absolute_ref==a[i].loops[j]);
+                Dwg_Object *b=dwg_resolve_handle(&d,a[i].loops[j]);
+                assert(b && b->tio.entity->num_reactors==1 && b->tio.entity->reactors[0]->absolute_ref==seed+i);
+                if(!i && !j)assert(path->closed && path->num_segs_or_paths==4 && path->polyline_paths[0].bulge==.25);
+                else assert(path->segs[0].curve_type==2 && path->segs[0].radius==b->tio.entity->tio.CIRCLE->radius);
+            }
+        }
+        dwg_free(&d);
+        OCAddition changes[]={shapes[0],{.target=seed,.kind=10}};
+        changes[0].target=0x4a;
+        rect[1].x=265;
+        rect[0].bulge=-.1;
+        OCCurveUpdate hole={.handle=0x4b,.center={231,25,0},.radius=7};
+        uint8_t *res=NULL;
+        size_t size=0;
+        changes[0].closed=0;
+        assert(oc_append_dwg(argv[3],out,length,NULL,0,&hole,1,changes,2,&seed,&res,&size));
+        changes[0].closed=1;
+        rc=oc_append_dwg(argv[3],out,length,NULL,0,&hole,1,changes,2,&seed,&res,&size);
+        fprintf(stderr,"Mixed linked outline and hole status=%d\n",rc);
+        assert(!rc && res);
+        snprintf(temp,sizeof temp,"%s.revised.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(res,1,size,f)==size && !fclose(f));
+        memset(&d,0,sizeof d);
+        assert(!dwg_read_file(temp,&d));
+        Dwg_Entity_HATCH *revised=dwg_resolve_handle(&d,0x4c)->tio.entity->tio.HATCH;
+        assert(revised->paths[0].polyline_paths[1].point.x==265 &&
+               revised->paths[0].polyline_paths[0].bulge==-.1 &&
+               revised->paths[1].segs->radius==7 && revised->paths[1].segs->center.x==231);
+        dwg_free(&d);
+        free(res);
+        free(input);free(mid);free(out);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--profiles")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

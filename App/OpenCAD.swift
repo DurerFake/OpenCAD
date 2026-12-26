@@ -563,7 +563,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$hatchSource,onDismiss:{ pick(nil) }) { shape in
-            HatchPanel(path:shape,drawing:drawing) { change in
+            HatchPanel(path:shape,drawing:drawing,dwg:item.url.pathExtension.lowercased() == "dwg") { change in
                 var state = drawing.history
                 state.done.append(Edit(hatch:change))
                 state.redo.removeAll()

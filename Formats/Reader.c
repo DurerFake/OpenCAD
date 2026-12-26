@@ -181,7 +181,7 @@ uint32_t oc_aci_rgb(unsigned index) {
     return index && index<=255 ? dwg_rgb_palette_index((unsigned short)index) : 0;
 }
 
-static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci) {
+static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
     if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
        !p->num_paths || p->num_paths>512 || p->num_deflines>128 ||
        (p->num_deflines && !p->deflines) || (!p->is_solid_fill && !p->is_gradient_fill && !p->num_deflines)) return 0;
@@ -212,6 +212,17 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci) {
     }
     s->remaining-=total;
     value.colorIndex=aci<=256?aci:0;
+    if(aci && p->is_associative && drawing){
+        value.verifiedReactors=1;
+        for(unsigned i=0;i<p->num_paths;i++){
+            Dwg_HATCH_Path *path=p->paths+i;
+            Dwg_Object *obj=(path->num_boundary_handles==1 && path->boundary_handles && path->boundary_handles[0])
+                ?dwg_resolve_handle(drawing,path->boundary_handles[0]->absolute_ref):NULL;
+            const Dwg_Object_Entity *e=obj && obj->supertype==DWG_SUPERTYPE_ENTITY?obj->tio.entity:NULL;
+            if(!e || e->num_reactors!=1 || !e->reactors || !e->reactors[0] ||
+               e->reactors[0]->absolute_ref!=s->id){value.verifiedReactors=0;break;}
+        }
+    }
     s->hatch(s->context,s->id,s->layer,&value);
     free(points);
     return 1;
@@ -365,7 +376,7 @@ static void geometry(Sink *s, Dwg_Object *o) {
         return;
     }
     case DWG_TYPE_HATCH:
-        if(hatch(s,e->tio.HATCH,!s->dxf && o->parent->header.version==R_2000 ? e->color.index : 0)) return;
+        if(hatch(s,e->tio.HATCH,!s->dxf && o->parent->header.version==R_2000 ? e->color.index : 0,o->parent)) return;
         break;
     case DWG_TYPE_INSERT: {
         Dwg_Entity_INSERT *p=e->tio.INSERT;

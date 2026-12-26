@@ -33,7 +33,7 @@ size_t oc_spline_points(OCSplineData spline,OCPoint *output,size_t capacity);
 typedef struct {
     const char *layer;
     uint64_t parent;
-    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT, 9 MTEXT, 10 HATCH, 11 SPLINE
+    unsigned kind; // 0 LINE, 1 CIRCLE, 2 ARC, 3 LWPOLYLINE, 4 INSERT, 5 shared block LINE, 6 ATTRIB, 7 CIRCLE to ARC, 8 TEXT, 9 MTEXT, 10 HATCH, 11 SPLINE, 12 new associative HATCH
     // New INSERT uses parent for the source reference, a.xy for insertion,
     // b.xy and start/end for X and Y basis vectors.
     // Shared LINE and existing INSERT use parent for the referenced definition, a.xy for local
@@ -48,6 +48,8 @@ typedef struct {
     unsigned restyle,rows; // kind 10 only. Zero rows with restyle means SOLID.
     const OCHatchRow *pattern;
     OCSplineData spline;
+    unsigned loop_count;
+    const uint64_t *loops; // kind 12, outer boundary handle followed by islands
 } OCAddition;
 typedef struct { uint64_t old_id,new_id; } OCBlockPart;
 typedef struct { uint64_t handle; unsigned kind; } OCRemoval; // LINE, CIRCLE, ARC, LWPOLYLINE, SPLINE
@@ -100,7 +102,7 @@ typedef struct {
     const OCHatchRow *pattern;
     uint32_t hasColors, firstRGB, lastRGB;
     OCPoint origin, axisX, axisY;
-    unsigned colorIndex;
+    unsigned colorIndex,verifiedReactors;
 } OCHatch;
 uint32_t oc_aci_rgb(unsigned index);
 typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);

@@ -31,12 +31,17 @@ enum DXFHatch {
             if i < scene.importedHatches.count {
                 guard let old = a.original, old.id == record.id,
                       old.links == record.links, old.loops == record.loops else { throw invalid }
+                if old.verifiedReactors && !record.verifiedReactors { throw invalid }
                 if let index = scene.hatchSpecs[old.id]?.colorIndex ?? old.spec.colorIndex {
                     guard record.spec.colorIndex == index, a.followsLayer == b.followsLayer else { throw invalid }
                 }
             } else {
                 let j = i-scene.importedHatches.count
                 guard added.indices.contains(j), let spec = scene.hatchSpecs[added[j]] else { throw invalid }
+                if let index = spec.colorIndex {
+                    guard record.verifiedReactors, record.spec.colorIndex == index,
+                          a.followsLayer == b.followsLayer else { throw invalid }
+                }
                 let keys = [added[j]]+spec.holes
                 guard record.links == keys.map({ handles[$0] ?? $0 }), record.loops.count == keys.count else { throw invalid }
                 for (key,id) in zip(keys,[record.id]+record.spec.holes) {

@@ -1,4 +1,4 @@
-// R2000 only. This pass never creates, removes or redirects a handle.
+// R2000 updates to existing fills. Do not create, remove or redirect a handle.
 // Verify the complete old pattern suffix before touching any bits.
 static int hatch_budget(const OCAddition *a,size_t *total){
     if(a->hatch_color>256 || a->rows>128 || (a->rows && (!a->pattern || !a->restyle)))return 0;
@@ -18,10 +18,19 @@ static const OCCurveUpdate *hatch_update(const Dwg_HATCH_Path *path,const OCCurv
     return bsearch(&key,curves,count,sizeof *curves,compare_curve);
 }
 
+static const OCAddition *linked_path(const Dwg_HATCH_Path *path,const OCAddition *targets,size_t num){
+    if(!num || path->num_boundary_handles!=1 || !path->boundary_handles || !path->boundary_handles[0])return NULL;
+    OCAddition key={.target=path->boundary_handles[0]->absolute_ref};
+    const OCAddition *a=bsearch(&key,targets,num,sizeof *targets,compare_path);
+    return a && a->kind==3?a:NULL;
+}
+
 static int check_hatch_links(Dwg_Data *d,const Record *records,const OCCurveUpdate *curves,
                              size_t count,const OCAddition *targets,size_t num){
-    if(!count)return 1;
-    uint8_t *seen=calloc(count,1);
+    size_t required=count;
+    for(size_t i=0;i<num;i++)if(targets[i].kind==3)required++;
+    if(!required)return 1;
+    uint8_t *seen=calloc(count+num,1);
     if(!seen)return 0;
     size_t found=0;
     for(size_t i=0;i<d->num_objects;i++){
@@ -33,10 +42,34 @@ static int check_hatch_links(Dwg_Data *d,const Record *records,const OCCurveUpda
             const Dwg_HATCH_Path *path=h->paths+j;
             if(path->num_boundary_handles>1)goto fail;
             const OCCurveUpdate *u=hatch_update(path,curves,count);
-            if(!u)continue;
+            const OCAddition *edit=linked_path(path,targets,num);
+            if(!u && !edit)continue;
             OCAddition key={.target=o->handle.value};
-            if(seen[u-curves] || u->arc || !h->is_associative || !records[i].model ||
-               !bsearch(&key,targets,num,sizeof *targets,compare_path))goto fail;
+            const OCAddition *fill=bsearch(&key,targets,num,sizeof *targets,compare_path);
+            if(!fill || fill->kind!=10 || !h->is_associative || !records[i].model)goto fail;
+            if(edit){
+                size_t k=count+(edit-targets);
+                if(u || seen[k] || !edit->closed || !edit->vertices || !(path->flag&2) || !path->closed ||
+                   !path->polyline_paths || edit->a.z!=h->elevation)goto fail;
+                Dwg_Object *obj=dwg_resolve_handle(d,edit->target);
+                if(!obj || obj->index>=d->num_objects || !records[obj->index].model ||
+                   obj->fixedtype!=DWG_TYPE_LWPOLYLINE || !obj->tio.entity)goto fail;
+                const Dwg_Object_Entity *e=obj->tio.entity;
+                const Dwg_Entity_LWPOLYLINE *v=e->tio.LWPOLYLINE;
+                if(e->num_reactors!=1 || !e->reactors || !e->reactors[0] ||
+                   e->reactors[0]->absolute_ref!=o->handle.value || !v || !(v->flag&512) ||
+                   !v->points || v->num_points!=path->num_segs_or_paths || v->elevation!=h->elevation ||
+                   v->num_points>20000 || (v->num_bulges && !v->bulges))goto fail;
+                for(unsigned l=0;l<v->num_points;l++){
+                    const Dwg_HATCH_PolylinePath *p=path->polyline_paths+l;
+                    if(p->point.x!=v->points[l].x || p->point.y!=v->points[l].y ||
+                       p->bulge!=(l<v->num_bulges?v->bulges[l]:0))goto fail;
+                }
+                seen[k]=1;
+                found++;
+                continue;
+            }
+            if(seen[u-curves] || u->arc)goto fail;
             const Dwg_Object *circle=dwg_resolve_handle(d,u->handle);
             if(!circle || circle->index>=d->num_objects || !records[circle->index].model ||
                circle->fixedtype!=DWG_TYPE_CIRCLE || !circle->tio.entity)goto fail;
@@ -54,7 +87,7 @@ static int check_hatch_links(Dwg_Data *d,const Record *records,const OCCurveUpda
         }
     }
     free(seen);
-    return found==count;
+    return found==required;
 fail:
     free(seen);
     return 0;
@@ -120,12 +153,36 @@ fail:
     return 0;
 }
 
-static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const OCCurveUpdate *curves,size_t count){
+static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const OCCurveUpdate *curves,size_t count,
+                       const OCAddition *targets,size_t num){
     if(h->num_paths>512 || !h->paths)return 0;
     hatch_bl(out,pos,h->num_paths);
     for(unsigned i=0;i<h->num_paths;i++){
         const Dwg_HATCH_Path *path=h->paths+i;
-        if((path->flag&2) || path->num_segs_or_paths!=1 || !path->segs ||
+        if(*pos+480>32768*8)return 0;
+        if(path->flag&2){
+            const OCAddition *edit=linked_path(path,targets,num);
+            unsigned n=edit?edit->vertex_count:path->num_segs_or_paths;
+            if(!path->closed || path->num_boundary_handles!=1 || !path->polyline_paths ||
+               n<2 || n>2000 || (edit && !edit->vertices))return 0;
+            int bulges=path->bulges_present;
+            if(edit)for(unsigned j=0;j<n;j++)if(edit->vertices[j].bulge)bulges=1;
+            hatch_bl(out,pos,path->flag);
+            emit(out,pos,1,bulges);
+            emit(out,pos,1,1);
+            hatch_bl(out,pos,n);
+            for(unsigned j=0;j<n;j++){
+                if(*pos+240>32768*8)return 0;
+                double x=edit?edit->vertices[j].x:path->polyline_paths[j].point.x;
+                double y=edit?edit->vertices[j].y:path->polyline_paths[j].point.y;
+                double b=edit?edit->vertices[j].bulge:path->polyline_paths[j].bulge;
+                emit_double(out,pos,x);emit_double(out,pos,y);
+                if(bulges)emit_bd(out,pos,b);
+            }
+            hatch_bl(out,pos,1);
+            continue;
+        }
+        if(path->num_segs_or_paths!=1 || !path->segs ||
            path->segs->curve_type!=2 || path->num_boundary_handles!=1)return 0;
         const Dwg_HATCH_PathSeg *s=path->segs;
         const OCCurveUpdate *u=hatch_update(path,curves,count);
@@ -160,7 +217,7 @@ static int hatch_color(uint8_t *p,const uint8_t *old,const Dwg_Object *o,unsigne
 }
 
 static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const OCAddition *a,
-                         const OCCurveUpdate *curves,size_t count){
+                         const OCCurveUpdate *curves,size_t count,const OCAddition *targets,size_t num){
     if(o->fixedtype!=DWG_TYPE_HATCH || !o->tio.entity || o->bitsize>o->size*8 ||
        o->bitsize!=o->hdlpos || o->common_size+10>=o->bitsize || bits(old,0,10)!=0x14e)return 0;
     const Dwg_Object_Entity *e=o->tio.entity;
@@ -186,15 +243,18 @@ static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const 
         emit(p,&pos,1,h->is_associative);
     }
     int changed=0;
-    for(unsigned i=0;i<h->num_paths;i++)if(hatch_update(h->paths+i,curves,count))changed=1;
+    for(unsigned i=0;i<h->num_paths;i++)if(hatch_update(h->paths+i,curves,count) || linked_path(h->paths+i,targets,num))changed=1;
     if(changed){
-        // At most 512 paths of fewer than 440 bits each.
+        // Validate and stage both ring streams within the R2000 record limit.
         uint8_t *buf=calloc(1,32768);
         if(!buf)return 0;
         size_t n=0;
-        int valid=hatch_rings(buf,&n,h,NULL,0) && n==stop-at && hatch_match(old,at,buf,n);
+        int valid=hatch_rings(buf,&n,h,NULL,0,NULL,0) && n==stop-at && hatch_match(old,at,buf,n);
+        n=0;
+        valid=valid && hatch_rings(buf,&n,h,curves,count,targets,num) && pos+n<32768*8;
+        if(valid)for(size_t i=0;i<n;i++)emit(p,&pos,1,bits(buf,i,1));
         free(buf);
-        if(!valid || !hatch_rings(p,&pos,h,curves,count))return 0;
+        if(!valid)return 0;
     }else{
         if(!a->restyle && !a->hatch_color)return 0;
         for(;at<stop;at++)emit(p,&pos,1,bits(old,at,1));

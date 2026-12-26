@@ -72,6 +72,39 @@ if (args.Length == 3 && (args[0] == "--verify-hatch" || args[0] == "--verify-fix
     Console.WriteLine("ACadSharp verified associative DWG HATCH, circle edges and dash pattern");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-new-fill")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var fills = after.Entities.OfType<Hatch>().OrderBy(h => h.Handle).ToArray();
+    if (fills.Length != 2 || !before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Where(e => e.Handle < 0x4a).Select(e => e.Handle)) ||
+        fills.Any(h => !h.IsAssociative) || fills[0].IsSolid || !fills[1].IsSolid ||
+        fills[0].Color.Index != 30 || fills[1].Color.Index != 256 ||
+        fills[0].Layer.Name != "Walls" || fills[1].Layer.Name != "Symbols" ||
+        fills[0].Paths.Count != 2 || fills[1].Paths.Count != 1 ||
+        !fills[0].Pattern.Lines.Single().DashLengths.SequenceEqual(new double[]{3,-2}))
+        throw new InvalidDataException("New HATCH properties mismatch");
+    var hole = (Hatch.BoundaryPath.Arc)fills[0].Paths.Last().Edges.Single();
+    if (hole.Radius != 6 || hole.Center.X != 230 || hole.Center.Y != 25)
+        throw new InvalidDataException("New HATCH hole changed");
+    foreach (ulong id in new ulong[]{0x4a,0x4b,0x40})
+        if (after.Entities.Single(e => e.Handle == id).Reactors.Single().Handle != fills[id==0x40 ? 1 : 0].Handle)
+            throw new InvalidDataException("Missing boundary reactor");
+    var revised = DwgReader.Read(args[2]+".revised.dwg");
+    var edited = (Hatch)revised.Entities.Single(e => e.Handle == fills[0].Handle);
+    var border = (Hatch.BoundaryPath.Polyline)edited.Paths.First().Edges.Single();
+    var revisedHole = (Hatch.BoundaryPath.Arc)edited.Paths.Last().Edges.Single();
+    var outline = (LwPolyline)revised.Entities.Single(e => e.Handle == 0x4a);
+    var circle = (Circle)revised.Entities.Single(e => e.Handle == 0x4b);
+    if (border.Vertices.ElementAt(1).X != 265 || border.Bulges.First() != -.1 ||
+        outline.Vertices[1].Location.X != 265 || outline.Vertices[0].Bulge != -.1 ||
+        revisedHole.Radius != 7 || revisedHole.Center.X != 231 || circle.Radius != 7 ||
+        circle.Center.X != 231 || !edited.IsAssociative ||
+        circle.Reactors.Single().Handle != edited.Handle || outline.Reactors.Single().Handle != edited.Handle)
+        throw new InvalidDataException("Edited HATCH geometry and references diverge");
+    Console.WriteLine("ACadSharp verified two new associative DWG fills, hole, pattern and boundary reactors, then revised both boundaries");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-spline")
 {
     var before = DwgReader.Read(args[1]);

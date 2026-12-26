@@ -297,6 +297,7 @@ struct ImportedFill: Identifiable {
     let outer: Polyline
     let loops: [UInt64:Polyline]
     let spec: HatchSpec
+    var verifiedReactors = false
 }
 
 extension Drawing {
@@ -351,7 +352,7 @@ extension Drawing {
         if !rows.isEmpty { spec.pattern = rows.map { $0.definition }.joined(separator:"\n") }
         spec.holes = paths.dropFirst().map { $0.id }
         let loops = Dictionary(uniqueKeysWithValues:paths.map { ($0.id,$0) })
-        h.original = ImportedFill(id:id,links:links,outer:outer,loops:loops,spec:spec)
+        h.original = ImportedFill(id:id,links:links,outer:outer,loops:loops,spec:spec,verifiedReactors:source.verifiedReactors != 0)
         try addHatch(h)
     }
 
@@ -387,7 +388,7 @@ extension Drawing {
             loops[key] = loop
         }
         guard let outer = loops[source.id] else { throw Hatch.invalid }
-        return ImportedFill(id:source.id,links:source.links,outer:outer,loops:loops,spec:source.spec)
+        return ImportedFill(id:source.id,links:source.links,outer:outer,loops:loops,spec:source.spec,verifiedReactors:source.verifiedReactors)
     }
 
     func rebuildHatches() throws {
