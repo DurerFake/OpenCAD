@@ -48,6 +48,7 @@ typedef struct {
     int codepage;
     unsigned mesh_budget;
     OCSplineVisitor spline;
+    const char *color_layer;
 } Sink;
 #define POINT(p) ((OCPoint){(p).x,(p).y,(p).z})
 static const double tau = 6.283185307179586;
@@ -183,7 +184,7 @@ uint32_t oc_aci_rgb(unsigned index) {
 
 // LibreDWG 0.15 reports explicit DXF group 62 = 256 as black truecolor
 // without the group 420 flag. An actual RGB black has that flag set.
-static int explicit_hatch_bylayer(const Dwg_Color *c) {
+static int explicit_dxf_bylayer(const Dwg_Color *c) {
     return c->index==256 && c->rgb==0xc2000000u && !(c->flag&0x80);
 }
 static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
@@ -396,7 +397,7 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if(s->dxf && e->tio.HATCH && !e->tio.HATCH->is_gradient_fill &&
            method!=0xc1 && method!=0xc2 && !(method==0 && (e->color.flag&0x80)))
             aci=method==0xc0 ? 256 : e->color.index;
-        if(s->dxf && e->tio.HATCH && !e->tio.HATCH->is_gradient_fill && explicit_hatch_bylayer(&e->color)) aci=256;
+        if(s->dxf && e->tio.HATCH && !e->tio.HATCH->is_gradient_fill && explicit_dxf_bylayer(&e->color)) aci=256;
         if(hatch(s,e->tio.HATCH,aci,o->parent)) return;
         break;
     }
@@ -735,6 +736,20 @@ static char *set_layer(Sink *s,Dwg_Data *d,Dwg_Object *layer,const Sink *sink,co
     }
     return owned?name:NULL;
 }
+// Resolve the color and remember its origin separately. An entity on
+// another layer may still derive its color from a distant parent INSERT.
+// The ancestor owns its layer string until recursive traversal returns.
+static void entity_style(Sink *s,const Sink *parent,const Dwg_Color *c,int hidden){
+    unsigned method=c->rgb>>24;
+    int rgb=method==0xc2 || (!method && (c->flag&0x80));
+    int by_block=!rgb && (method==0xc1 || !c->index);
+    int by_layer=!rgb && !by_block && (method==0xc0 || abs((int)c->index)>=256);
+    if(s->dxf && explicit_dxf_bylayer(c))by_layer=1;
+    s->rgb=by_layer?s->layer_rgb:resolve_color(c,s->layer_rgb,parent->rgb);
+    s->color_layer=by_layer?s->layer:by_block?parent->color_layer:NULL;
+    if(s->style)s->style(s->context,s->layer,s->layer_rgb,s->rgb,
+                         s->flags|(hidden?8:0)|(by_layer?16:0),by_block?s->color_layer:NULL);
+}
 static size_t attr_start(const Sink *s,uint64_t owner){
     size_t lo=0,hi=s->attribute_count;
     while(lo<hi){
@@ -791,12 +806,8 @@ static void attributes(Sink *sink,Dwg_Object *ref,Dwg_Object *block){
             s.id=(ATTR(flags)&2)?0:o->handle.value; // Constant definitions are read-only labels.
             s.tag=ATTR(tag);
             char *owned=set_layer(&s,d,e->layer?e->layer->obj:NULL,sink,sink->layer);
-            s.rgb=resolve_color(&e->color,s.layer_rgb,sink->rgb);
-            unsigned method=e->color.rgb>>24;
-            int by_layer=abs((int)e->color.index)>=256 && method!=0xc1 &&
-                method!=0xc2 && !(method==0 && (e->color.flag&0x80));
             int hidden=e->invisible || ((ATTR(flags)&1) && d->header_vars.ATTMODE!=2);
-            if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(hidden?8:0)|(by_layer?16:0));
+            entity_style(&s,sink,&e->color,hidden);
             if(!hidden){
                 const void *text=def?def->default_value:val->text_value;
                 unsigned h=ATTR(horiz_alignment),v=ATTR(vert_alignment);
@@ -818,7 +829,7 @@ static void layer_table(Sink *sink,Dwg_Data *d){
         Dwg_Object *o=&d->object[i];
         if(o->fixedtype!=DWG_TYPE_LAYER || !o->tio.object || !o->tio.object->tio.LAYER) continue;
         char *owned=set_layer(&s,d,o,NULL,NULL);
-        s.style(s.context,s.layer,s.layer_rgb,s.layer_rgb,s.flags|32);
+        s.style(s.context,s.layer,s.layer_rgb,s.layer_rgb,s.flags|32,NULL);
         free(owned);
     }
 }
@@ -834,15 +845,7 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
             s.id=o->handle.value;
             s.kind=o->name?o->name:"UNKNOWN";
             char *owned=set_layer(&s,d,e->layer?e->layer->obj:NULL,sink,inherited);
-            s.rgb=resolve_color(&e->color,s.layer_rgb,sink->rgb);
-            unsigned method=e->color.rgb>>24;
-            int by_layer=abs((int)e->color.index)>=256 && method!=0xc1 &&
-                method!=0xc2 && !(method==0 && (e->color.flag&0x80));
-            if(s.dxf && o->fixedtype==DWG_TYPE_HATCH && explicit_hatch_bylayer(&e->color)){
-                s.rgb=s.layer_rgb;
-                by_layer=1;
-            }
-            if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(e->invisible?8:0)|(by_layer?16:0));
+            entity_style(&s,sink,&e->color,e->invisible);
             if(!e->invisible) geometry(&s,o);
             else if(o->fixedtype==DWG_TYPE_VIEWPORT && !s.depth) s.viewport_number++;
             free(owned);

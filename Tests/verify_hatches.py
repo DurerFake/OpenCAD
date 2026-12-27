@@ -22,6 +22,12 @@ def read(name, count):
     return doc, fills
 
 
+doc, _ = read("block-colors", 0)
+assert [i.dxf.color for i in doc.modelspace().query("INSERT")] == [256, 256, 4]
+assert [i.dxf.color for i in doc.blocks["PAIR"].query("INSERT")] == [0, 256]
+assert [e.dxf.color for e in doc.blocks["MARK"]] == [0, 256, 0, 2, 0, 0, 0]
+assert [doc.layers.get(name).dxf.true_color for name in ("North", "Trim", "Parts")] == [0x0000ff, 0xff0000, 0x00ff00]
+
 doc, fills = read("fill-colors", 4)
 ring = next(f for f in fills if f.dxf.layer == "Ring")
 assert ring.dxf.color == 30 and not ring.dxf.hasattr("true_color")

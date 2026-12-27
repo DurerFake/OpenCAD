@@ -111,6 +111,24 @@ if (args.Length == 3 && args[0] == "--verify-new-fill")
     Console.WriteLine("ACadSharp verified two new associative DWG fills, revised boundaries and a third fill");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-block-colors")
+{
+    var before = DwgReader.Read(args[1]);
+    var after = DwgReader.Read(args[2]);
+    var roots = after.Entities.OfType<Insert>().OrderBy(i => i.Handle).ToArray();
+    var children = roots[0].Block.Entities.OfType<Insert>().OrderBy(i => i.Handle).ToArray();
+    var lines = children[0].Block.Entities.OfType<Line>().OrderBy(e => e.Handle).ToArray();
+    if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
+        roots.Length != 3 || roots[0].Layer.Color.Index != 5 || roots[0].Color.Index != 256 ||
+        roots[1].Layer.Color.Index != 3 || roots[2].Color.Index != 4 ||
+        roots.Any(i => i.Block.Handle != roots[0].Block.Handle) ||
+        children.Length != 2 || children[0].Color.Index != 0 || children[1].Color.Index != 256 ||
+        children[1].Layer.Color.Index != 1 || lines.Length != 4 || lines[0].Layer.Color.Index != 3 ||
+        !lines.Select(e => (int)e.Color.Index).SequenceEqual(new int[]{0,256,0,2}))
+        throw new InvalidDataException("Nested BYBLOCK inheritance lost");
+    Console.WriteLine("ACadSharp verified shared nested INSERTs and BYBLOCK, BYLAYER and fixed colors");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-layers")
 {
     var original = DwgReader.Read(args[1]);

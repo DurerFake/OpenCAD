@@ -255,6 +255,8 @@ extension Drawing {
         d.baseFaces = baseFaces
         d.labels = baseLabels
         d.faces = blocks.isEmpty ? faces : baseFaces
+        d.blockColors = blockColors
+        blockColors.resolve(next,in:d)
         d.omissions = omissions
         d.warning = warning
         var pending = [BlockEdit]()

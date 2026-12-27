@@ -6,8 +6,15 @@
 #include <assert.h>
 static int segments,unsupported,labels,studio;
 static int nested,dimensionEdges,dimensionLabels;
-static unsigned styles,unusedLayer;
-static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigned flags){
+static unsigned styles,unusedLayer,inherited;
+static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigned flags,const char *source){
+    if((strstr((const char*)ctx,"BlockColors.") || strstr((const char*)ctx,"BlockPaint.")) && source){
+        assert(!(flags&16));
+        assert((!strcmp(source,"North") && rgb==0xff0000) ||
+               (!strcmp(source,"South") && rgb==0x00ff00) ||
+               (!strcmp(source,"Trim") && rgb==0xff00ff));
+        inherited++;
+    }
     if(!strstr((const char*)ctx,"Layers.")) return;
     if(flags&32) {
         if(!strcmp(name,"Defpoints")) unusedLayer=1;
@@ -255,9 +262,11 @@ int main(int argc,char **argv){
         fills=0;
         dimensionEdges=dimensionLabels=0;
         conics=0;
-        styles=unusedLayer=0;
+        styles=unusedLayer=inherited=0;
         int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
         assert(!next_triangle);
+        if(strstr(argv[i],"BlockColors."))assert(!code && inherited==22 && faces==6 && labels==6 && !unsupported);
+        if(strstr(argv[i],"BlockPaint."))assert(!code && inherited==27 && fills==6 && !unsupported);
         if(strstr(argv[i],"Gradients.dxf"))assert(!code && fills==9 && labels==9 && !unsupported);
         if(strstr(argv[i],"Mesh.")) assert(polygons==1 && faces==2);
         if(strstr(argv[i],"Paragraph.")) assert(!code && labels==3 && !unsupported);

@@ -52,7 +52,7 @@ Confirm-OpenCADStep
 & $Zig cc "-I$inc" -IBridge Tests/move.c .build/geometry.o $lib -o .build/move.exe
 Confirm-OpenCADStep
 $d = "Vendor/libredwg/test/test-data"
-& .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" "$d/2000/PolyLine3D.dwg" Fixtures/Studio.dxf Fixtures/Studio.dwg Fixtures/Notes.dxf Fixtures/Notes.dwg Fixtures/Alignment.dxf Fixtures/Alignment.dwg Fixtures/Stroke.dxf Fixtures/Stroke.dwg Fixtures/Paragraph.dxf Fixtures/Paragraph.dwg Fixtures/Nested.dxf Fixtures/Mesh.dxf Fixtures/Plan.dxf Fixtures/Gradients.dxf Fixtures/Hatch.dxf Fixtures/Gasket.dxf Fixtures/Gasket.dwg
+& .build/read.exe "$d/2000/Line.dwg" "$d/2018/Arc.dwg" "$d/example_2000.dxf" "$d/example_2018.dwg" "$d/example_2000.dxfb" "$d/2000/PolyLine3D.dwg" Fixtures/Studio.dxf Fixtures/Studio.dwg Fixtures/Notes.dxf Fixtures/Notes.dwg Fixtures/Alignment.dxf Fixtures/Alignment.dwg Fixtures/Stroke.dxf Fixtures/Stroke.dwg Fixtures/Paragraph.dxf Fixtures/Paragraph.dwg Fixtures/Nested.dxf Fixtures/Mesh.dxf Fixtures/Plan.dxf Fixtures/Gradients.dxf Fixtures/BlockColors.dxf Fixtures/BlockColors.dwg Fixtures/BlockPaint.dxf Fixtures/Hatch.dxf Fixtures/Gasket.dxf Fixtures/Gasket.dwg
 Confirm-OpenCADStep
 & "$Libre/dxf2dwg.exe" -y --as r2000 -o .build/Dimensions.dwg Fixtures/Dimensions.dxf
 Confirm-OpenCADStep
@@ -137,6 +137,11 @@ $newFill = Join-Path .build ("assoc-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/read.exe $newFill "$newFill.revised.dwg" "$newFill.more.dwg"
 Confirm-OpenCADStep
+$blockColorDrawing = Join-Path .build ("byblock-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --block-colors Fixtures/BlockColors.dwg $blockColorDrawing
+Confirm-OpenCADStep
+& .build/read.exe $blockColorDrawing
+Confirm-OpenCADStep
 $layerDrawing = Join-Path .build ("new-layers-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --layers Fixtures/Studio.dwg $layerDrawing
 Confirm-OpenCADStep
@@ -198,6 +203,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-fixed $layerHatch $fixedHatch
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-new-fill Fixtures/Studio.dwg $newFill
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-block-colors Fixtures/BlockColors.dwg $blockColorDrawing
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-layers Fixtures/Studio.dwg "$layerDrawing.final.dwg"
     Confirm-OpenCADStep

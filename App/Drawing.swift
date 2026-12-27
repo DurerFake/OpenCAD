@@ -84,6 +84,7 @@ final class Drawing {
     }
     var basePolylines: [UInt64:Polyline] = [:]
     var ribbons: [Face] = []
+    var blockColors = BlockColors()
     var baseBlockHatches = [Hatch]()
     var importedHatches = [Hatch]()
     var hatches = [Hatch]()
@@ -211,10 +212,12 @@ final class Drawing {
             let name = d.layerName(layer)
             do { try d.loadHatch(value.pointee,id:id,layer:name,rgb:d.activeRGB,block:d.activeBlock) }
             catch { d.omissions[name+" · HATCH",default:0] += 1 }
-        }, { raw,layer,layerRGB,rgb,flags in
+        }, { raw,layer,layerRGB,rgb,flags,source in
             guard let raw,let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             let name = d.layerName(layer)
+            d.blockColors.begin(source.map { d.layerName($0) },lines:d.lines.count,
+                                labels:d.labels.count,faces:d.faces.count)
             d.activeLayer = name
             d.activeRGB = flags&16 == 0 ? rgb : nil
             d.layerInfo[name] = LayerInfo(rgb:layerRGB,off:flags&1 != 0,frozen:flags&2 != 0,locked:flags&4 != 0)
@@ -268,6 +271,7 @@ final class Drawing {
                                   topology:native.topology == 0 ? nil : Int(native.topology))
             if (try? curve.validate()) != nil { scene.splines[id] = curve }
         })
+        d.blockColors.begin(nil,lines:d.lines.count,labels:d.labels.count,faces:d.faces.count)
         d.layouts.sort { ($0.order,$0.id) < ($1.order,$1.id) }
         guard d.warning >= 0 else {
             if layout != 0 { throw CADFailure(reason:"无法读取此布局或超出预览容量。") }

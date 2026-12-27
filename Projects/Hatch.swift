@@ -163,6 +163,7 @@ struct Hatch {
     let layer: String
     let rows: [HatchRow]
     var followsLayer = false
+    var blockColorLayer: String?
     var original: ImportedFill?
     var block: Int?
     var vertexCount: Int { triangles.count+strokes.count }
@@ -431,6 +432,7 @@ extension Drawing {
         if let block {
             let x = source.axisX, y = source.axisY, o = source.origin
             h.block = block
+            if source.gradient == 0 { h.blockColorLayer = blockColors.source }
             try h.transform(.init(columns:(.init(x.x,x.y,0),.init(y.x,y.y,0),.init(o.x,o.y,1))),z:o.z)
             try addHatch(h)
             return
@@ -538,7 +540,7 @@ extension Drawing {
             try addHatch(fill)
         }
         for var fill in instances {
-            if fill.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {
+            if let name = fill.blockColorLayer ?? (fill.followsLayer ? fill.layer : nil), let rgb = layerInfo[name]?.rgb {
                 fill.firstRGB = rgb
                 fill.lastRGB = rgb
             }

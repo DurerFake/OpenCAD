@@ -72,6 +72,8 @@ struct Home: View {
                         sample("Clips","dxf","圆形、凹多边形与椭圆视口","circle.dashed")
                         sample("Views","dxf","旋转视口与分层侧视图","square.stack.3d.up")
                         sample("Sheets","dxf","多布局与视口","rectangle.stack")
+                        sample("BlockPaint","dxf","嵌套图块与随块色","square.3.layers.3d")
+                        sample("BlockColors","dwg","DWG 图块颜色继承","square.3.layers.3d")
                         sample("Layers","dxf","图层、锁定与对象颜色","square.3.layers.3d")
                     }
                 }

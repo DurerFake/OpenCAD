@@ -35,6 +35,16 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--block-colors")){
+        size_t n,length=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL;
+        OCStyleUpdate style[]={{0,"North",5,0},{0,"Trim",1,0},{0,"Parts",3,0}};
+        assert(!oc_style_dwg(argv[2],input,n,style,3,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        free(input);free(output);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--layers")){
         size_t n,length=0,size=0;
         uint8_t *input=load(argv[2],&n),*output=NULL,*edited=NULL;

@@ -121,7 +121,9 @@ uint32_t oc_aci_rgb(unsigned index);
 typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);
 // Layer flags: off=1, frozen=2, locked=4. Bit 8 is per-entity invisibility, bit 16 means BYLAYER color.
 // Bit 32 identifies a table entry, including unused layers.
-typedef void (*OCStyleVisitor)(void *, const char *, uint32_t, uint32_t, unsigned);
+// The final argument names the layer controlling a BYBLOCK color through
+// its INSERT chain. It is null for fixed colors and ordinary BYLAYER.
+typedef void (*OCStyleVisitor)(void *, const char *, uint32_t, uint32_t, unsigned, const char *);
 typedef void (*OCCircleVisitor)(void *, uint64_t, OCPoint center, double radius);
 typedef void (*OCArcVisitor)(void *, uint64_t, OCPoint center, double radius, double start, double end);
 // Sent immediately before the first edge of a transformed arc or ellipse.
