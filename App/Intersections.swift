@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-private extension SIMD3 where Scalar == Double {
+extension SIMD3 where Scalar == Double {
     var nativePoint: OCPoint { OCPoint(x:x,y:y,z:z) }
 }
 

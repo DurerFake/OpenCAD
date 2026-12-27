@@ -280,6 +280,7 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Vertical."))assert(!code && labels==4 && !unsupported);
         if(strstr(argv[i],"MixedHan."))assert(!code && labels==6 && !unsupported);
         if(strstr(argv[i],"Gradients.dxf"))assert(!code && fills==9 && labels==9 && !unsupported);
+        if(strstr(argv[i],"Shell."))assert(!code && polygons==11 && faces==22 && !unsupported);
         if(strstr(argv[i],"Mesh.")) assert(polygons==1 && faces==2);
         if(strstr(argv[i],"Paragraph.")) assert(!code && labels==3 && !unsupported);
         if(strstr(argv[i],"Stroke.")) assert(!code && labels==3 && !unsupported);

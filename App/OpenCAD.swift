@@ -61,6 +61,7 @@ struct Home: View {
                         sample("Splines","dxf","三维样条与加权圆弧","scribble")
                         sample("Facets","dxf","倾斜凹面与竖直多边形","pentagon")
                         sample("Classic","dwg","多面网格与曲折网面","square.grid.3x3")
+                        sample("Shell","dwg","闭合与开口网格测量","cube.fill")
                         sample("Mesh","dxf","三维网格","cube")
                         sample("Tiles","dxf","嵌套图块与镜像填充","square.on.square")
                         sample("Profiles","dxf","圆弧、椭圆与样条填充","circle.hexagongrid")
@@ -423,7 +424,7 @@ struct Viewer: View {
             editBar
             if pen == nil {
             Picker("测量",selection:$ruler.mode) {
-                ForEach(MeasureMode.allCases.filter { !drawing.faces.isEmpty || $0 != .surface },id:\.self) { Text($0.rawValue).tag($0) }
+                ForEach(MeasureMode.allCases.filter { !drawing.faces.isEmpty || !$0.usesFaces },id:\.self) { Text($0.rawValue).tag($0) }
             }.pickerStyle(.segmented).padding(.horizontal).padding(.top,8)
                 .onChange(of:ruler.mode) { mode in
                     if mode != .off { pick(nil) }

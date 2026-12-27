@@ -132,7 +132,7 @@ struct MeasurementBar: View {
     let hasFaces: Bool
     var body: some View {
         HStack(spacing:12) {
-            if ruler.mode != .curve && ruler.mode != .surface {
+            if ruler.mode != .curve && !ruler.mode.usesFaces {
                 Menu {
                     Picker("捕捉",selection:$ruler.snap) {
                         ForEach(SnapKind.allCases.filter { hasFaces || $0 != .surface },id:\.self) { Text($0.rawValue).tag($0) }

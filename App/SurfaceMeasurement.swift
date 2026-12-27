@@ -107,6 +107,7 @@ struct SurfaceSelection {
     private(set) var boundary = [Edge]()
     private(set) var angle: Double?
     private(set) var separation: Double?
+    private(set) var volume: Double?
 
     mutating func toggle(_ hit: SurfaceHit,in d: Drawing) -> String? {
         guard let polygon = Polygon(hit.index,in:d) else { return "面片不完整或退化，无法测量" }
@@ -116,7 +117,72 @@ struct SurfaceSelection {
             }
             polygons[polygon.range.lowerBound] = polygon
         }
+        summarize()
+        return nil
+    }
+
+    // Select one edge-connected component. Ignore triangulation diagonals,
+    // hidden layers and separate block instances, even if they touch.
+    mutating func connected(_ hit: SurfaceHit,in d: Drawing,hidden: Set<String>) -> String? {
+        guard let seed = Polygon(hit.index,in:d) else { return "面片不完整或退化，无法测量" }
+        let start = seed.range.lowerBound
+        if polygons[start] != nil { self = SurfaceSelection(); return nil }
+        let block = d.faces[start].block
+        var owner = [Edge:Int]()
+        var parent = [Int:Int]()
+        func root(_ i: Int) -> Int {
+            var k = i
+            while let next = parent[k], next != k {
+                let grand = parent[next] ?? next
+                parent[k] = grand
+                k = grand
+            }
+            return k
+        }
+        var visited = 0, through = 0
+        for (i,f) in d.faces.enumerated() where f.block == block && i >= through {
+            guard d.visible(f.layer,block:f.block,hidden:hidden) else { continue }
+            guard f.triangleIndex == 0 else { return "网格面片序号不完整，请改用选面" }
+            visited += Int(f.triangleCount)
+            guard visited <= 60000 else { return "可见面超过 60,000 个三角片，请隐藏部分图层或改用选面" }
+            guard let p = Polygon(i,in:d) else { return "可见网格含退化或残缺面，请隐藏相应图层或改用选面" }
+            through = p.range.upperBound
+            parent[i] = i
+            for edge in p.edges {
+                if let other = owner[edge] {
+                    let a = root(i), b = root(other)
+                    if a != b { parent[max(a,b)] = min(a,b) }
+                } else { owner[edge] = i }
+            }
+        }
+        guard parent[start] != nil else { return "请点选可见面" }
+        let group = root(start)
+        var next = SurfaceSelection()
+        var points = [OCPoint]()
+        for i in parent.keys.sorted() where root(i) == group {
+            guard let polygon = Polygon(i,in:d), points.count/3+polygon.range.count <= 20000 else {
+                return "连片超过 20,000 个三角片，请改用选面"
+            }
+            next.polygons[i] = polygon
+            for j in polygon.range {
+                let f = d.faces[j]
+                points.append(f.a.nativePoint)
+                points.append(f.b.nativePoint)
+                points.append(f.c.nativePoint)
+            }
+        }
+        next.summarize()
+        if next.perimeter == 0 && next.boundary.isEmpty {
+            let result = points.withUnsafeBufferPointer { oc_shell_volume($0.baseAddress,$0.count/3) }
+            if result > 0 && result.isFinite { next.volume = result }
+        }
+        self = next
+        return nil
+    }
+
+    private mutating func summarize() {
         var counts = [Edge:Int]()
+        volume = nil
         area = 0
         projected = 0
         angle = nil
@@ -141,7 +207,15 @@ struct SurfaceSelection {
                 angle = atan2(sine,abs(simd_dot(a.normal,b.normal)))*180 / .pi
             }
         }
-        return nil
+    }
+
+    var connectedLabel: String {
+        guard !polygons.isEmpty else { return "点选相连网格，测面积和边界。闭合网格可测体积。" }
+        let summary = String(format:"%d 面 · 面积 %.7g",Int32(polygons.count),area)
+        if let volume { return summary + String(format:"\n闭合体积 %.7g 立方单位",volume) }
+        guard let perimeter else { return summary + "\n共边异常，无法确认体积" }
+        if !boundary.isEmpty { return summary + String(format:"\n开口边界长 %.7g · 不计算体积",perimeter) }
+        return summary + "\n未通过闭合网格校验，无法确认体积"
     }
 
     var label: String {

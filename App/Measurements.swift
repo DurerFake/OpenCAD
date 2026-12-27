@@ -1,7 +1,8 @@
 import SwiftUI
 
 enum MeasureMode: String, CaseIterable {
-    case off = "浏览", length = "距离", angle = "角度", area = "面积", curve = "曲线", surface = "选面"
+    case off = "浏览", length = "距离", angle = "角度", area = "面积", curve = "曲线", surface = "选面", component = "连片"
+    var usesFaces: Bool { self == .surface || self == .component }
     var limit: Int { self == .length ? 2 : self == .angle ? 3 : Int.max }
 }
 struct Measurement {
@@ -12,12 +13,13 @@ struct Measurement {
     var curve: CircularFeature?
     var surface = SurfaceSelection()
     mutating func tap(_ point: CGPoint,camera: Camera,drawing: Drawing,size: CGSize,hidden: Set<String>) {
-        if mode == .surface {
+        if mode.usesFaces {
             guard let hit = camera.surfaceHit(point,in:drawing,size:size,hidden:hidden) else {
                 hint = "未点中面，请点选面内或旋转视图"
                 return
             }
-            hint = surface.toggle(hit,in:drawing)
+            if mode == .component { hint = surface.connected(hit,in:drawing,hidden:hidden) }
+            else { hint = surface.toggle(hit,in:drawing) }
         } else if mode == .curve {
             curve = camera.curve(at:point,in:drawing,size:size,hidden:hidden)
             hint = curve == nil ? "请点选可见的圆、圆弧、椭圆或多段线弧段" : nil
@@ -33,6 +35,7 @@ struct Measurement {
     }
     var label: String {
         if let hint { return hint }
+        if mode == .component { return surface.connectedLabel }
         if mode == .surface { return surface.label }
         if mode == .curve { return curve?.label ?? "点选圆、椭圆或弧线，尺寸使用图纸单位" }
         let v = vertices.map { OCPoint(x:$0.x,y:$0.y,z:$0.z) }
@@ -233,15 +236,19 @@ struct Ruler: View {
     let value: Measurement
     var body: some View {
         Canvas { context,size in
-            if value.mode == .surface {
+            if value.mode.usesFaces {
                 func project(_ p: SIMD3<Double>) -> CGPoint { camera.screen(p,in:drawing,size:size) }
                 var fill = Path(), border = Path()
                 for polygon in value.surface.polygons.values {
                     for i in polygon.range where drawing.faces.indices.contains(i) {
                         let f = drawing.faces[i]
-                        fill.move(to:project(f.a))
-                        fill.addLine(to:project(f.b))
-                        fill.addLine(to:project(f.c))
+                        // Consistent screen winding avoids cancellation of
+                        // opposing sides when highlighting a closed shell.
+                        let a = project(f.a), b = project(f.b), c = project(f.c)
+                        let forward = (b.x-a.x)*(c.y-a.y) >= (c.x-a.x)*(b.y-a.y)
+                        fill.move(to:a)
+                        fill.addLine(to:forward ? b : c)
+                        fill.addLine(to:forward ? c : b)
                         fill.closeSubpath()
                     }
                 }

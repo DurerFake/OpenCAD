@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 typedef struct { double x,y,z; } OCPoint;
+// Three consecutive points per triangle. Returns zero for an unverified shell.
+double oc_shell_volume(const OCPoint *points,size_t triangleCount);
 typedef struct { uint64_t handle; OCPoint a,b; } OCLineUpdate;
 typedef struct { uint64_t handle; OCPoint center; double radius, start, end; int arc; } OCCurveUpdate;
 int oc_patch_geometry(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *lines,

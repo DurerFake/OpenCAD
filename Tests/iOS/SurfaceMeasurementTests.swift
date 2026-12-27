@@ -97,6 +97,66 @@ final class SurfaceMeasurementTests: XCTestCase {
         XCTAssertNil(SurfaceSelection.Polygon(0,in:broken))
     }
 
+    func testConnectedShellAndHiddenCap() throws {
+        for ext in ["dwg","dxf"] {
+            let d = try load("Shell",ext)
+            XCTAssertEqual(d.faces.count,22)
+            let camera = Camera()
+            let left = camera.screen(Point(1,2,5),in:d,size:size)
+            let right = camera.screen(Point(11,2,0),in:d,size:size)
+            var m = Measurement(mode:.component)
+            m.tap(left,camera:camera,drawing:d,size:size,hidden:[])
+            XCTAssertNil(m.hint)
+            XCTAssertEqual(m.surface.polygons.count,6)
+            XCTAssertEqual(m.surface.area,94,accuracy:1e-9)
+            XCTAssertEqual(try XCTUnwrap(m.surface.volume),60,accuracy:1e-9)
+            XCTAssertTrue(m.surface.boundary.isEmpty)
+            XCTAssertTrue(m.label.contains("闭合体积"))
+            m.tap(right,camera:camera,drawing:d,size:size,hidden:[])
+            XCTAssertEqual(m.surface.polygons.count,5)
+            XCTAssertNil(m.surface.volume)
+            XCTAssertEqual(m.surface.area,82,accuracy:1e-9)
+            XCTAssertEqual(try XCTUnwrap(m.surface.perimeter),14,accuracy:1e-9)
+            m.tap(left,camera:camera,drawing:d,size:size,hidden:["Lid"])
+            XCTAssertEqual(m.surface.polygons.count,5)
+            XCTAssertNil(m.surface.volume)
+            XCTAssertEqual(try XCTUnwrap(m.surface.perimeter),14,accuracy:1e-9)
+            let front = StandardView.front.camera
+            let side = front.screen(Point(1,0,3),in:d,size:size)
+            m.tap(side,camera:front,drawing:d,size:size,hidden:["Lid"])
+            XCTAssertTrue(m.surface.polygons.isEmpty)
+            m.tap(side,camera:front,drawing:d,size:size,hidden:[])
+            XCTAssertEqual(try XCTUnwrap(m.surface.volume),60,accuracy:1e-9)
+        }
+    }
+
+    func testConnectedEdgesAndInstanceIsolation() throws {
+        let d = Drawing()
+        let a = Point.zero, b = Point(3,0,0), c = Point(0,4,0), e = Point(3,4,0)
+        d.blocks = [BlockInstance(parent:nil,reference:1,definition:2,basis:matrix_identity_double3x3)]
+        d.faces = [Face(layer:"a",a:a,b:b,c:c),Face(layer:"b",a:e,b:b,c:c),
+                   Face(layer:"a",a:e,b:Point(5,4,0),c:Point(5,5,0)),
+                   Face(layer:"a",a:a,b:b,c:Point(1,0,2),block:0)]
+        var m = SurfaceSelection()
+        let hit = SurfaceHit(index:0,point:a,depth:0)
+        XCTAssertNil(m.connected(hit,in:d,hidden:[]))
+        XCTAssertEqual(m.polygons.count,2)
+        XCTAssertEqual(m.area,12)
+        XCTAssertNil(m.volume)
+        XCTAssertNil(m.connected(hit,in:d,hidden:[]))
+        d.faces.append(Face(layer:"a",a:b,b:c,c:Point(0,0,5)))
+        XCTAssertNil(m.connected(hit,in:d,hidden:[]))
+        XCTAssertEqual(m.polygons.count,3)
+        XCTAssertNil(m.perimeter)
+        XCTAssertNil(m.volume)
+        XCTAssertTrue(m.connectedLabel.contains("共边异常"))
+        d.faces.append(Face(layer:"bad",a:a,b:b,c:c,triangleCount:2))
+        XCTAssertNotNil(m.connected(SurfaceHit(index:2,point:e,depth:0),in:d,hidden:[]))
+        XCTAssertEqual(m.polygons.count,3)
+        XCTAssertNil(m.connected(SurfaceHit(index:2,point:e,depth:0),in:d,hidden:["bad"]))
+        XCTAssertEqual(m.polygons.count,1)
+    }
+
     func testIndexedDepthUsesLocalSurfaceHeight() throws {
         let d = Drawing()
         d.faces = [Face(layer:"slant",a:.init(0,0,9),b:.init(10,0,0),c:.init(0,10,0)),
