@@ -126,6 +126,7 @@ for name, fill_count in (("dimsStudio", 0), ("dimsProfiles", 4)):
     doc, _ = read(name, fill_count)
     dims = list(doc.modelspace().query("DIMENSION ARC_DIMENSION"))
     expected = {"L=50.00": (1, 50), "30.00": (0, 30), "40.00": (0, 40),
+                "-20.00": (6, -20), "10.00": (6, 10),
                 "R8.00": (4, 8), "⌀16.00": (3, 16), "90.00°": (5, 90)}
     if fill_count:
         expected["⌒15.71"] = (5, 5 * pi)
@@ -142,7 +143,16 @@ for name, fill_count in (("dimsStudio", 0), ("dimsProfiles", 4)):
         text, = block.query("MTEXT")
         assert decode_dxf_unicode(text.text) == label
         assert text.dxf.insert.isclose(dim.dxf.text_midpoint)
-        if label.startswith("⌒"):
+        if kind == 6:
+            x_axis = value == -20
+            assert dim.dxftype() == "DIMENSION"
+            assert bool(dim.dxf.dimtype & 64) == x_axis
+            assert dim.dxf.defpoint.isclose((150, 110 if x_axis else 90, 0))
+            assert dim.dxf.defpoint2.isclose((130, 140, 0) if x_axis else (160, 100, 0))
+            assert dim.dxf.defpoint3.isclose((130, 131, 0) if x_axis else (168, 100, 0))
+            assert isclose(dim.get_measurement()[0 if x_axis else 1], value)
+            assert text.dxf.text_direction.isclose((0, 1, 0) if x_axis else (1, 0, 0))
+        elif label.startswith("⌒"):
             assert dim.dxftype() == "ARC_DIMENSION"
             a = dim.dxf.defpoint2 - dim.dxf.defpoint4
             b = dim.dxf.defpoint3 - dim.dxf.defpoint4

@@ -100,6 +100,23 @@ struct DimensionPanel: View {
         } catch { commandError = error.localizedDescription }
     }
 
+    private var ordinateFields: some View {
+        let options = OrdinateFeature.choices(line.kind)
+        let selected = Binding<OrdinateFeature>(get:{ style.feature ?? options.first ?? .start },
+                                               set:{ style.feature = $0 })
+        let x = Binding<Double>(get:{ style.datum?.x ?? 0 },set:{ style.datum = .init($0,style.datum?.y ?? 0) })
+        let y = Binding<Double>(get:{ style.datum?.y ?? 0 },set:{ style.datum = .init(style.datum?.x ?? 0,$0) })
+        return Group {
+            Picker("测量点",selection:selected) {
+                ForEach(options,id:\.self) { Text($0.title).tag($0) }
+            }.pickerStyle(.segmented)
+            field("基准 X",x)
+            field("基准 Y",y)
+            Button("使用世界坐标原点") { style.datum = .zero }
+            Text("读数为测量点坐标减去基准坐标。基准点固定，引线随测量点移动。").font(.caption)
+        }
+    }
+
     private var commandEntry: some View {
         DisclosureGroup("命令行") {
             TextField(style.axis.command + " 10 2 1",text:$command)
@@ -108,6 +125,7 @@ struct DimensionPanel: View {
             Text(DimensionAxis.choices(for:line.kind).map { $0.command }.joined(separator:" · "))
                 .font(.caption.monospaced())
             Text("命令后输入偏移，可追加字高、小数位数。应用后请核对预览并保存。").font(.caption)
+            Text("坐标标注可在轴名后追加测量点和基准。例如 DIMORDINATE X \(OrdinateFeature.choices(line.kind).first?.rawValue ?? "START") @0,0 10 2 1").font(.caption)
             Button("应用到预览") { applyCommand() }
             if let commandError { Text(commandError).foregroundStyle(.orange) }
         }
@@ -121,13 +139,14 @@ struct DimensionPanel: View {
                     commandEntry
                     Picker("标注类型",selection:$style.axis) {
                         ForEach(DimensionAxis.choices(for:line.kind),id:\.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    }.pickerStyle(.menu)
+                    if style.axis.isOrdinate { ordinateFields }
                     if style.axis == .radius || style.axis == .diameter {
                         let position = Binding<Double>(get:{ style.position ?? 0.5 },set:{ style.position = $0 })
                         Text("引线位置 · \(Int((position.wrappedValue*100).rounded()))%")
                         Slider(value:position,in:0...1).accessibilityLabel("引线位置")
                     }
-                    field("偏移距离",$style.offset)
+                    field(style.axis.isOrdinate ? "引线长度（可为负）" : "偏移距离",$style.offset)
                     Button("翻到另一侧") { style.offset = -style.offset }
                     field("字高",$style.height)
                     Stepper("小数位数 \(style.precision)",value:$style.precision,in:0...8)

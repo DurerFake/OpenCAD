@@ -4,11 +4,15 @@ enum DimensionAxis: String, Codable, CaseIterable {
     case aligned = "对齐", horizontal = "水平", vertical = "垂直"
     case radius = "半径", diameter = "直径", arcLength = "弧长", angle = "圆心角"
 
+    case ordinateX = "X 坐标", ordinateY = "Y 坐标"
+
+    var isOrdinate: Bool { self == .ordinateX || self == .ordinateY }
+
     static func choices(for kind: String) -> [Self] {
         switch kind {
-        case "CIRCLE": return [.radius,.diameter]
-        case "ARC": return [.radius,.diameter,.arcLength,.angle]
-        default: return [.aligned,.horizontal,.vertical]
+        case "CIRCLE": return [.radius,.diameter,.ordinateX,.ordinateY]
+        case "ARC": return [.radius,.diameter,.arcLength,.angle,.ordinateX,.ordinateY]
+        default: return [.aligned,.horizontal,.vertical,.ordinateX,.ordinateY]
         }
     }
 }
@@ -30,6 +34,8 @@ extension DimensionAxis {
         case .diameter: return "DIMDIAMETER"
         case .arcLength: return "DIMARC"
         case .angle: return "DIMANGULAR"
+        case .ordinateX: return "DIMORDINATE X"
+        case .ordinateY: return "DIMORDINATE Y"
         }
     }
 }
@@ -41,10 +47,24 @@ extension DimensionStyle {
         guard let choice = DimensionAxis.choices(for:kind).first(where:{
             tokens.starts(with:$0.command.split(separator:" "))
         }) else { throw invalid }
-        let args = Array(tokens.dropFirst(choice.command.split(separator:" ").count))
+        var args = Array(tokens.dropFirst(choice.command.split(separator:" ").count))
+        var result = self
+        if choice.isOrdinate {
+            if let first = args.first, let point = OrdinateFeature(rawValue:String(first)) {
+                guard OrdinateFeature.choices(kind).contains(point) else { throw invalid }
+                result.feature = point
+                args.removeFirst()
+            }
+            if let first = args.first, first.hasPrefix("@") {
+                let xy = first.dropFirst().split(separator:",",omittingEmptySubsequences:false)
+                guard xy.count == 2, let x = Double(xy[0]), let y = Double(xy[1]),
+                      x.isFinite, y.isFinite else { throw invalid }
+                result.datum = SIMD2(x,y)
+                args.removeFirst()
+            }
+        }
         guard (1...3).contains(args.count), let distance = Double(args[0]),
               distance.isFinite, distance != 0 else { throw invalid }
-        var result = self
         result.axis = choice
         result.offset = distance
         if args.count >= 2 {
@@ -68,6 +88,8 @@ struct DimensionStyle: Codable, Equatable {
     var suffix = ""
     // Fraction along the source sweep. Optional for projects saved before radial dimensions.
     var position: Double?
+    var datum: SIMD2<Double>?
+    var feature: OrdinateFeature?
 
     func geometry(_ line: Segment) throws -> (edges:[Segment],label:CADLabel) {
         typealias Point = SIMD3<Double>
@@ -77,6 +99,7 @@ struct DimensionStyle: Codable, Equatable {
         guard line.kind == "LINE", line.id != 0, a.z == b.z, length.isFinite, length > 0,
               height > 0, height.isFinite, offset.isFinite, offset != 0, (0...8).contains(precision),
               prefix.count <= 64, suffix.count <= 64 else { throw bad }
+        if axis.isOrdinate { return try ordinate(line,curve:nil) }
         let u: Point
         let value: Double
         switch axis {
@@ -122,6 +145,7 @@ extension DimensionStyle {
         guard let curve else { return try geometry(line) }
         typealias Point = SIMD3<Double>
         let bad = CADFailure(reason:"请检查标注类型、字高和偏移。向内偏移必须小于半径。")
+        if axis.isOrdinate { return try ordinate(line,curve:curve) }
         let center = curve.center, radius = curve.radius
         let fraction = position ?? 0.5
         guard line.block == nil, line.id == curve.id, line.id != 0,

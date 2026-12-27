@@ -1154,6 +1154,11 @@ final class OfflineTests: XCTestCase {
             }
             var history = History(done:[line,circle,arc,mark(line,0,.aligned,"L="),mark(line,1,.horizontal),
                 mark(line,2,.vertical),mark(circle,0,.radius),mark(circle,1,.diameter),mark(arc,0,.angle)])
+            let base = DimensionStyle(offset:1,height:1)
+            let x = try base.applying("DIMORDINATE X END @150,110 -9",kind:"LINE")
+            let y = try base.applying("DIMORDINATE Y CENTER @150,90 8",kind:"CIRCLE")
+            history.done.append(Edit(dimension:.init(line:line.id,style:x,slot:3)))
+            history.done.append(Edit(dimension:.init(line:circle.id,style:y,slot:2)))
             if modern { history.done.append(mark(arc,1,.arcLength)) }
             let scene = try d.replay(history)
             do {

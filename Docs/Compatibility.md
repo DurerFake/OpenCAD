@@ -193,6 +193,8 @@ Splines.dxf 和 Splines.dwg 分别验证半径 10 的有理二次圆弧、双区
 
 仅当用户明确选择非关联副本时才写入。工作副本中的关联保持不变，手写批注和便签不进入文件。导出写入原生 DIMENSION 或 ARC_DIMENSION、独立的匿名 *D 图块、图块表记录、直线与居中 MTEXT。读数使用文字覆盖，重生成时其他 CAD 的样式可能改变外观。副本重开后按原图尺寸显示，不恢复本地关联。
 
+坐标标注采用与世界坐标轴平行的基准系，支持直线起终点、圆心及圆弧起终点。测量点随对象移动，基准原点保持不动。DXF 写入 [AcDbOrdinateDimension 的三个定义点](https://help.autodesk.com/cloudhelp/2023/ENU/AutoCAD-DXF/files/GUID-72F01288-0D63-43E8-8179-8CE3BA544C40.htm)，按[公共尺寸组码](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-EDD54EAC-A339-4EBA-AEA6-EC8066505E2B.htm)区分 X 与 Y。暂不支持旋转坐标系、自由折线引线和 DWG 新增标注写回。
+
 支持具有 Standard 文字与标注样式、可确认模型空间和句柄的 R2000 至 R2018 系列文本 DXF。限 XY 零标高、ASCII 图层名、无遗漏和不可见对象，弧长要求 AC1021 及以上。每次至多 10,000 处尺寸，新增记录总数上限 100,000。格式控制符、超长文字、解析警告或回读不一致会阻止导出。Studio 和 Profiles 测试对照定义点、测量值、匿名图块、文字与原文件。三点角度后接弧长的用例还检查可选组码 16 不能吞掉下一实体。
 
 ## 删除与连接

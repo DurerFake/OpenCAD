@@ -176,6 +176,11 @@ struct DXFDimensions {
                 let type: Int, definition: Point
                 var detail = ""
                 switch style.axis {
+                case .ordinateX,.ordinateY:
+                    let origin = style.datum ?? .zero
+                    definition = Point(origin.x,origin.y,0)
+                    type = 6 + (style.axis == .ordinateX ? 64 : 0)
+                    detail = tag(100,"AcDbOrdinateDimension")+point(13,picture[0].a)+point(14,picture[0].b)
                 case .aligned,.horizontal,.vertical:
                     type = style.axis == .aligned ? 1 : 0
                     definition = picture[2].b
