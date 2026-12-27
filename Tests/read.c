@@ -145,6 +145,11 @@ static void face(void *ctx,const char *layer,OCPoint a,OCPoint b,OCPoint c,uint1
     }
 }
 static void label(void *ctx,uint64_t id,const char *layer,const void *text,int wide,OCPoint point,double height,double angle,unsigned attachment,const void *tag,int codepage,int independentText,double boxWidth,OCTextFrame frame) {
+    if(strstr((const char*)ctx,"MixedHan.")){
+        assert(!wide && frame.style && frame.fontFile && frame.bigFont && !frame.vertical);
+        assert(!strcmp(frame.fontFile,"OpenStroke.shx") && !strcmp(frame.bigFont,"OpenHan.shx"));
+        if(!labels)assert(!strcmp(text,codepage?"\\U+5DE5\\U+7A0B\\U+56FE CAD 01":"工程图 CAD 01"));
+    }
     if(strstr((const char*)ctx,"Paragraph.")){
         assert(labels<3 && !wide && independentText==2 && frame.style && !strcmp(frame.fontFile,"OpenStroke.shx"));
         assert(attachment==1+labels*4 && boxWidth==(labels?48:22));
@@ -267,6 +272,7 @@ int main(int argc,char **argv){
         assert(!next_triangle);
         if(strstr(argv[i],"BlockColors."))assert(!code && inherited==22 && faces==6 && labels==6 && !unsupported);
         if(strstr(argv[i],"BlockPaint."))assert(!code && inherited==27 && fills==6 && !unsupported);
+        if(strstr(argv[i],"MixedHan."))assert(!code && labels==6 && !unsupported);
         if(strstr(argv[i],"Gradients.dxf"))assert(!code && fills==9 && labels==9 && !unsupported);
         if(strstr(argv[i],"Mesh.")) assert(polygons==1 && faces==2);
         if(strstr(argv[i],"Paragraph.")) assert(!code && labels==3 && !unsupported);

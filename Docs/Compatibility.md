@@ -127,7 +127,7 @@ Clips.dxf 由 ezdxf 生成，三个裁剪对象分别是圆、凹多边形和旋
 
 Gradients.dxf 覆盖 LINEAR、CYLINDER、SPHERICAL、HEMISPHERICAL、CURVED 及后四种的 INV 反向样式。支持的 AC1018 及更新文本 DXF 保留名称、角度、中心偏移、单色标记、明暗值与两端 RGB。单色渐变也需两个明确色标。未知类型或不支持的参数会列入兼容性报告。Metal 按图案局部坐标近似着色，镜像和视口裁剪保留渐变位置，不能保证逐像素匹配桌面软件。
 
-导出前重新解析，核对几何、颜色、图案行及来源编号。模拟器测试另存三十三份合成副本，CI 用 ezdxf 核对边界双向引用、孔洞、样式和文件审计结果。该依赖仅用于开发验证，应用不联网。
+导出前重新解析，核对几何、颜色、图案行及来源编号。模拟器测试另存三十四份合成副本，CI 用 ezdxf 核对边界双向引用、孔洞、样式和文件审计结果。该依赖仅用于开发验证，应用不联网。
 
 ## 多段线拟合
 
@@ -137,7 +137,11 @@ Gradients.dxf 覆盖 LINEAR、CYLINDER、SPHERICAL、HEMISPHERICAL、CURVED 及�
 
 Alignment.dxf 和 Alignment.dwg 含六条单行文字。TEXT、ATTRIB 和 ATTDEF 读取两点定位、水平和竖向对齐、宽度系数、倾斜角与反向标志。以系统字体的大写高度近似字高，按文字基线和字体度量计算边界，在图块变换中保留两个字形方向。FIT 固定基线长度，ALIGNED 同步缩放字高。退化的两点定位和无效对齐组合进入兼容性报告。字体样式覆盖与竖排排版仍未复现。
 
-读取原有文字样式、主字体和大字体名称。字体路径仅供核对，不会自动打开。按样式句柄关联项目内 SHX 副本，每份 8 MB 以内，每个项目最多 16 份且合计不超过 32 MB。支持 Shapes 1.0、1.1 的 ASCII 和 Unifont 1.0 的 Unicode 横排，笔画支持方向向量、抬落笔、比例、位置栈、子形、位移和圆弧。弧线折线化。限制递归、单行解释步数和项目笔画容量。单行文字缺字时整行使用系统字体，多行纯文本按段落替代。竖排、Bigfont 与非 Unicode 多字节编码暂不按 SHX 绘制。
+读取原有文字样式、主字体和大字体名称。字体路径仅供核对，不会自动打开。按样式句柄关联项目内 SHX 副本，每份 8 MB 以内，每个项目最多 16 份且合计不超过 32 MB。支持 Shapes 1.0、1.1 的 ASCII 和 Unifont 1.0 的 Unicode 横排，笔画支持方向向量、抬落笔、比例、位置栈、子形、位移和圆弧。弧线折线化。限制递归、单行解释步数和项目笔画容量。单行文字缺字时整行使用系统字体，多行纯文本按段落替代。竖排与不支持的多字节编码暂不按 SHX 绘制。
+
+横排 Bigfont 1.0 使用 8 字节索引记录，核对高字节范围、绝对偏移、记录长度、重叠与重复编号。按用户选择的 GBK 或 Big5 进行双字节往返检查，大字体与主字体按各自字高缩放后共用基线。扩展的缩放部件暂回退。大字体副本与编码一起写入项目，移除或替换时重新排版。MixedHan.dxf 和转换的 R2000 DWG 含单行、多行和缺字示例。OpenHan 和 OpenHanTW 是项目自绘的测试子集，未验证所有第三方字库。转换样图时 LibreDWG 提示未解析编号 0x1F。
+
+格式参考 [AutoCAD SHX 文件格式剖析、改造及应用](https://mechatronics.ucmerced.edu/sites/g/files/ufvvjh1226/f/documents/papers-in-chinese/205_autocad_shxwen_jian_ge_shi_pou_xi_gai_zao_ji_ying_yong_zhang_ya_ni_.pdf#page=2)、[Bigfont 索引说明](https://github.com/golanlevin/p5-single-line-font-resources/blob/main/autocad_sxh_fonts/python/shx_decoder.py) 和 [Autodesk 扩展大字体说明](https://help.autodesk.com/cloudhelp/2026/CHS/AutoCAD-Customization/files/GUID-00ED0CC6-A4BE-4591-93FA-598CC40AA43D.htm)。
 
 Stroke.dwg 和 Stroke.dxf 使用合成文字样式。OpenStroke.shx 为项目原创测试字体，仅含示例所需的六个可见字形和空格，不含大字体文件。测试核对字体副本隔离、编辑后的字形覆盖变化、移除、导出引用、循环子形和截断输入。
 

@@ -4,8 +4,11 @@ import CoreGraphics
 // Only horizontal SHX fonts. All offsets are inside the selected local file.
 final class SHXFont {
     static let limit = 8*1024*1024
-    static let invalid = CADFailure(reason:"无法读取 SHX 字体。请选择 8 MB 以内的 Shapes 字体或 Unicode Unifont。暂不支持 Bigfont。")
-    let size: Int
+    static let invalid = CADFailure(reason:"无法读取 SHX 字体。请选择 8 MB 以内的 Shapes 字体或 Unicode Unifont。大字体请使用单独的 Bigfont 入口。")
+    let mainSize: Int
+    let big: SHXBigFont?
+    var size: Int { mainSize + (big?.size ?? 0) }
+    var fileCount: Int { (mainSize > 0 ? 1 : 0) + (big == nil ? 0 : 1) }
     let above, below: Double
     private let unicode: Bool
     private let glyphs: [Int:ArraySlice<UInt8>]
@@ -13,7 +16,8 @@ final class SHXFont {
 
     init(data: Data) throws {
         guard data.count <= Self.limit else { throw Self.invalid }
-        size = data.count
+        mainSize = data.count
+        big = nil
         let bytes = Array(data)
         unicode = bytes.starts(with:"AutoCAD-86 unifont 1.0\r\n".utf8)
         guard unicode || bytes.starts(with:"AutoCAD-86 shapes 1.0\r\n".utf8) ||
@@ -61,6 +65,21 @@ final class SHXFont {
         cache.totalCostLimit = 200000
     }
 
+    // Re-pairing creates a new cache. Do not reuse cached fallbacks
+    // from the previous font or code page.
+    init?(main: SHXFont?,big: SHXBigFont?) {
+        let primary = (main?.mainSize ?? 0) > 0 ? main : nil
+        guard primary != nil || big != nil else { return nil }
+        mainSize = primary?.mainSize ?? 0
+        unicode = primary?.unicode ?? false
+        glyphs = primary?.glyphs ?? [:]
+        above = primary?.above ?? big?.above ?? 1
+        below = primary?.below ?? big?.below ?? 0
+        self.big = big
+        cache.countLimit = 512
+        cache.totalCostLimit = 200000
+    }
+
     func run(_ text: String) -> StrokeRun? {
         guard !text.isEmpty, text.utf8.count <= 4096, !text.contains("%%"), !text.contains("\\") else { return nil }
         let key = text as NSString
@@ -69,15 +88,21 @@ final class SHXFont {
         do {
             var advance = 0.0
             for scalar in text.unicodeScalars {
-                guard unicode || scalar.isASCII else { throw Self.invalid }
                 pen.position = .init(advance,0)
                 pen.down = true
-                pen.scale = 1
-                try execute(Int(scalar.value),depth:0,pen:&pen)
+                if let big, let code = big.code(scalar), big.glyphs[code] != nil {
+                    pen.scale = above/big.above
+                    try execute(code,large:true,depth:0,pen:&pen)
+                } else {
+                    guard unicode || scalar.isASCII else { throw Self.invalid }
+                    pen.scale = 1
+                    try execute(Int(scalar.value),large:false,depth:0,pen:&pen)
+                }
                 guard pen.stack.isEmpty, pen.position.x > advance else { throw Self.invalid }
                 advance = pen.position.x
             }
-            let result = StrokeRun(path:pen.path,width:advance,above:above,below:below,cost:1+pen.segments)
+            let descent = big.map { max(below,$0.below*above/$0.above) } ?? below
+            let result = StrokeRun(path:pen.path,width:advance,above:above,below:descent,cost:1+pen.segments)
             cache.setObject(result,forKey:key,cost:1+pen.segments)
             return result
         } catch {
@@ -86,8 +111,8 @@ final class SHXFont {
         }
     }
 
-    private func execute(_ id: Int,depth: Int,pen: inout ShapePen) throws {
-        guard depth < 16, let bytes = glyphs[id] else { throw Self.invalid }
+    private func execute(_ id: Int,large: Bool,depth: Int,pen: inout ShapePen) throws {
+        guard depth < 16, let bytes = (large ? big?.glyphs[id] : glyphs[id]) else { throw Self.invalid }
         var source = ShapeBytes(bytes:bytes)
         var skip = false
         while !source.bytes.isEmpty {
@@ -113,8 +138,10 @@ final class SHXFont {
                     pen.position = p
                 }
             case 7:
-                let child = unicode ? try source.word() : try source.byte()
-                if active { try execute(child,depth:depth+1,pen:&pen) }
+                let child = unicode && !large ? try source.word() : try source.byte()
+                // Extended scaled primitive references need a separate decoder.
+                if large && child == 0 { throw Self.invalid }
+                if active { try execute(child,large:large,depth:depth+1,pen:&pen) }
             case 8,9,12,13:
                 let repeated = code == 9 || code == 13
                 repeat {

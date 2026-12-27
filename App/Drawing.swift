@@ -60,6 +60,7 @@ final class Drawing {
     var fontReport = [FontUsage]()
     var strokeFonts = [UInt64:SHXFont]()
     var invalidFonts = Set<UInt64>()
+    var invalidBigFonts = Set<UInt64>()
     var baseLayerInfo = [String:LayerInfo]()
     var layerInfo = [String:LayerInfo]()
     var invisibleCount = 0

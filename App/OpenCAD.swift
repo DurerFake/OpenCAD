@@ -46,6 +46,7 @@ struct Home: View {
                 if search.isEmpty {
                     Section("离线示例") {
                         sample("Paragraph","dwg","多行文字排版与混合字体","text.justify.left")
+                        sample("MixedHan","dxf","中文大字体与混排","textformat")
                         sample("Stroke","dwg","SHX 笔画与缺字替代","textformat")
                         sample("Alignment","dwg","文字对齐与镜像","text.aligncenter")
                         sample("Notes","dwg","多行文字与图纸说明","text.alignleft")

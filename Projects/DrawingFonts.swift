@@ -100,66 +100,109 @@ extension Drawing {
 }
 
 extension Library {
-    private func fontURL(_ item: Project,_ id: UInt64) -> URL {
+    private func fontURL(_ item: Project,_ id: UInt64,big: Bool) -> URL {
         // Never open a path supplied by a CAD file.
-        item.url.appendingPathExtension(String(id,radix:16)+".shx")
+        item.url.appendingPathExtension(String(id,radix:16)+(big ? ".ocbig" : ".shx"))
     }
 
     func loadFonts(_ item: Project,source: Drawing) {
         var fonts = [UInt64:SHXFont]()
-        var unreadable = Set<UInt64>()
         var remaining = 32*1024*1024
+        var count = 0
         for row in source.fontReport {
-            let url = fontURL(item,row.id)
-            guard FileManager.default.fileExists(atPath:url.path) else { continue }
-            do {
-                let bytes = try readFont(url)
-                guard bytes.count <= remaining, fonts.count < 16 else { throw SHXFont.invalid }
-                fonts[row.id] = try SHXFont(data:bytes)
-                remaining -= bytes.count
-            } catch { unreadable.insert(row.id) }
+            for large in [false,true] {
+                let url = fontURL(item,row.id,big:large)
+                guard FileManager.default.fileExists(atPath:url.path) else { continue }
+                do {
+                    var bytes = try readFont(url,wrapped:large)
+                    let page = large ? Int(bytes.removeFirst()) : 0
+                    guard bytes.count <= remaining, count < 16 else { throw SHXFont.invalid }
+                    if large {
+                        let big = try SHXBigFont(data:bytes,page:page)
+                        fonts[row.id] = SHXFont(main:fonts[row.id],big:big)
+                    } else {
+                        fonts[row.id] = try SHXFont(data:bytes)
+                    }
+                    count += 1
+                    remaining -= bytes.count
+                } catch {
+                    if large { source.invalidBigFonts.insert(row.id) }
+                    else { source.invalidFonts.insert(row.id) }
+                }
+            }
         }
-        source.invalidFonts = unreadable
         if !fonts.isEmpty {
             source.applyFonts(fonts)
             source.fit(buildIndices:false)
         }
     }
 
-    private func readFont(_ url: URL) throws -> Data {
+    private func readFont(_ url: URL,wrapped: Bool = false) throws -> Data {
         let handle = try FileHandle(forReadingFrom:url)
         defer { try? handle.close() }
-        guard let bytes = try handle.read(upToCount:SHXFont.limit+1),
-              bytes.count <= SHXFont.limit else { throw SHXFont.invalid }
+        let limit = SHXFont.limit + (wrapped ? 1 : 0)
+        guard let bytes = try handle.read(upToCount:limit+1), !bytes.isEmpty,
+              bytes.count <= limit else { throw SHXFont.invalid }
         return bytes
     }
 
-    func setFont(_ item: Project,style id: UInt64,url: URL?) throws -> Drawing {
+    func setFont(_ item: Project,style id: UInt64,url: URL?,bigPage: Int? = nil) throws -> Drawing {
         let drawing = try open(item)
         guard let row = drawing.fontReport.first(where:{ $0.id == id }) else {
             throw CADFailure(reason:"找不到对应的文字样式。")
         }
-        let dest = fontURL(item,id)
+        let dest = fontURL(item,id,big:bigPage != nil)
         var fonts = drawing.strokeFonts
-        fonts.removeValue(forKey:id)
+        let old = fonts[id]
         if let url {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             let data = try readFont(url)
-            guard fonts.count < 16, fonts.values.reduce(data.count,{ $0+$1.size }) <= 32*1024*1024 else {
+            let installed: SHXFont
+            if let page = bigPage {
+                let big = try SHXBigFont(data:data,page:page)
+                guard let single = SHXFont(main:nil,big:big) else { throw SHXBigFont.invalid }
+                installed = single
+                fonts[id] = SHXFont(main:old,big:big)
+            } else {
+                installed = try SHXFont(data:data)
+                fonts[id] = SHXFont(main:installed,big:old?.big)
+            }
+            guard fonts.values.reduce(0,{ $0+$1.fileCount }) <= 16,
+                  fonts.values.reduce(0,{ $0+$1.size }) <= 32*1024*1024 else {
                 throw CADFailure(reason:"单个项目最多关联 16 份 SHX，总大小不超过 32 MB。")
             }
-            fonts[id] = try SHXFont(data:data)
-            drawing.applyFonts(fonts)
-            guard !row.style.vertical, (drawing.fontReport.first(where:{ $0.id == id })?.drawn ?? 0) > 0 else {
-                throw CADFailure(reason:"该字体无法绘制此样式下的任何完整文字行，已保留原设置。")
+            // Permit either half of a mixed line to be selected first, but
+            // never accept an unrelated font just because its partner works.
+            var seen = Set<Unicode.Scalar>()
+            let useful = drawing.labels.contains { label in
+                guard label.font?.id == id, seen.count < 512 else { return false }
+                for scalar in label.displayText.unicodeScalars {
+                    if seen.count >= 512 { break }
+                    if scalar.properties.isWhitespace || !seen.insert(scalar).inserted { continue }
+                    if let run = installed.run(String(scalar)), !run.path.isEmpty { return true }
+                }
+                return false
             }
-            try data.write(to:dest,options:.atomic)
+            guard !row.style.vertical, useful else {
+                throw CADFailure(reason:"字体未匹配此样式的可绘制字符。请检查字体和编码，原设置已保留。")
+            }
+            drawing.applyFonts(fonts)
+            if let page = bigPage {
+                // The code page and font are committed in one atomic write.
+                var wrapped = Data([UInt8(page)])
+                wrapped.append(data)
+                try wrapped.write(to:dest,options:.atomic)
+            } else {
+                try data.write(to:dest,options:.atomic)
+            }
         } else {
             if FileManager.default.fileExists(atPath:dest.path) { try FileManager.default.removeItem(at:dest) }
+            fonts[id] = SHXFont(main:bigPage == nil ? nil : old,big:bigPage == nil ? old?.big : nil)
             drawing.applyFonts(fonts)
         }
-        drawing.invalidFonts.remove(id)
+        if bigPage == nil { drawing.invalidFonts.remove(id) }
+        else { drawing.invalidBigFonts.remove(id) }
         drawing.fit(buildIndices:false)
         return drawing
     }

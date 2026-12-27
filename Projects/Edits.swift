@@ -320,6 +320,7 @@ extension Drawing {
         d.refreshLayers()
         d.refreshWidths()
         d.invalidFonts = invalidFonts
+        d.invalidBigFonts = invalidBigFonts
         d.applyFonts(strokeFonts)
         d.fit()
         return d
