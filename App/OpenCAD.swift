@@ -505,7 +505,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$propertyTarget,onDismiss:{ pick(nil) }) { target in
-            PropertiesPanel(drawing:drawing,line:target.line) { change in
+            PropertiesPanel(drawing:drawing,line:target.line,dwg:item.url.pathExtension.lowercased() == "dwg") { change in
                 var state = drawing.history
                 state.done.append(Edit(properties:change))
                 state.redo.removeAll()

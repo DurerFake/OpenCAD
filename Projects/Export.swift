@@ -224,9 +224,6 @@ extension Library {
         }
         var properties = actions.compactMap { $0.properties }
         properties.removeAll { change in change.object.map(gone.contains) ?? false }
-        guard properties.isEmpty || ext == "dxf" else {
-            throw CADFailure(reason:"图层与对象颜色写回目前仅支持部分文本 DXF，已保留本机修改。")
-        }
         let grouped = Set(actions.compactMap { $0.group }.flatMap { $0.ids })
         let finalObjects: [UInt64:Segment] = grouped.isEmpty ? [:] : scene.arrayObjects(grouped)
         for edit in actions {
@@ -507,7 +504,7 @@ extension Library {
             }
             entries.sort { $0.target < $1.target }
             for line in additions {
-                guard line.rgb == nil, !line.layer.utf8.contains(0),
+                guard line.rgb == nil || scene.supportsProperties(line), !line.layer.utf8.contains(0),
                       let name = strdup(line.layer) else { throw unsupported }
                 names.append(name)
                 var entry = OCAddition()
@@ -548,7 +545,8 @@ extension Library {
             }
             let isolated = try definitions.isolateDWG(shared,scene:scene,handles:handles)
             let erased = try DWGLinePatch.erasing(isolated,targets:removals)
-            patched = try fills.appending(to:erased,drawing:scene,handles:handles)
+            let filled = try fills.appending(to:erased,drawing:scene,handles:handles)
+            patched = try DWGProperties.patch(filled,scene:scene,changes:properties,handles:handles,additions:additions)
         } else {
             let fills = scene.importedHatches.compactMap { $0.original }
             var ordinary = curves

@@ -54,6 +54,13 @@ typedef struct {
 } OCAddition;
 typedef struct { uint64_t old_id,new_id; } OCBlockPart;
 typedef struct { uint64_t handle; unsigned kind; } OCRemoval; // LINE, CIRCLE, ARC, LWPOLYLINE, SPLINE
+typedef struct {
+    uint64_t handle; // 0 edits the existing layer itself.
+    const char *layer;
+    unsigned color,locked; // 1..255 ACI, 256 BYLAYER for model entities, 257 preserves existing color.
+} OCStyleUpdate;
+int oc_style_dwg(const char *path,const uint8_t *bytes,size_t size,
+                 const OCStyleUpdate *items,size_t count,uint8_t **output,size_t *length);
 int oc_erase_dwg(const char *path,const uint8_t *bytes,size_t size,
                  const OCRemoval *items,size_t count,uint8_t **output,size_t *length);
 int oc_clone_dwg(const char *path,const uint8_t *bytes,size_t size,unsigned reference,

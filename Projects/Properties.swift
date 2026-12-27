@@ -6,6 +6,7 @@ struct PropertyChange: Codable {
     var rgb: UInt32?
     var locked = false
     var create = false
+    var aci: Int?
 
     static func validName(_ name: String) -> Bool {
         !name.isEmpty && name.utf16.count <= 255 &&

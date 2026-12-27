@@ -8,6 +8,7 @@ struct PropertyTarget: Identifiable {
 struct PropertiesPanel: View {
     let drawing: Drawing
     let line: Segment?
+    let dwg: Bool
     let commit: (PropertyChange) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var layer = ""
@@ -15,9 +16,11 @@ struct PropertiesPanel: View {
     @State private var create = false
     @State private var locked = false
     @State private var inherit = true
+    @State private var aci: Int?
     @State private var rgb: UInt32 = 0xffffff
 
     private func resetColor() {
+        aci = nil
         let info = drawing.layerInfo[layer]
         locked = !create && info?.locked == true
         rgb = create ? 0xffffff : (info?.rgb ?? 0xffffff)
@@ -30,6 +33,7 @@ struct PropertiesPanel: View {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             guard UIColor(value).getRed(&r,green:&g,blue:&b,alpha:&a) else { return }
             func channel(_ x: CGFloat) -> UInt32 { UInt32((min(1,max(0,x))*255).rounded()) }
+            aci = nil
             rgb = (channel(r) << 16) | (channel(g) << 8) | channel(b)
         })
     }
@@ -70,13 +74,23 @@ struct PropertiesPanel: View {
                         Toggle("随图层颜色",isOn:$inherit)
                     }
                     if line == nil || !inherit {
+                        if dwg {
+                            NavigationLink {
+                                HatchPalette(selected:aci,layerRGB:nil) { index in
+                                    aci = index
+                                    rgb = oc_aci_rgb(UInt32(index))
+                                }
+                            } label: {
+                                LabeledContent("ACI 索引色",value:aci.map { "ACI \($0)" } ?? "选择")
+                            }
+                        }
                         ColorPicker("颜色",selection:color,supportsOpacity:false)
                         Text(String(format:"#%06X",rgb)).font(.body.monospaced())
                     } else {
                         Label("随图层更新",systemImage:"circle.fill").foregroundStyle(LayerInfo.color(drawing.layerInfo[layer]?.rgb ?? 0xffffff))
                     }
                 } footer: {
-                    Text("自动保存到本机，可撤销。部分 2007 及以后的文本 DXF 可导出属性，DWG 暂不支持属性写回。")
+                    Text(dwg ? "部分 R2000 DWG 可导出已有图层的颜色与锁定状态，以及对象换层和颜色。新建图层或无法匹配 ACI 的颜色仅保存在本机。" : "自动保存到本机，可撤销。部分 2007 及以后的文本 DXF 可导出属性。")
                 }
             }.navigationTitle(line == nil ? "图层管理" : "对象属性")
             .navigationBarTitleDisplayMode(.inline)
@@ -85,7 +99,8 @@ struct PropertiesPanel: View {
                 ToolbarItem(placement:.confirmationAction) {
                     Button("保存") {
                         let change = PropertyChange(object:line?.id,layer:create ? name : layer,
-                                                    rgb:line != nil && inherit ? nil : rgb,locked:locked,create:create)
+                                                    rgb:line != nil && inherit ? nil : rgb,locked:locked,create:create,
+                                                    aci:line != nil && inherit ? nil : aci)
                         dismiss()
                         commit(change)
                     }.disabled(!valid)

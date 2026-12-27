@@ -111,6 +111,28 @@ if (args.Length == 3 && args[0] == "--verify-new-fill")
     Console.WriteLine("ACadSharp verified two new associative DWG fills, revised boundaries and a third fill");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-styles")
+{
+    var original = DwgReader.Read(args[1]);
+    var copy = DwgReader.Read(args[2]);
+    var entities = copy.Entities.ToDictionary(e => e.Handle);
+    var walls = entities[0x33].Layer;
+    if (!original.Entities.Select(e => e.Handle).SequenceEqual(copy.Entities.Select(e => e.Handle)) ||
+        walls.Name != "Walls" || walls.Color.Index != 3 || ((int)walls.Flags & 4) == 0 ||
+        entities[0x33].Color.Index != 30 || entities[0x3a].Layer.Name != "Grid" ||
+        entities[0x3a].Color.Index != 1 || entities[0x40].Layer.Name != "Grid" ||
+        entities[0x40].Color.Index != 256 || entities[0x3f].Layer.Name != "Grid" ||
+        entities[0x3f].Color.Index != 5)
+        throw new InvalidDataException("Layer or entity properties mismatch");
+    foreach (var e in original.Entities)
+    {
+        var changed = entities[e.Handle];
+        if (e.ObjectType != changed.ObjectType || !e.GetBoundingBox().Equals(changed.GetBoundingBox()))
+            throw new InvalidDataException("Unexpected geometry change");
+    }
+    Console.WriteLine("ACadSharp verified R2000 layer lock, colors, references, handles and extents");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-loops")
 {
     var original = DwgReader.Read(args[1]);

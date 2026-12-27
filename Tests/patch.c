@@ -35,6 +35,31 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--styles")){
+        size_t n,length=0,size=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL,*edited=NULL;
+        OCStyleUpdate a[]={{0,"Walls",3,1},{0x33,"Walls",30,0},{0x3a,"Grid",1,0},
+                           {0x40,"Grid",256,0},{0x3f,"Grid",5,0}};
+        OCStyleUpdate bad[]={{0x33,"Missing",30,0},{0,"Grid",256,0},{0x44,"Grid",1,0},
+                             {0x33,"Walls",0,0},{0x33,"Walls",258,0}};
+        for(size_t i=0;i<5;i++)assert(oc_style_dwg(argv[2],input,n,bad+i,1,&output,&length));
+        OCStyleUpdate duplicate[]={{0x33,"Walls",1,0},{0x33,"Grid",2,0}};
+        assert(oc_style_dwg(argv[2],input,n,duplicate,2,&output,&length));
+        assert(!oc_style_dwg(argv[2],input,n,a,5,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        OCStyleUpdate b[]={{0,"Walls",7,0},{0x33,"Grid",256,0},{0x3a,"Walls",256,0},
+                           {0x40,"Symbols",257,0},{0x3f,"Symbols",256,0}};
+        OCStyleUpdate same[]={{0,"Walls",257,1},{0x33,"Walls",257,0}};
+        assert(!oc_style_dwg(argv[3],output,length,same,2,&edited,&size));
+        assert(size==length && !memcmp(output,edited,size));
+        free(edited);edited=NULL;
+        assert(!oc_style_dwg(argv[3],output,length,b,5,&edited,&size));
+        assert(n==size && !memcmp(input,edited,n));
+        puts("Restoring R2000 layer and object properties reproduced the original bytes");
+        free(input);free(output);free(edited);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--loops")){
         size_t n,length=0,size=0;
         unsigned seed=0,next=0;

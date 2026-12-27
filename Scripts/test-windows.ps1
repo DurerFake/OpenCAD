@@ -137,6 +137,11 @@ $newFill = Join-Path .build ("assoc-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/read.exe $newFill "$newFill.revised.dwg" "$newFill.more.dwg"
 Confirm-OpenCADStep
+$styledDrawing = Join-Path .build ("styles-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --styles Fixtures/Studio.dwg $styledDrawing
+Confirm-OpenCADStep
+& .build/read.exe $styledDrawing
+Confirm-OpenCADStep
 $loopSpline = Join-Path .build ("loops-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --loops Fixtures/Studio.dwg $loopSpline
 Confirm-OpenCADStep
@@ -188,6 +193,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-fixed $layerHatch $fixedHatch
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-new-fill Fixtures/Studio.dwg $newFill
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-styles Fixtures/Studio.dwg $styledDrawing
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-loops Fixtures/Studio.dwg $loopSpline
     Confirm-OpenCADStep
