@@ -956,16 +956,17 @@ int oc_repack_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLine
 #include "DWGClone.inc"
 #include "DWGErase.inc"
 #include "DWGProperties.inc"
+#include "DWGNewLayers.inc"
 
 static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,
                   const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length,ClonePlan *clone,size_t capacity,ErasePlan *erase,
-                  const OCStyleUpdate *properties,size_t property_count){
+                  const OCStyleUpdate *properties,size_t property_count,NewLayers *new_layers){
     if(!output || !length) return 1;
     *output=NULL;
     *length=0;
     if(!path || !bytes || size<128 || size>0x3fffffff || memcmp(bytes,"AC1015",6) ||
-       (!count && !curve_count && !num && !clone && !erase && !property_count) || num>10000 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
+       (!count && !curve_count && !num && !clone && !erase && !property_count && !new_layers) || num>10000 || (num && (!added || !first)) || count>100000 || curve_count>100000 ||
        (count && (!updates || !updates[0].handle)) || (curve_count && (!curves || !curves[0].handle))) return 1;
     for(size_t i=1;i<count;i++) if(updates[i-1].handle>=updates[i].handle) return 1;
     for(size_t i=1;i<curve_count;i++) if(curves[i-1].handle>=curves[i].handle) return 1;
@@ -1043,17 +1044,18 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     if(!model || !d->num_objects || d->num_objects>1000000) goto done;
     size_t total=d->num_objects;
     if(clone && !plan_clone(clone,d,model,capacity)) goto done;
-    size_t extra=clone?clone->count:num;
+    size_t extra=clone?clone->count:new_layers?new_layers->count:num;
     records=calloc(total+extra,sizeof *records);
     index=malloc(20*(total+extra)+8);
-    if(num || property_count) layers=calloc(total,sizeof *layers);
-    if(!records || !index || ((num || property_count) && !layers)) goto done;
+    if(num || property_count || new_layers) layers=calloc(total+extra,sizeof *layers);
+    if(!records || !index || ((num || property_count || new_layers) && !layers)) goto done;
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
            (o->fixedtype==DWG_TYPE_HATCH && !hatches && !new_fills && !fresh_boundaries) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
         if(o->address<2 || o->size>=32768 || o->address>=map) goto done;
-        if((num || property_count) && o->fixedtype==DWG_TYPE_LAYER){
+        if((num || property_count || new_layers) && o->fixedtype==DWG_TYPE_LAYER){
+            if(!o->tio.object || !o->tio.object->tio.LAYER)goto done;
             const char *name=o->tio.object->tio.LAYER->name;
             if(!name || !*name || !o->handle.value || o->handle.value>UINT32_MAX) goto done;
             layers[layer_count++]=(LayerEntry){name,(unsigned)o->handle.value};
@@ -1062,6 +1064,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         records[i].handle=o->handle.value;
         records[i].offset=o->address-2;
     }
+    if(new_layers && !plan_layers(new_layers,d,layers,layer_count))goto done;
     if(num || property_count){
         qsort(layers,layer_count,sizeof *layers,compare_layer);
         for(size_t i=1;i<layer_count;i++)
@@ -1121,12 +1124,14 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             refs[j++]=(BlockRef){(unsigned)r->block_header->absolute_ref,(unsigned)i};
         }
     }
-    candidate=malloc(size+16*property_count+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+hatch_total+spline_total+320*path_count+42*vertex_total+6*ref_count+12);
+    candidate=malloc(size+(new_layers?328*extra:0)+16*property_count+(erase?20*erase->count+10:0)+(clone?clone->bytes+128:0)+48*(count+curve_count)+128*num+text_total+hatch_total+spline_total+320*path_count+42*vertex_total+6*ref_count+12);
     if(!candidate) goto done;
     if(new_fills)memset(candidate,0,size+128*num+hatch_total+12);
     memcpy(candidate,bytes,start);
     size_t header_growth=0;
     unsigned seed=0;
+    if(new_layers && (!prepare_append(candidate+addr[0],sz[0],bytes+addr[5],d,extra,&seed,&header_growth) ||
+                      records[total-1].handle>=seed))goto done;
     if(num && (!last || !model->tio.object->tio.BLOCK_HEADER->last_entity ||
        model->tio.object->tio.BLOCK_HEADER->last_entity->absolute_ref!=last->handle.value ||
        !prepare_append(candidate+addr[0],sz[0],bytes+addr[5],d,num,&seed,&header_growth) ||
@@ -1185,7 +1190,9 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         OCAddition pk={.target=o->handle.value};
         const OCAddition *shape=path_count?bsearch(&pk,paths,path_count,sizeof *paths,compare_path):NULL;
         Dwg_Object local=*o;
-        if(property_count){
+        if(new_layers && o->handle.value==new_layers->control){
+            if(!extend_layers(candidate+pos,bytes+cursor+2,&local,seed,new_layers->count))goto done;
+        }else if(property_count){
             StyleRecord key={.handle=o->handle.value};
             const StyleRecord *style=bsearch(&key,styles,property_count,sizeof *styles,compare_style);
             if(style){
@@ -1260,6 +1267,13 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         if(!added_size) goto done;
         pos+=added_size;
     }
+    if(new_layers) for(unsigned i=0;i<extra;i++){
+        records[total+i].handle=seed+i;
+        records[total+i].offset=pos;
+        size_t written=new_layer_record(candidate+pos,new_layers,i,seed+i);
+        if(!written)goto done;
+        pos+=written;
+    }
     if(clone) for(unsigned i=0;i<extra;i++){
         records[total+i].handle=seed+i;
         records[total+i].offset=pos;
@@ -1306,18 +1320,25 @@ done:
 int oc_append_dwg(const char *path,const uint8_t *bytes,size_t size,const OCLineUpdate *updates,
                   size_t count,const OCCurveUpdate *curves,size_t curve_count,
                   const OCAddition *added,size_t num,unsigned *first,uint8_t **output,size_t *length){
-    return repack(path,bytes,size,updates,count,curves,curve_count,added,num,first,output,length,NULL,0,NULL,NULL,0);
+    return repack(path,bytes,size,updates,count,curves,curve_count,added,num,first,output,length,NULL,0,NULL,NULL,0,NULL);
+}
+int oc_create_layers_dwg(const char *path,const uint8_t *bytes,size_t size,
+                         const OCStyleUpdate *items,size_t count,uint8_t **output,size_t *length){
+    if(!items || !count || count>4096)return 1;
+    unsigned first=0;
+    NewLayers plan={.items=items,.count=(unsigned)count};
+    return repack(path,bytes,size,NULL,0,NULL,0,NULL,0,&first,output,length,NULL,0,NULL,NULL,0,&plan);
 }
 int oc_style_dwg(const char *path,const uint8_t *bytes,size_t size,
                  const OCStyleUpdate *items,size_t count,uint8_t **output,size_t *length){
     if(!items || !count || count>10000)return 1;
-    return repack(path,bytes,size,NULL,0,NULL,0,NULL,0,NULL,output,length,NULL,0,NULL,items,count);
+    return repack(path,bytes,size,NULL,0,NULL,0,NULL,0,NULL,output,length,NULL,0,NULL,items,count,NULL);
 }
 int oc_erase_dwg(const char *path,const uint8_t *bytes,size_t size,
                  const OCRemoval *items,size_t count,uint8_t **output,size_t *length){
     if(!items || !count || count>10000) return 1;
     ErasePlan plan={.items=items,.count=count};
-    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,NULL,output,length,NULL,0,&plan,NULL,0);
+    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,NULL,output,length,NULL,0,&plan,NULL,0,NULL);
     free(plan.allowed);
     return status;
 }
@@ -1326,7 +1347,7 @@ int oc_clone_dwg(const char *path,const uint8_t *bytes,size_t size,unsigned refe
                  unsigned *first,uint8_t **output,size_t *length){
     if(!reference || !definition || !parts || !used || !first || !capacity || capacity>10000) return 1;
     ClonePlan c={.reference=reference,.definition=definition,.parts=parts};
-    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,first,output,length,&c,capacity,NULL,NULL,0);
+    int status=repack(path,bytes,size,NULL,0,NULL,0,NULL,0,first,output,length,&c,capacity,NULL,NULL,0,NULL);
     *used=status?0:c.count-3;
     free(c.objects);
     return status;

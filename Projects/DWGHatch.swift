@@ -103,8 +103,8 @@ final class DWGHatchBatch {
             let expected = index == 256 ? drawing.layerInfo[hatch.layer]?.rgb : oc_aci_rgb(UInt32(index))
             guard hatch.block == nil, hatch.original == nil, hatch.layer == boundary.layer,
                   expected == hatch.firstRGB, hatch.firstRGB == hatch.lastRGB,
-                  hatch.followsLayer == (index == 256), !hatch.layer.utf8.contains(0),
-                  let name = strdup(hatch.layer) else { throw invalid }
+                  hatch.followsLayer == (index == 256) else { throw invalid }
+            let name = try DWGProperties.layerName(hatch.layer,in:data)
             names.append(name)
             let ids = ([key]+spec.holes).map { handles[$0] ?? $0 }
             guard ids.allSatisfy({ $0 > 0 && $0 <= UInt64(UInt32.max) && used.insert($0).inserted }),

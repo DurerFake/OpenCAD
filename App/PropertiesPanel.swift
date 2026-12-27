@@ -90,7 +90,7 @@ struct PropertiesPanel: View {
                         Label("随图层更新",systemImage:"circle.fill").foregroundStyle(LayerInfo.color(drawing.layerInfo[layer]?.rgb ?? 0xffffff))
                     }
                 } footer: {
-                    Text(dwg ? "部分 R2000 DWG 可导出已有图层的颜色与锁定状态，以及对象换层和颜色。新建图层或无法匹配 ACI 的颜色仅保存在本机。" : "自动保存到本机，可撤销。部分 2007 及以后的文本 DXF 可导出属性。")
+                    Text(dwg ? "部分 R2000 DWG 支持新建图层、改色、锁定和对象换层。无法匹配 ACI 的颜色仅保存在本机。" : "自动保存到本机，可撤销。部分 2007 及以后的文本 DXF 可导出属性。")
                 }
             }.navigationTitle(line == nil ? "图层管理" : "对象属性")
             .navigationBarTitleDisplayMode(.inline)

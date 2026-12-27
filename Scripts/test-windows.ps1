@@ -137,6 +137,11 @@ $newFill = Join-Path .build ("assoc-" + [Guid]::NewGuid().ToString() + ".dwg")
 Confirm-OpenCADStep
 & .build/read.exe $newFill "$newFill.revised.dwg" "$newFill.more.dwg"
 Confirm-OpenCADStep
+$layerDrawing = Join-Path .build ("new-layers-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --layers Fixtures/Studio.dwg $layerDrawing
+Confirm-OpenCADStep
+& .build/read.exe "$layerDrawing.final.dwg"
+Confirm-OpenCADStep
 $styledDrawing = Join-Path .build ("styles-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --styles Fixtures/Studio.dwg $styledDrawing
 Confirm-OpenCADStep
@@ -193,6 +198,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-fixed $layerHatch $fixedHatch
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-new-fill Fixtures/Studio.dwg $newFill
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-layers Fixtures/Studio.dwg "$layerDrawing.final.dwg"
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-styles Fixtures/Studio.dwg $styledDrawing
     Confirm-OpenCADStep

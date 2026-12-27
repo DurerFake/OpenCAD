@@ -56,12 +56,73 @@ final class DWGPropertyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf:item.url),original)
     }
 
+    func testCreateLayersThenMoveAddAndReopen() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let (item,base) = try await Library.shared.importFile(url)
+        let original = try Data(contentsOf:item.url)
+        let layer = "校核-01"
+        let changes = [
+            Edit(properties:PropertyChange(layer:layer,rgb:0xff0000,create:true)),
+            Edit(properties:PropertyChange(layer:"Empty",rgb:0x00ffff,locked:true,create:true)),
+            Edit(properties:PropertyChange(object:0x33,layer:layer)),
+            Edit(create:try Primitive("LINE 110,10 120,20",layer:layer)),
+            Edit(create:try Primitive("CIRCLE 135,10 4",layer:layer)),
+            Edit(properties:PropertyChange(layer:layer,rgb:0x00ff00,locked:true,aci:3))
+        ]
+        _ = try await Library.shared.save(History(done:changes),item:item,source:base)
+        let scene = try await Library.shared.open(item)
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let (copy,check) = try await Library.shared.importFile(temp)
+        XCTAssertEqual(check.layerInfo,scene.layerInfo)
+        XCTAssertEqual(check.layerInfo[layer]?.rgb,0x00ff00)
+        XCTAssertFalse(check.editable(layer))
+        XCTAssertFalse(check.editable("Empty"))
+        XCTAssertFalse(check.lines.contains { $0.layer == "Empty" })
+        XCTAssertEqual(Set(check.lines.filter { $0.layer == layer }.map { $0.id }).count,3)
+        XCTAssertEqual(check.lines.first { $0.id == 0x33 }?.layer,layer)
+        let more = [
+            Edit(properties:PropertyChange(layer:layer,rgb:0x0000ff,locked:false)),
+            Edit(properties:PropertyChange(layer:"阶段二",rgb:0xffff00,create:true)),
+            Edit(properties:PropertyChange(object:0x33,layer:"阶段二",rgb:0xff0000))
+        ]
+        let revised = try check.replay(History(done:more))
+        let second = try await Library.shared.export(copy,scene:revised,target:"dwg")
+        try second.bytes.write(to:temp)
+        let read = try Drawing.load(temp)
+        XCTAssertEqual(read.layerInfo,revised.layerInfo)
+        XCTAssertTrue(read.editable(layer))
+        XCTAssertEqual(read.lines.first { $0.id == 0x33 }?.layer,"阶段二")
+        XCTAssertEqual(try Data(contentsOf:item.url),original)
+        XCTAssertEqual(try Data(contentsOf:copy.url),output.bytes)
+        XCTAssertThrowsError(try read.replay(History(done:[Edit(properties:PropertyChange(layer:"empty",rgb:0xffffff,create:true))])))
+    }
+
+    func testEmptyLayerOnly() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
+        let (item,base) = try await Library.shared.importFile(url)
+        let change = Edit(properties:PropertyChange(layer:"Reserve",rgb:0xff0000,create:true))
+        let scene = try base.replay(History(done:[change]))
+        let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try output.bytes.write(to:temp)
+        let read = try Drawing.load(temp)
+        XCTAssertEqual(read.layerInfo["Reserve"]?.rgb,0xff0000)
+        XCTAssertEqual(read.lines.map { $0.id },base.lines.map { $0.id })
+        XCTAssertEqual(read.lines.map { $0.a },base.lines.map { $0.a })
+        XCTAssertEqual(read.lines.map { $0.b },base.lines.map { $0.b })
+        XCTAssertEqual(read.layers.count,base.layers.count+1)
+    }
+
     func testUnsafePropertyExportKeepsLocalState() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let (item,base) = try await Library.shared.importFile(url)
         for change in [PropertyChange(layer:"Walls",rgb:0x123456),
                        PropertyChange(object:0x33,layer:"Grid",rgb:0x123456),
-                       PropertyChange(layer:"Local",rgb:0xff0000,create:true)] {
+                       PropertyChange(layer:"Local",rgb:0x345678,create:true)] {
             _ = try await Library.shared.save(History(done:[Edit(properties:change)]),item:item,source:base)
             let scene = try await Library.shared.open(item)
             do {

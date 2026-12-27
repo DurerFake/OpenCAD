@@ -504,8 +504,8 @@ extension Library {
             }
             entries.sort { $0.target < $1.target }
             for line in additions {
-                guard line.rgb == nil || scene.supportsProperties(line), !line.layer.utf8.contains(0),
-                      let name = strdup(line.layer) else { throw unsupported }
+                guard line.rgb == nil || scene.supportsProperties(line) else { throw unsupported }
+                let name = try DWGProperties.layerName(line.layer,in:original)
                 names.append(name)
                 var entry = OCAddition()
                 if let index = line.block {
@@ -537,9 +537,15 @@ extension Library {
                 entries.append(entry)
             }
             var first: UInt32 = 0
-            let shared = changed.isEmpty && curves.isEmpty && entries.isEmpty ? original :
-                try DWGLinePatch.apply(original,source:project.url,changed:changed,curves:updates,
-                                              additions:entries,first:&first)
+            let hasNewLayers = properties.contains { $0.create }
+            let prepared = try DWGProperties.patch(original,scene:scene,changes:properties,handles:[:],
+                                                   additions:[],creating:true)
+            let source = hasNewLayers ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg") : project.url
+            defer { if hasNewLayers { try? FileManager.default.removeItem(at:source) } }
+            if hasNewLayers { try prepared.write(to:source,options:.atomic) }
+            let shared = changed.isEmpty && curves.isEmpty && entries.isEmpty ? prepared :
+                try DWGLinePatch.apply(prepared,source:source,changed:changed,curves:updates,
+                                       additions:entries,first:&first)
             for (index,line) in additions.enumerated() {
                 handles[line.id] = UInt64(first) + UInt64(index)
             }

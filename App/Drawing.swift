@@ -114,15 +114,32 @@ final class Drawing {
     var windows = [PaperWindow]()
     var layoutID: UInt64 = 0
 
+    private var legacyLayerPage: Int?
+    private func layerName(_ raw: UnsafePointer<CChar>) -> String {
+        guard let page = legacyLayerPage else { return String(validatingUTF8:raw) ?? "未知图层" }
+        if let name = String(validatingUTF8:raw), name.utf8.allSatisfy({ $0 < 128 }) {
+            return CADText.expand(name)
+        }
+        return CADText.decode(Data(bytes:raw,count:strlen(raw)),page:page) ?? "未知图层"
+    }
+
     static func load(_ url: URL,layout: UInt64 = 0) throws -> Drawing {
         let d = Drawing()
         let ptr = Unmanaged.passUnretained(d).toOpaque()
         let dx = url.pathExtension.lowercased().hasPrefix("dxf")
+        if !dx {
+            let file = try FileHandle(forReadingFrom:url)
+            defer { try? file.close() }
+            if let header = try file.read(upToCount:21), header.count == 21,
+               header.starts(with:Data("AC1015".utf8)) {
+                d.legacyLayerPage = Int(header[19])+256*Int(header[20])
+            }
+        }
         d.layoutID = layout
         d.warning = oc_read_space(url.path, dx ? 1 : 0, ptr, { raw, id, type, layer, p, q in
             guard let raw, let type, let layer else { return }
             let result = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
-            let name = String(validatingUTF8: layer) ?? "未知图层"
+            let name = result.layerName(layer)
             let kind = String(cString: type)
             let curve = result.pendingConic
             result.pendingConic = nil
@@ -135,7 +152,7 @@ final class Drawing {
         }, { raw, id, layer, bytes, wide, origin, height, angle, attachment, attributeTag, codepage, independentText, boxWidth, frame in
             guard let raw, let bytes, let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
-            let name = String(validatingUTF8:layer) ?? "未知图层"
+            let name = d.layerName(layer)
             func decode(_ p: UnsafeRawPointer) -> String? {
                 if wide != 0 { return CADText.expand(String(decodingCString:p.assumingMemoryBound(to:UInt16.self),as:UTF16.self)) }
                 let count = strlen(p.assumingMemoryBound(to:CChar.self))
@@ -159,7 +176,7 @@ final class Drawing {
                 scene.omissions["无效面片",default:0] += 1
                 return
             }
-            scene.faces.append(Face(layer:String(validatingUTF8:layer) ?? "未知图层",
+            scene.faces.append(Face(layer:scene.layerName(layer),
                                     a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),c:.init(c.x,c.y,c.z),block:scene.activeBlock,rgb:scene.activeRGB,
                                     triangleIndex:index,triangleCount:count))
         }, { raw,enter,ref,definition,origin,x,y in
@@ -178,7 +195,7 @@ final class Drawing {
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
             guard !d.ambiguousPolylines.contains(id) else { return }
             if index == 0 && d.polylines[id] == nil {
-                d.polylines[id] = Polyline(id:id,layer:String(validatingUTF8:layer) ?? "未知图层",z:p.z,closed:closed != 0,rgb:d.activeRGB)
+                d.polylines[id] = Polyline(id:id,layer:d.layerName(layer),z:p.z,closed:closed != 0,rgb:d.activeRGB)
             }
             guard d.polylines[id]?.vertices.count == Int(index), index < 100000,
                   p.x.isFinite, p.y.isFinite, p.z.isFinite, k.isFinite, start.isFinite, end.isFinite else {
@@ -191,13 +208,13 @@ final class Drawing {
         }, { raw,id,layer,value in
             guard let raw, let layer, let value else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
-            let name = String(validatingUTF8:layer) ?? "未知图层"
+            let name = d.layerName(layer)
             do { try d.loadHatch(value.pointee,id:id,layer:name,rgb:d.activeRGB,block:d.activeBlock) }
             catch { d.omissions[name+" · HATCH",default:0] += 1 }
         }, { raw,layer,layerRGB,rgb,flags in
             guard let raw,let layer else { return }
             let d = Unmanaged<Drawing>.fromOpaque(raw).takeUnretainedValue()
-            let name = String(validatingUTF8:layer) ?? "未知图层"
+            let name = d.layerName(layer)
             d.activeLayer = name
             d.activeRGB = flags&16 == 0 ? rgb : nil
             d.layerInfo[name] = LayerInfo(rgb:layerRGB,off:flags&1 != 0,frozen:flags&2 != 0,locked:flags&4 != 0)
@@ -244,7 +261,7 @@ final class Drawing {
                 let p = pts[i]
                 return SIMD3(p.x,p.y,p.z)
             }
-            let curve = CADSpline(id:id,layer:String(validatingUTF8:layer) ?? "未知图层",
+            let curve = CADSpline(id:id,layer:scene.layerName(layer),
                                   degree:degree,controls:controls,
                                   knots:Array(UnsafeBufferPointer(start:knots,count:n+degree+1)),
                                   weights:native.weights.map { Array(UnsafeBufferPointer(start:$0,count:n)) },

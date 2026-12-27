@@ -111,6 +111,32 @@ if (args.Length == 3 && args[0] == "--verify-new-fill")
     Console.WriteLine("ACadSharp verified two new associative DWG fills, revised boundaries and a third fill");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-layers")
+{
+    var original = DwgReader.Read(args[1]);
+    var copy = DwgReader.Read(args[2]);
+    var layers = copy.Layers.ToDictionary(layer => layer.Name);
+    if (layers.Count != 258 || !copy.Entities.Take(original.Entities.Count()).Select(e => e.Handle)
+            .SequenceEqual(original.Entities.Select(e => e.Handle)))
+        throw new InvalidDataException("Layer table or original handles changed");
+    foreach (var old in original.Layers)
+    {
+        var layer = layers[old.Name];
+        if (old.Handle != layer.Handle || old.Color.Index != layer.Color.Index || old.Flags != layer.Flags)
+            throw new InvalidDataException("Original layer changed");
+    }
+    for (int i=0; i<252; i++)
+    {
+        var layer = layers[$"Review-{i:000}"];
+        if (layer.Color.Index != i+1 || ((int)layer.Flags & 4) != 4*(i%2))
+            throw new InvalidDataException("New layer attributes lost");
+    }
+    var lines = copy.Entities.OfType<Line>().Where(e => e.Layer.Name == "Review-250").ToArray();
+    if (lines.Length != 2 || lines[0].Handle != 0x33 || lines[1].StartPoint.X != 2 || lines[1].EndPoint.Y != 7)
+        throw new InvalidDataException("Lost reference to new layer");
+    Console.WriteLine("ACadSharp verified 258 layers, original handles and two lines on Review-250");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-styles")
 {
     var original = DwgReader.Read(args[1]);

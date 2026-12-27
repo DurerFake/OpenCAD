@@ -35,6 +35,62 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--layers")){
+        size_t n,length=0,size=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL,*edited=NULL;
+        OCStyleUpdate a[252]={0};
+        char names[252][32];
+        for(int i=0;i<252;i++){
+            snprintf(names[i],32,"Review-%03d",i);
+            a[i]=(OCStyleUpdate){0,names[i],1+i%255,i%2};
+        }
+        OCStyleUpdate bad[]={{0,"walls",1,0},{0,"",1,0},{0,"X",256,0},{1,"ABC",7,0}};
+        for(size_t i=0;i<4;i++)assert(oc_create_layers_dwg(argv[2],input,n,bad+i,1,&output,&length));
+        OCStyleUpdate dup[]={{0,"New",1,0},{0,"NEW",7,1}};
+        assert(oc_create_layers_dwg(argv[2],input,n,dup,2,&output,&length));
+        assert(!oc_create_layers_dwg(argv[2],input,n,a,251,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        assert(!oc_create_layers_dwg(argv[3],output,length,a+251,1,&edited,&size));
+        char temp[1024];
+        assert(strlen(argv[3])<990);
+        snprintf(temp,sizeof temp,"%s.next.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(edited,1,size,f)==size && !fclose(f));
+        free(output);
+        OCStyleUpdate move={0x33,names[250],256,0};
+        assert(!oc_style_dwg(temp,edited,size,&move,1,&output,&length));
+        snprintf(temp,sizeof temp,"%s.styled.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        free(edited);
+        OCAddition line={.kind=0,.layer=names[250],.a={2,3,0},.b={8,7,0}};
+        unsigned first=0;
+        assert(!oc_append_dwg(temp,output,length,NULL,0,NULL,0,&line,1,&first,&edited,&size));
+        snprintf(temp,sizeof temp,"%s.final.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(edited,1,size,f)==size && !fclose(f));
+        Dwg_Data d={0};
+        assert(!dwg_read_file(temp,&d));
+        Dwg_Object *control=dwg_resolve_handle(&d,1);
+        Dwg_Object_LAYER_CONTROL *tab=control->tio.object->tio.LAYER_CONTROL;
+        assert(tab->num_entries==258);
+        for(unsigned i=0;i<252;i++){
+            Dwg_Object *obj=dwg_resolve_handle(&d,tab->entries[i+6]->absolute_ref);
+            assert(obj && obj->fixedtype==DWG_TYPE_LAYER);
+            Dwg_Object_LAYER *l=obj->tio.object->tio.LAYER;
+            assert(!strcmp(l->name,names[i]) && l->locked==i%2 && l->color.index==i+1);
+            assert(l->plotflag && !l->off && !l->frozen && l->linewt==31);
+        }
+        for(unsigned i=0;i<2;i++){
+            Dwg_Object *obj=dwg_resolve_handle(&d,i?first:0x33);
+            assert(obj && obj->fixedtype==DWG_TYPE_LINE);
+            assert(obj->tio.entity->layer->absolute_ref==tab->entries[256]->absolute_ref);
+        }
+        puts("Verified two layer table extensions across 255 entries, handle widening, move and append");
+        dwg_free(&d);free(input);free(output);free(edited);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--styles")){
         size_t n,length=0,size=0;
         uint8_t *input=load(argv[2],&n),*output=NULL,*edited=NULL;

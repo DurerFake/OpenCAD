@@ -59,6 +59,8 @@ typedef struct {
     const char *layer;
     unsigned color,locked; // 1..255 ACI, 256 BYLAYER for model entities, 257 preserves existing color.
 } OCStyleUpdate;
+int oc_create_layers_dwg(const char *path,const uint8_t *bytes,size_t size,
+                         const OCStyleUpdate *items,size_t count,uint8_t **output,size_t *length);
 int oc_style_dwg(const char *path,const uint8_t *bytes,size_t size,
                  const OCStyleUpdate *items,size_t count,uint8_t **output,size_t *length);
 int oc_erase_dwg(const char *path,const uint8_t *bytes,size_t size,
