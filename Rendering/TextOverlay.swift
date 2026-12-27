@@ -87,7 +87,7 @@ struct TextOverlay: View {
                         if let layout = line.paragraph {
                             for row in layout.rows {
                                 cg.saveGState()
-                                cg.translateBy(x:0,y:CGFloat(layout.height-row.baseline))
+                                cg.translateBy(x:CGFloat(row.left),y:CGFloat(layout.height-row.baseline))
                                 let cap = CGFloat(row.cap)
                                 cg.scaleBy(x:1/cap,y:1/cap)
                                 cg.textMatrix = .identity

@@ -115,7 +115,9 @@ static void font_info(OCTextFrame *frame,Dwg_Object *object,Dwg_Object_Ref *ref)
     frame->styleName=data->name;
     frame->fontFile=data->font_file;
     frame->bigFont=data->bigfont_file;
-    frame->vertical=data->is_vertical;
+    // LibreDWG 0.15 swaps the shape and vertical bits on DXF input.
+    // Group 70 itself is intact. DWG stores these as separate fields.
+    frame->vertical=(object->parent->opts&DWG_OPTS_INDXF) ? !!(data->flag&4) : data->is_vertical;
 }
 static int single_text(Sink *s,const void *text,OCPoint p,OCPoint q,double height,double angle,
                        unsigned h,unsigned v,double width,double oblique,unsigned flags,int type,Dwg_Object *o,Dwg_Object_Ref *style){

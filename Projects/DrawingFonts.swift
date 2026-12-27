@@ -5,6 +5,7 @@ struct DrawingFont: Identifiable, Equatable {
     let name, file, big: String
     let vertical: Bool
     var strokes: StrokeRun?
+    var columns: MTextLayout?
 
     // Local font choices are display-only. Verify the drawing's original
     // style identity and file references separately from the rendered path.
@@ -32,6 +33,7 @@ struct FontUsage: Identifiable {
     var total = 0
     var drawn = 0
     var multiline = 0
+    var vertical = 0
     var mixed = 0
     var formatted = 0
     var strokeRows = 0
@@ -49,24 +51,28 @@ extension Drawing {
         var paragraphBudget = 2_000_000
         var rowsLeft = 100_000
         for i in labels.indices {
-            if var info = labels[i].mtext {
-                info.layout = nil
+            let flow = labels[i].mtext?.flow ?? 0
+            let vertical = flow == 3 || ((flow == 0 || flow == 5) && labels[i].font?.vertical == true)
+            if labels[i].mtext != nil || vertical {
+                var layout: MTextLayout?
                 if paragraphBudget > 0 && rowsLeft > 0 {
-                    let font = labels[i].font.flatMap { fonts[$0.id] }
-                    info.layout = MTextLayout(labels[i],font:budget > 0 && misses < 512 ? font : nil)
+                    let font = budget > 0 && misses < 512 ? labels[i].font.flatMap { fonts[$0.id] } : nil
+                    layout = vertical ? MTextLayout(vertical:labels[i],font:font) : MTextLayout(labels[i],font:font)
                     paragraphBudget -= labels[i].text.utf8.count
-                    rowsLeft -= info.layout?.rows.count ?? 0
+                    rowsLeft -= layout?.rows.count ?? 0
                 }
-                labels[i].mtext = info
+                if labels[i].mtext != nil { labels[i].mtext?.layout = layout }
+                else { labels[i].font?.columns = layout }
             }
             guard var style = labels[i].font else { continue }
             style.strokes = nil
             let id = style.id
             var usage = result[id] ?? FontUsage(style:style)
             usage.total += 1
-            if labels[i].mtextWidth != nil {
-                usage.multiline += 1
-                if let layout = labels[i].mtext?.layout {
+            if labels[i].mtextWidth != nil || vertical {
+                if vertical { usage.vertical += 1 }
+                else { usage.multiline += 1 }
+                if let layout = labels[i].mtext?.layout ?? style.columns {
                     if layout.formatted { usage.formatted += 1 }
                     usage.strokeRows += layout.strokeCount
                     usage.systemRows += layout.fallbackCount
@@ -80,7 +86,7 @@ extension Drawing {
                     }
                     if layout.strokeCount > 0 { budget -= layout.cost }
                 } else { usage.limited += 1 }
-            } else if !style.vertical, let font = fonts[id] {
+            } else if let font = fonts[id] {
                 if budget <= 0 || misses >= 512 {
                     usage.limited += 1
                 } else if let run = font.run(labels[i].text) {
@@ -148,7 +154,7 @@ extension Library {
 
     func setFont(_ item: Project,style id: UInt64,url: URL?,bigPage: Int? = nil) throws -> Drawing {
         let drawing = try open(item)
-        guard let row = drawing.fontReport.first(where:{ $0.id == id }) else {
+        guard drawing.fontReport.contains(where:{ $0.id == id }) else {
             throw CADFailure(reason:"找不到对应的文字样式。")
         }
         let dest = fontURL(item,id,big:bigPage != nil)
@@ -184,7 +190,7 @@ extension Library {
                 }
                 return false
             }
-            guard !row.style.vertical, useful else {
+            guard useful else {
                 throw CADFailure(reason:"字体未匹配此样式的可绘制字符。请检查字体和编码，原设置已保留。")
             }
             drawing.applyFonts(fonts)

@@ -57,6 +57,11 @@ struct MTextRuns {
         }
     }
 
+    init(literal: String) {
+        formatted = false
+        value = NSAttributedString(string:literal,attributes:Format().attributes)
+    }
+
     init(_ source: String,height: Double) {
         let initial = Format()
         let literal = NSAttributedString(string:source,attributes:initial.attributes)

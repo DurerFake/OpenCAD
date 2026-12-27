@@ -254,6 +254,12 @@ for name in ("circle-links", "circle-resized", "circle-new"):
         assert doc.entitydb["33"].dxf.center.x == (67 if resized else 65)
         assert doc.entitydb["33"].dxf.radius == (8 if resized else 9)
         assert doc.entitydb["34"][0][0] == (48 if resized else 49)
+doc, _ = read("vertical", 0)
+assert doc.styles.get("Column").dxf.flags & 4 and not doc.styles.get("Row").dxf.flags & 4
+assert [t.dxf.text for t in doc.modelspace().query("TEXT")] == ["工程中心", "中心", "CAD"]
+vertical = list(doc.modelspace().query("MTEXT"))[0]
+assert vertical.dxf.flow_direction == 3 and vertical.dxf.attachment_point == 3
+assert vertical.text == r"工程A\P中心"
 doc, _ = read("mixed-han", 0)
 style = doc.styles.get("OpenStroke")
 assert style.dxf.font == "OpenStroke.shx" and style.dxf.bigfont == "OpenHan.shx"

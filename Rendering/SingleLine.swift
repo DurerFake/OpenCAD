@@ -85,7 +85,7 @@ struct SingleLine {
 
     init?(_ label: CADLabel) {
         guard let frame = label.frame else { return nil }
-        paragraph = label.mtext?.layout
+        paragraph = label.mtext?.layout ?? label.font?.columns
         if label.mtextWidth != nil && paragraph == nil { return nil }
         strokes = label.font?.strokes
         let width, ascent, descent, cap: Double
@@ -117,7 +117,9 @@ struct SingleLine {
         up = y * (ascent+descent)
         let anchor = label.attachment-1
         let horizontal = Double(anchor % 3)/2
-        let vertical = frame.baseline ? 0 : descent-(ascent+descent)*(1-Double(anchor/3)/2)
+        // A vertical TEXT insertion point sits on the first glyph's baseline.
+        let base = paragraph?.firstBaseline.map { $0-ascent } ?? 0
+        let vertical = frame.baseline ? base : descent-(ascent+descent)*(1-Double(anchor/3)/2)
         origin = label.position - along*horizontal + y*vertical
         bottom = origin - y*descent
         guard (bottom.x+bottom.y+along.x+along.y+up.x+up.y).isFinite else { return nil }

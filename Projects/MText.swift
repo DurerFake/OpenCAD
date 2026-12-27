@@ -63,7 +63,7 @@ extension CADLabel {
     // Estimate the occupied rectangle in units of character height. System
     // fonts approximate drawing fonts, so keep some space for line leading.
     var textSpan: SIMD2<Double> {
-        if let layout = mtext?.layout { return .init(layout.width,layout.height) }
+        if let layout = mtext?.layout ?? font?.columns { return .init(layout.width,layout.height) }
         guard let width = mtextWidth, height > 0 else {
             return .init(Double(max(1,text.count))*0.7,1)
         }

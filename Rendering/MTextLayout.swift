@@ -26,6 +26,7 @@ struct MTextRow {
     let strokes: StrokeRun?
     let width, cap, above, below: Double
     var baseline = 0.0
+    var left = 0.0
 
     init(_ text: String,draw: CTLine?,strokes: StrokeRun? = nil) {
         self.text = text
@@ -62,6 +63,70 @@ struct MTextLayout {
     let example: String?
     let formatted: Bool
 
+    // Use upright glyphs. A paragraph break starts the next column on
+    // the left. Retain the horizontal reference width for attachment.
+    init?(vertical label: CADLabel,font: SHXFont?) {
+        guard let frame = label.frame, label.height > 0,
+              label.text.utf8.count <= 16384, (1...9).contains(label.attachment) else { return nil }
+        let unit = hypot(frame.across.x,frame.across.y)
+        let box = (label.mtextWidth ?? 0)/unit
+        guard unit > 0, box.isFinite, box >= 0 else { return nil }
+        let runs = label.mtext == nil ? MTextRuns(literal:label.text) : MTextRuns(label.text,height:label.height)
+        plain = runs.value.string
+        formatted = runs.formatted
+        let spacing = label.mtext?.spacing ?? 1
+        let step = ((0.25...4).contains(spacing) ? spacing : 1)*5/3
+        var glyphs = [MTextRow]()
+        var offset = 0, work = 0, columns = 1
+        var down = 0.0, deepest = 1.0, widest = 1.0
+        var miss: String?
+        for character in plain {
+            let text = String(character)
+            let length = text.utf16.count
+            defer { offset += length }
+            if character.isNewline {
+                columns += 1
+                guard columns <= 512 else { return nil }
+                down = 0
+                continue
+            }
+            guard glyphs.count < 4096 else { return nil }
+            var glyph: MTextRow
+            if !formatted, let path = font?.run(text) {
+                work += path.cost
+                guard work <= 100000 else { return nil }
+                glyph = MTextRow(text,draw:nil,strokes:path)
+            } else {
+                if !formatted && font != nil && miss == nil { miss = text }
+                let range = NSRange(location:offset,length:length)
+                let part = runs.value.attributedSubstring(from:range)
+                glyph = MTextRow(text,draw:CTLineCreateWithAttributedString(part))
+            }
+            glyph.left = Double(columns-1) // Column index until the pitch is known.
+            glyph.baseline = down+glyph.above
+            deepest = max(deepest,glyph.baseline+glyph.below)
+            down = glyph.baseline+glyph.below+0.1
+            widest = max(widest,glyph.width)
+            glyphs.append(glyph)
+        }
+        guard let first = glyphs.first else { return nil }
+        let pitch = label.mtext?.style == 2 ? step : max(step,widest)
+        width = max(box,widest+Double(columns-1)*pitch)
+        height = deepest
+        for i in glyphs.indices {
+            let glyph = glyphs[i]
+            glyphs[i].left = width-glyph.left*pitch-(widest+glyph.width)/2
+        }
+        firstBaseline = first.baseline
+        rows = glyphs
+        strokeCount = glyphs.filter { $0.strokes != nil }.count
+        fallbackCount = glyphs.count-strokeCount
+        cost = work+plain.utf8.count+glyphs.count
+        example = miss
+    }
+
+    var firstBaseline: Double?
+
     init?(_ label: CADLabel, font: SHXFont?) {
         guard let info = label.mtext, let box = label.mtextWidth,
               let frame = label.frame, (1...9).contains(label.attachment),
@@ -80,7 +145,7 @@ struct MTextLayout {
         var offset = 0
         var firstMiss: String?
         var work = 0
-        let canStroke = !formatted && info.flow != 3 && label.font?.vertical != true
+        let canStroke = !formatted
         for paragraph in plain.components(separatedBy:"\n") {
             let count = (paragraph as NSString).length
             defer { offset += count+1 }
