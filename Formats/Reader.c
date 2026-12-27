@@ -181,6 +181,11 @@ uint32_t oc_aci_rgb(unsigned index) {
     return index && index<=255 ? dwg_rgb_palette_index((unsigned short)index) : 0;
 }
 
+// LibreDWG 0.15 reports explicit DXF group 62 = 256 as black truecolor
+// without the group 420 flag. An actual RGB black has that flag set.
+static int explicit_hatch_bylayer(const Dwg_Color *c) {
+    return c->index==256 && c->rgb==0xc2000000u && !(c->flag&0x80);
+}
 static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
     if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
        !p->num_paths || p->num_paths>512 || p->num_deflines>128 ||
@@ -212,7 +217,7 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
     }
     s->remaining-=total;
     value.colorIndex=aci<=256?aci:0;
-    if(aci && p->is_associative && drawing){
+    if((aci || s->dxf) && p->is_associative && drawing){
         value.verifiedReactors=1;
         for(unsigned i=0;i<p->num_paths;i++){
             Dwg_HATCH_Path *path=p->paths+i;
@@ -385,9 +390,16 @@ static void geometry(Sink *s, Dwg_Object *o) {
         if(before==s->objects) break;
         return;
     }
-    case DWG_TYPE_HATCH:
-        if(hatch(s,e->tio.HATCH,!s->dxf && o->parent->header.version==R_2000 ? e->color.index : 0,o->parent)) return;
+    case DWG_TYPE_HATCH: {
+        unsigned aci=0,method=e->color.rgb>>24;
+        if(!s->dxf && o->parent->header.version==R_2000) aci=e->color.index;
+        if(s->dxf && e->tio.HATCH && !e->tio.HATCH->is_gradient_fill &&
+           method!=0xc1 && method!=0xc2 && !(method==0 && (e->color.flag&0x80)))
+            aci=method==0xc0 ? 256 : e->color.index;
+        if(s->dxf && e->tio.HATCH && !e->tio.HATCH->is_gradient_fill && explicit_hatch_bylayer(&e->color)) aci=256;
+        if(hatch(s,e->tio.HATCH,aci,o->parent)) return;
         break;
+    }
     case DWG_TYPE_INSERT: {
         Dwg_Entity_INSERT *p=e->tio.INSERT;
         if(!p || !PLANAR(p) || !p->block_header || s->depth>=24) break;
@@ -826,6 +838,10 @@ static void traverse(Sink *sink,Dwg_Object *model,const char *inherited) {
             unsigned method=e->color.rgb>>24;
             int by_layer=abs((int)e->color.index)>=256 && method!=0xc1 &&
                 method!=0xc2 && !(method==0 && (e->color.flag&0x80));
+            if(s.dxf && o->fixedtype==DWG_TYPE_HATCH && explicit_hatch_bylayer(&e->color)){
+                s.rgb=s.layer_rgb;
+                by_layer=1;
+            }
             if(s.style) s.style(s.context,s.layer,s.layer_rgb,s.rgb,s.flags|(e->invisible?8:0)|(by_layer?16:0));
             if(!e->invisible) geometry(&s,o);
             else if(o->fixedtype==DWG_TYPE_VIEWPORT && !s.depth) s.viewport_number++;

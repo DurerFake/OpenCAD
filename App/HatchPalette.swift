@@ -35,7 +35,7 @@ struct HatchPalette: View {
             }
         }
         .padding(.horizontal)
-        .navigationTitle("DWG 索引色")
+        .navigationTitle("ACI 索引色")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

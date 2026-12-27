@@ -1224,6 +1224,55 @@ final class OfflineTests: XCTestCase {
         XCTAssertTrue(output.contains("470\r\nLINEAR\r\n  0\r\nHATCH"))
     }
 
+    func testExplicitByLayerAndBlackHatch() throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dxf"))
+        let raw = try String(contentsOf:url,encoding:.utf8).replacingOccurrences(of:"\r\n",with:"\n")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        for byLayer in [true,false] {
+            let codes = byLayer ? " 62\n256" : " 62\n256\n420\n0"
+            let value = raw.replacingOccurrences(of:" 62\n4\n420\n1418636",with:codes)
+            XCTAssertNotEqual(raw,value)
+            try Data(value.utf8).write(to:temp)
+            let d = try Drawing.load(temp)
+            let fill = try XCTUnwrap(d.hatches.first)
+            XCTAssertEqual(fill.followsLayer,byLayer)
+            XCTAssertEqual(fill.original?.spec.colorIndex,byLayer ? 256 : nil)
+            let rgb = try XCTUnwrap(d.layerInfo[fill.layer]?.rgb)
+            XCTAssertEqual(fill.firstRGB,byLayer ? rgb : 0)
+        }
+    }
+
+    func testDXFHatchColorModes() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
+        let (item,d) = try await Library.shared.importFile(url)
+        let ring = try XCTUnwrap(d.hatches.first { $0.layer == "Ring" }?.original)
+        let outer = try XCTUnwrap(d.polylines.values.min { $0.id < $1.id })
+        let layerRGB = try XCTUnwrap(d.layerInfo[outer.layer]?.rgb)
+        var indexed = ring.spec
+        indexed.selectColor(30,layerRGB:layerRGB)
+        var inherited = HatchSpec(style:.solid)
+        inherited.selectColor(256,layerRGB:layerRGB)
+        let history = History(done:[Edit(hatch:HatchChange(boundary:ring.id,spec:indexed)),
+                                    Edit(hatch:HatchChange(boundary:outer.id,spec:inherited))])
+        let scene = try d.replay(history)
+        let copy = try await Library.shared.export(item,scene:scene,target:"dxf")
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dxf")
+        defer { try? FileManager.default.removeItem(at:temp) }
+        try copy.bytes.write(to:temp)
+        let reopened = try Drawing.load(temp)
+        let fixed = try XCTUnwrap(reopened.hatches.first { $0.layer == "Ring" })
+        XCTAssertEqual(fixed.original?.spec.colorIndex,30)
+        XCTAssertFalse(fixed.followsLayer)
+        XCTAssertEqual(fixed.firstRGB,indexed.firstRGB)
+        let last = try XCTUnwrap(reopened.hatches.last)
+        XCTAssertTrue(last.followsLayer)
+        XCTAssertEqual(last.firstRGB,layerRGB)
+        XCTAssertEqual(last.original?.spec.colorIndex,256)
+        XCTAssertEqual(last.original?.links,[outer.id])
+        try storeHatchProbe(copy.bytes,"fill-colors")
+    }
+
     func testDXFHatchStyles() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Hatch",withExtension:"dxf"))
         let (project,d) = try await Library.shared.importFile(url)

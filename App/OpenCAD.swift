@@ -556,7 +556,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$importedFill) { fill in
-            HatchPanel(source:fill,drawing:drawing) { change in
+            HatchPanel(source:fill,drawing:drawing,dwg:item.url.pathExtension.lowercased() == "dwg") { change in
                 var state = drawing.history
                 state.done.append(Edit(hatch:change))
                 state.redo.removeAll()

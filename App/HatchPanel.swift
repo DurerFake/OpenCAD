@@ -8,6 +8,7 @@ struct HatchPanel: View {
     let circles: [UInt64:CADCircle]
     let existing: Bool
     let imported: Bool
+    let dwg: Bool
     let layerRGB: UInt32?
     @State private var spec: HatchSpec
     @State private var preview: Drawing?
@@ -17,20 +18,22 @@ struct HatchPanel: View {
 
     init(path: Polyline, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
         imported = false
-        layerRGB = dwg ? drawing.layerInfo[path.layer]?.rgb : nil
+        self.dwg = dwg
+        layerRGB = drawing.layerInfo[path.layer]?.rgb
         self.path = path
         paths = drawing.fillPaths().filter { drawing.owners[$0.key] == nil }
         circles = drawing.circles
         self.commit = commit
         existing = drawing.hatchSpecs[path.id] != nil
         var initial = drawing.hatchSpecs[path.id] ?? HatchSpec()
-        if !existing, let layerRGB { initial.selectColor(256,layerRGB:layerRGB) }
+        if dwg, !existing, let layerRGB { initial.selectColor(256,layerRGB:layerRGB) }
         _spec = State(initialValue:initial)
     }
 
-    init(source: ImportedFill, drawing: Drawing, commit: @escaping (HatchChange) -> Void) {
+    init(source: ImportedFill, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
         imported = true
-        layerRGB = source.spec.colorIndex == nil ? nil : drawing.layerInfo[source.outer.layer]?.rgb
+        self.dwg = dwg
+        layerRGB = drawing.layerInfo[source.outer.layer]?.rgb
         path = source.outer
         paths = source.loops
         circles = [:]
@@ -74,7 +77,7 @@ struct HatchPanel: View {
             rgb.wrappedValue = selected
             if primary && spec.style == .gradient && spec.gradientTint != nil { spec.lastRGB = nil }
             if layerRGB != nil && primary {
-                spec.colorIndex = (1...255).first { oc_aci_rgb(UInt32($0)) == selected }
+                spec.colorIndex = dwg ? (1...255).first { oc_aci_rgb(UInt32($0)) == selected } : nil
             }
         })
     }
@@ -150,9 +153,9 @@ struct HatchPanel: View {
                         NavigationLink {
                             HatchPalette(spec:$spec,layerRGB:layerRGB)
                         } label: {
-                            LabeledContent("DWG 索引色",value:spec.colorIndex.map { $0 == 256 ? "随图层" : "ACI \($0)" } ?? "自定义")
+                            LabeledContent("ACI 索引色",value:spec.colorIndex.map { $0 == 256 ? "随图层" : "ACI \($0)" } ?? "自定义")
                         }
-                        if spec.colorIndex == nil {
+                        if dwg && spec.colorIndex == nil {
                             Text("自定义色仅保存在本机。要导出 DWG，请选择索引色或随图层。").font(.caption)
                         }
                     }

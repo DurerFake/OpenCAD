@@ -35,13 +35,14 @@ enum DXFHatch {
                 guard let old = a.original, old.id == record.id,
                       old.links == record.links, old.loops == record.loops else { throw invalid }
                 if old.verifiedReactors && !record.verifiedReactors { throw invalid }
-                if let index = scene.hatchSpecs[old.id]?.colorIndex ?? old.spec.colorIndex {
+                let selected = scene.hatchSpecs[old.id] ?? old.spec
+                if selected.style != .gradient, let index = selected.colorIndex {
                     guard record.spec.colorIndex == index, a.followsLayer == b.followsLayer else { throw invalid }
                 }
             } else {
                 let j = i-scene.importedHatches.count
                 guard added.indices.contains(j), let spec = scene.hatchSpecs[added[j]] else { throw invalid }
-                if let index = spec.colorIndex {
+                if spec.style != .gradient, let index = spec.colorIndex {
                     guard record.verifiedReactors, record.spec.colorIndex == index,
                           a.followsLayer == b.followsLayer else { throw invalid }
                 }
@@ -162,7 +163,13 @@ enum DXFHatch {
             guard hatch.firstRGB <= 0xffffff, hatch.lastRGB <= 0xffffff else { throw invalid }
             let solid = hatch.rows.isEmpty
             let name = solid ? "SOLID" : "OPENCAD"
-            let color = pair(420,hatch.firstRGB)
+            let color: String
+            if spec.style != .gradient, let index = spec.colorIndex {
+                guard (1...256).contains(index), index == 256 || oc_aci_rgb(UInt32(index)) == hatch.firstRGB else { throw invalid }
+                color = index == 256 ? "" : pair(62,index)
+            } else {
+                color = pair(420,hatch.firstRGB)
+            }
             var style = pair(76,solid ? 1 : 2)
             if !solid {
                 style += pair(52,0.0)+pair(41,1.0)+pair(77,0)+pair(78,hatch.rows.count)

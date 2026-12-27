@@ -91,7 +91,7 @@ struct HatchSpec: Codable, Equatable {
     var holes = [UInt64]()
     var firstRGB: UInt32?
     var lastRGB: UInt32?
-    var colorIndex: Int? // R2000 only, 256 means BYLAYER.
+    var colorIndex: Int? // R2000 DWG and text DXF, 256 means BYLAYER.
 
     // Optional for histories saved before gradient profiles were recorded.
     var gradientPreset: GradientPreset?
@@ -530,7 +530,12 @@ extension Drawing {
             guard let path = paths[key], path.closed, let spec = hatchSpecs[key] else {
                 throw CADFailure(reason:"此操作将破坏填充边界，请先移除填充。")
             }
-            try addHatch(spec.build(path,in:paths))
+            var fill = try spec.build(path,in:paths)
+            if fill.followsLayer, let rgb = layerInfo[path.layer]?.rgb {
+                fill.firstRGB = rgb
+                fill.lastRGB = rgb
+            }
+            try addHatch(fill)
         }
         for var fill in instances {
             if fill.followsLayer, let rgb = layerInfo[fill.layer]?.rgb {

@@ -22,6 +22,14 @@ def read(name, count):
     return doc, fills
 
 
+doc, fills = read("fill-colors", 4)
+ring = next(f for f in fills if f.dxf.layer == "Ring")
+assert ring.dxf.color == 30 and not ring.dxf.hasattr("true_color")
+added = fills[-1]
+assert added.dxf.color == 256 and not added.dxf.hasattr("true_color")
+assert added.paths[0].source_boundary_objects == ["35"]
+assert doc.entitydb["35"].get_reactors() == [added.dxf.handle]
+
 doc, fills = read("linked", 4)
 new = fills[-1]
 assert new.dxf.associative == 1 and new.dxf.true_color == 0xFF8800
