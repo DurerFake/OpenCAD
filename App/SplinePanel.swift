@@ -26,9 +26,10 @@ struct SplinePanel: View {
         curve.controls[index].x = a
         curve.controls[index].y = b
         if w != 1 && curve.weights == nil {
-            curve.weights = Array(repeating:1,count:curve.controls.count)
+            curve.weights = Array(repeating:1,count:curve.uniqueCount)
         }
         curve.weights?[index] = w
+        curve.synchronizeSeam()
         return curve
     }
 
@@ -42,10 +43,10 @@ struct SplinePanel: View {
     private func fit(_ path: Polyline) {
         draft = nil
         let nodes = path.fitNodes ?? path.vertices
-        guard !path.closed, nodes.allSatisfy({ $0.bulge == 0 && $0.start == 0 && $0.end == 0 }),
+        guard nodes.allSatisfy({ $0.bulge == 0 && $0.start == 0 && $0.end == 0 }),
               let curve = try? CADSpline.interpolating(nodes.map { SIMD3($0.point.x,$0.point.y,path.z) },
-                                                       layer:path.layer) else {
-            notice = "请选择含 3 至 342 个不同相邻顶点的开放直线多段线，宽度须为零。"
+                                                       layer:path.layer,closed:path.closed) else {
+            notice = "请选择零宽直线多段线，相邻顶点不能重合。开放路径支持 3 至 342 点，闭合路径支持 3 至 341 点。"
             return
         }
         notice = "使用原始顶点拟合。保留多段线，新增独立的随层样条。"
@@ -73,18 +74,23 @@ struct SplinePanel: View {
                 }
                 if let curve = draft {
                     Section("\(curve.layer) · \(curve.degree) 次样条") {
+                        if curve.topology != nil {
+                            Text(curve.periodic ? "周期样条 · 接缝控制点和权重同步更新" : "闭合样条 · 首尾控制点同步更新，修改可能改变接缝切向")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if let result = updated, let lines = try? result.geometry() {
                             SplineHandles(curve:result,lines:lines,selected:index) { i,position in
                                 var next = result
                                 next.controls[i] = position
+                                next.synchronizeSeam()
                                 if (try? next.validate()) != nil { select(next,at:i) }
                             }.frame(height:220)
                             Text("轻点控制点进行选择，拖动可调整位置。").font(.caption).foregroundStyle(.secondary)
                             Stepper("控制点 \(index+1) / \(curve.controls.count)",
                                     value:Binding(get:{ index },set:{ select(result,at:$0) }),
-                                    in:0...(curve.controls.count-1))
+                                    in:0...(curve.uniqueCount-1))
                         } else {
-                            Text("坐标须有效，起终点不能重合，权重须为正数。").foregroundStyle(.orange)
+                            Text("坐标须有效，开放曲线的起终点不能重合，权重须为正数。").foregroundStyle(.orange)
                         }
                         Group {
                             LabeledContent("X") { TextField("X",text:$x) }

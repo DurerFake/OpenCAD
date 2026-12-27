@@ -10,7 +10,7 @@ extension Edit {
 extension Drawing {
     func erase(_ ids: [UInt64]) throws {
         let selected = Set(ids)
-        let invalid = CADFailure(reason:"无法唯一识别同一标高的直线、圆、圆弧、开放样条或轻量多段线。")
+        let invalid = CADFailure(reason:"无法唯一识别同一标高的直线、圆、圆弧、平面样条或轻量多段线。")
         guard !selected.isEmpty, selected.count == ids.count, ids.count <= 10000,
               !selected.contains(0) else { throw invalid }
         var found = Set<UInt64>()

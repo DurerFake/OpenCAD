@@ -111,6 +111,28 @@ if (args.Length == 3 && args[0] == "--verify-new-fill")
     Console.WriteLine("ACadSharp verified two new associative DWG fills, revised boundaries and a third fill");
     return;
 }
+if (args.Length == 3 && args[0] == "--verify-loops")
+{
+    var original = DwgReader.Read(args[1]);
+    foreach (var revised in new[]{false,true})
+    {
+        var copy = DwgReader.Read(args[2]+(revised ? ".revised.dwg" : ""));
+        var curves = copy.Entities.OfType<Spline>().OrderBy(s => s.Handle).ToArray();
+        if (!original.Entities.Select(e => e.Handle).SequenceEqual(copy.Entities.Where(e => e is not Spline).Select(e => e.Handle)) ||
+            curves.Length != 2 || curves.Any(s => !s.IsClosed || s.Layer.Name != "Walls") ||
+            curves[0].IsPeriodic || !curves[1].IsPeriodic ||
+            curves[0].ControlPoints.Count != 5 || curves[1].ControlPoints.Count != 7 ||
+            curves[0].ControlPoints[0].X != (revised ? -2 : 0) ||
+            curves[1].ControlPoints[1].Y != (revised ? -5 : 0) ||
+            !curves[0].ControlPoints.First().Equals(curves[0].ControlPoints.Last()) ||
+            !curves[1].ControlPoints.Take(3).SequenceEqual(curves[1].ControlPoints.Skip(4)) ||
+            !curves[1].Weights.SequenceEqual(new double[]{1,2,1,1,1,2,1}) ||
+            !curves[1].Knots.SequenceEqual(new double[]{0,1,2,3,4,5,6,7,8,9,10}))
+            throw new InvalidDataException("Closed or periodic spline definition mismatch");
+    }
+    Console.WriteLine("ACadSharp verified closed and periodic DWG spline seams and revisions");
+    return;
+}
 if (args.Length == 3 && args[0] == "--verify-spline")
 {
     var before = DwgReader.Read(args[1]);

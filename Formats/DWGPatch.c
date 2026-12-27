@@ -799,7 +799,15 @@ static int spline_data(uint8_t *p,size_t *pos,const OCSplineData *s,double kt,do
     if(!s->controls || !s->knots || d<2 || d>10 || n<=d || n>1024)return 0;
     emit_count(p,pos,1);
     emit_count(p,pos,d);
-    emit(p,pos,3,s->weights?4:0);
+    const unsigned flags=s->topology,periodic=flags&2;
+    if(flags>3 || (periodic && n<=2*d))return 0;
+    unsigned unique=n-(periodic?d:(flags&1));
+    for(unsigned i=unique;i<n;i++){
+        OCPoint a=s->controls[i],b=s->controls[i-unique];
+        if(a.x!=b.x || a.y!=b.y || a.z!=b.z ||
+           (s->weights && s->weights[i]!=s->weights[i-unique]))return 0;
+    }
+    emit(p,pos,3,(s->weights?4:0)|((flags&1)<<1)|(periodic>>1));
     emit_bd(p,pos,kt);emit_bd(p,pos,ct);
     emit_count(p,pos,n+d+1);
     emit_count(p,pos,n);
@@ -808,8 +816,12 @@ static int spline_data(uint8_t *p,size_t *pos,const OCSplineData *s,double kt,do
     if(!(lo<hi))return 0;
     for(unsigned i=0;i<=n+d;i++){
         double t=s->knots[i];
-        if(!isfinite(t) || (i && t<s->knots[i-1]) || (i<=d && t!=lo) ||
-           (i>=n && t!=hi) || (i>d && i<n && (t<=lo || t>=hi || t==s->knots[i-d])))return 0;
+        if(!isfinite(t) || (i && t<s->knots[i-1]))return 0;
+        if(periodic){
+            if(i && !(t>s->knots[i-1]))return 0;
+            if(i>unique && t-s->knots[i-1]!=s->knots[i-unique]-s->knots[i-unique-1])return 0;
+        }else if((i<=d && t!=lo) || (i>=n && t!=hi) ||
+                 (i>d && i<n && (t<=lo || t>=hi || t==s->knots[i-d])))return 0;
         emit_bd(p,pos,t);
     }
     for(unsigned i=0;i<n;i++){
@@ -833,7 +845,7 @@ static int replace_spline(uint8_t *record,const uint8_t *old,Dwg_Object *o,const
        (e->xdicobjhandle && e->xdicobjhandle->absolute_ref))return 0;
     const Dwg_Entity_SPLINE *src=e->tio.SPLINE;
     const OCSplineData *s=&a->spline;
-    if(!src || src->scenario!=1 || src->closed_b || src->periodic || src->num_fit_pts ||
+    if(!src || src->scenario!=1 || (src->closed_b | (src->periodic<<1))!=s->topology || src->num_fit_pts ||
        !src->knots || !src->ctrl_pts || !s->knots || !s->controls ||
        src->degree!=s->degree || src->num_ctrl_pts!=s->count ||
        src->num_knots!=s->count+s->degree+1 || src->weighted!=src->rational ||
@@ -878,7 +890,7 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
                arc->extrusion.y || arc->extrusion.z!=1) return 0;
         } else if(a->kind==11 && o->fixedtype==DWG_TYPE_SPLINE){
             const Dwg_Entity_SPLINE *s=e->tio.SPLINE;
-            if(!s || s->scenario!=1 || s->closed_b || s->periodic || s->num_fit_pts ||
+            if(!s || s->scenario!=1 || (s->closed_b | (s->periodic<<1))!=a->spline.topology || s->num_fit_pts ||
                s->degree!=a->spline.degree || s->num_ctrl_pts!=a->spline.count)return 0;
         } else if(a->kind==3 && o->fixedtype==DWG_TYPE_LWPOLYLINE){
             const Dwg_Entity_LWPOLYLINE *path=e->tio.LWPOLYLINE;

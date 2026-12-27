@@ -167,9 +167,9 @@ enum DXFAppend {
                 write(try source.geometry(insert))
             } else if let spline = splines[line.id] {
                 try spline.validate()
-                guard line.kind == "SPLINE", spline.layer == line.layer else { throw invalid }
+                guard line.kind == spline.segmentKind, spline.layer == line.layer else { throw invalid }
                 write(["100","AcDbSpline","210","0","220","0","230","1",
-                       " 70",spline.weights == nil ? "8" : "12"," 71",String(spline.degree),
+                       " 70",String((spline.weights == nil ? 8 : 12) | (spline.topology ?? 0))," 71",String(spline.degree),
                        " 72",String(spline.knots.count)," 73",String(spline.controls.count),
                        " 74","0"," 42","1e-7"," 43","1e-7"])
                 for t in spline.knots { write([" 40",String(t)]) }

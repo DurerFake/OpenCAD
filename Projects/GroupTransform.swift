@@ -44,7 +44,7 @@ struct GroupTransform: Codable {
         if tool == .erase {
             guard tokens.count == 1 else { throw invalid }
             guard group.allSatisfy({ $0.block == nil }) else {
-                throw CADFailure(reason:"多选删除仅支持独立直线、圆、圆弧、开放样条与轻量多段线，请取消选择图块。")
+                throw CADFailure(reason:"多选删除仅支持独立直线、圆、圆弧、平面样条与轻量多段线，请取消选择图块。")
             }
             let ids = group.map { $0.id }
             let selected = Set(ids)

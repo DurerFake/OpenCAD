@@ -76,7 +76,7 @@ struct GroupPanel: View {
                     ForEach([LineTool.move,.copy,.rotate,.scale,.erase],id:\.self) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented)
                 if tool == .erase {
-                    Text("支持直线、圆、圆弧、开放平面样条与轻量多段线。整组可撤销，原图保持不变。").font(.caption)
+                    Text("支持直线、圆、圆弧、平面样条与轻量多段线。整组可撤销，原图保持不变。").font(.caption)
                 } else if tool == .rotate || tool == .scale {
                     field("基点 X",$x)
                     field("基点 Y",$y)
@@ -97,7 +97,7 @@ struct GroupPanel: View {
                     Button { selecting = true } label: {
                         Label("点选或框选 · 已选 \(group.count) 个",systemImage:"rectangle.dashed")
                     }
-                    Text("支持直线、圆、圆弧、开放平面样条、多段线和顶层图块。复制只生成独立几何与图块实例，不复制本地尺寸或外部填充关联。").font(.caption)
+                    Text("支持直线、圆、圆弧、平面样条、多段线和顶层图块。复制只生成独立几何与图块实例，不复制本地尺寸或外部填充关联。").font(.caption)
                 }
                 parameters
                 switch Result(catching:preview) {

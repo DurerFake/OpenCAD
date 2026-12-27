@@ -27,6 +27,7 @@ typedef struct {
     const OCPoint *controls;
     const double *knots; // count + degree + 1
     const double *weights; // NULL for a polynomial B-spline
+    unsigned topology; // DXF bits 0 and 1: closed and periodic
 } OCSplineData;
 typedef void (*OCSplineVisitor)(void *,uint64_t,const char *,const OCSplineData *);
 size_t oc_spline_points(OCSplineData spline,OCPoint *output,size_t capacity);

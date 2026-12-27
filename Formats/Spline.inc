@@ -123,7 +123,8 @@ static int spline(Sink *s,const Dwg_Entity_SPLINE *a) {
             v[i]=(Homogeneous){c->x,c->y,c->z,(a->weighted || a->rational)?c->w:1};
         }
         count=nurbs(a->degree,n,a->knots,a->num_knots,v,&points,limit);
-        if(count && s->spline && !s->depth && !s->dimension && !a->closed_b && !a->periodic &&
+        if(count && s->spline && !s->depth && !s->dimension &&
+           (!(a->closed_b || a->periodic) || spline_gap(points[0],points[count])<=1e-7) &&
            !a->num_fit_pts && n<=1024 && a->degree>=2){
             OCPoint *controls=malloc(n*sizeof *controls);
             double *weights=malloc(n*sizeof *weights);
@@ -133,7 +134,8 @@ static int spline(Sink *s,const Dwg_Entity_SPLINE *a) {
                     controls[i]=(OCPoint){v[i].x,v[i].y,v[i].z};
                     weights[i]=v[i].w;
                 }
-                OCSplineData value={a->degree,n,controls,a->knots,(a->weighted||a->rational)?weights:NULL};
+                OCSplineData value={a->degree,n,controls,a->knots,(a->weighted||a->rational)?weights:NULL,
+                                    (unsigned)a->closed_b | ((unsigned)a->periodic<<1)};
                 s->spline(s->context,s->id,s->layer,&value);
             }
             free(controls);free(weights);

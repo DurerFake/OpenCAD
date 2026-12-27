@@ -7,23 +7,50 @@ struct CADSpline: Codable, Identifiable, Equatable {
     var controls: [SIMD3<Double>]
     let knots: [Double]
     var weights: [Double]?
+    // Absent on open splines so earlier saved histories still decode.
+    var topology: Int? = nil
+    var periodic: Bool { ((topology ?? 0) & 2) != 0 }
+    var segmentKind: String { topology == nil ? "SPLINE" : "CLOSED_SPLINE" }
+    var uniqueCount: Int { controls.count - (periodic ? degree : (topology == nil ? 0 : 1)) }
+
+    mutating func synchronizeSeam() {
+        guard uniqueCount > 0 else { return }
+        for i in uniqueCount..<controls.count {
+            controls[i] = controls[i-uniqueCount]
+            if var values = weights {
+                values[i] = values[i-uniqueCount]
+                weights = values
+            }
+        }
+    }
 
     static var invalid: CADFailure {
-        CADFailure(reason:"请检查样条次数、同高控制点、正权重和节点向量。仅支持开放曲线，最多 1024 个控制点。")
+        CADFailure(reason:"请检查样条次数、同高控制点、正权重和节点向量。闭合用 C，周期控制点用 P，含接缝最多 1024 个控制点。")
     }
 
     func validate() throws {
         let n = controls.count
         guard id != 0, (2...10).contains(degree), n > degree, n <= 1024,
-              knots.count == n+degree+1, knots[0] < knots[n],
+              knots.count == n+degree+1, knots[degree] < knots[n],
               controls.allSatisfy({ ($0.x+$0.y+$0.z).isFinite && $0.z == controls[0].z }),
-              controls.first != controls.last else { throw Self.invalid }
+              topology == nil || (1...3).contains(topology ?? 0),
+              topology != nil || controls.first != controls.last,
+              !periodic || uniqueCount > degree else { throw Self.invalid }
         if let weights {
             guard weights.count == n, weights.allSatisfy({ $0.isFinite && $0 > 0 }) else { throw Self.invalid }
         }
+        for i in uniqueCount..<n {
+            guard controls[i] == controls[i-uniqueCount], weights?[i] == weights?[i-uniqueCount] else { throw Self.invalid }
+        }
         for (i,t) in knots.enumerated() {
             guard t.isFinite, i == 0 || t >= knots[i-1] else { throw Self.invalid }
-            if i <= degree {
+            if periodic {
+                guard i == 0 || t > knots[i-1] else { throw Self.invalid }
+                if i > uniqueCount {
+                    let j = i-uniqueCount
+                    guard t-knots[i-1] == knots[j]-knots[j-1] else { throw Self.invalid }
+                }
+            } else if i <= degree {
                 guard t == knots[0] else { throw Self.invalid }
             } else if i >= n {
                 guard t == knots[n] else { throw Self.invalid }
@@ -35,7 +62,7 @@ struct CADSpline: Codable, Identifiable, Equatable {
 
     static func parse(_ text: String,layer: String) throws -> CADSpline {
         var args = text.uppercased().split(whereSeparator:{ $0.isWhitespace })
-        guard args.first == "SPLINE", args.count <= 1027 else { throw invalid }
+        guard args.first == "SPLINE", args.count <= 1028 else { throw invalid }
         args.removeFirst()
         let cv = args.first == "CV"
         var degree = 3
@@ -44,6 +71,10 @@ struct CADSpline: Codable, Identifiable, Equatable {
             degree = value
             args.removeFirst(2)
         } else if args.first == "FIT" { args.removeFirst() }
+        let periodic = args.last == "P"
+        let closed = args.last == "C" || periodic
+        if closed { args.removeLast() }
+        guard cv || !periodic else { throw invalid }
         var points = [SIMD3<Double>](), weights = [Double]()
         var rational = false
         for arg in args {
@@ -57,21 +88,29 @@ struct CADSpline: Codable, Identifiable, Equatable {
             rational = rational || fields.count == 3
             weights.append(fields.count == 3 ? Double(fields[2]) ?? .nan : 1)
         }
-        if !cv { return try interpolating(points,layer:layer) }
+        if !cv { return try interpolating(points,layer:layer,closed:closed) }
+        if closed {
+            guard points.count >= 3, points.first != points.last,
+                  !periodic || points.count > degree else { throw invalid }
+            let repeatCount = periodic ? degree : 1
+            points += Array(points.prefix(repeatCount))
+            weights += Array(weights.prefix(repeatCount))
+        }
         let n = points.count
         guard n > degree else { throw invalid }
-        let knots = (0...(n+degree)).map { Double(max(0,min(n-degree,$0-degree))) }
+        let knots = (0...(n+degree)).map { periodic ? Double($0) : Double(max(0,min(n-degree,$0-degree))) }
         let curve = CADSpline(id:Polyline.newID,layer:layer,degree:degree,controls:points,
-                              knots:knots,weights:rational ? weights : nil)
+                              knots:knots,weights:rational ? weights : nil,topology:closed ? (periodic ? 3 : 1) : nil)
         try curve.validate()
         return curve
     }
 
     // Natural cubic interpolant in chord-length parameters. Convert each
     // Hermite interval to a cubic Bezier span sharing the join control.
-    static func interpolating(_ points: [SIMD3<Double>],layer: String) throws -> CADSpline {
+    static func interpolating(_ input: [SIMD3<Double>],layer: String,closed: Bool = false) throws -> CADSpline {
+        guard input.count >= 3, input.count <= (closed ? 341 : 342) else { throw invalid }
+        let points = closed ? input + [input[0]] : input
         let n = points.count
-        guard (3...342).contains(n) else { throw CADFailure(reason:"请输入 3 至 342 个拟合点。") }
         var lengths = [Double](), parameter = [0.0]
         for i in 1..<n {
             let v = points[i]-points[i-1]
@@ -80,18 +119,39 @@ struct CADSpline: Codable, Identifiable, Equatable {
             lengths.append(h)
             parameter.append(parameter[i-1]+h)
         }
-        var upper = [Double](repeating:0,count:n)
         var second = [SIMD3<Double>](repeating:.zero,count:n)
-        for i in 1..<(n-1) {
-            let a = lengths[i-1], b = lengths[i]
-            let diag = 2*(a+b)-a*upper[i-1]
-            let left = (points[i]-points[i-1])/a
-            let right = (points[i+1]-points[i])/b
-            upper[i] = b/diag
-            second[i] = ((right-left)*6-second[i-1]*a)/diag
-        }
-        for i in stride(from:n-2,through:1,by:-1) {
-            second[i] = second[i]-second[i+1]*upper[i]
+        if closed {
+            // Cyclic cubic interpolation. Jacobi contracts by 1/2 in each row.
+            let m = n-1
+            var rhs = second, next = second
+            for i in 0..<m {
+                let j = (i+m-1)%m
+                let left = (points[i]-points[j])/lengths[j]
+                let right = (points[i+1]-points[i])/lengths[i]
+                rhs[i] = (right-left)*6
+            }
+            for _ in 0..<56 {
+                for i in 0..<m {
+                    let j = (i+m-1)%m
+                    let neighbors = second[j]*lengths[j]+second[(i+1)%m]*lengths[i]
+                    next[i] = (rhs[i]-neighbors)/(2*(lengths[j]+lengths[i]))
+                }
+                swap(&second,&next)
+            }
+            second[m] = second[0]
+        } else {
+            var upper = [Double](repeating:0,count:n)
+            for i in 1..<(n-1) {
+                let a = lengths[i-1], b = lengths[i]
+                let diag = 2*(a+b)-a*upper[i-1]
+                let left = (points[i]-points[i-1])/a
+                let right = (points[i+1]-points[i])/b
+                upper[i] = b/diag
+                second[i] = ((right-left)*6-second[i-1]*a)/diag
+            }
+            for i in stride(from:n-2,through:1,by:-1) {
+                second[i] = second[i]-second[i+1]*upper[i]
+            }
         }
         var controls = [points[0]], knots = [Double](repeating:0,count:4)
         for i in 0..<(n-1) {
@@ -105,7 +165,7 @@ struct CADSpline: Codable, Identifiable, Equatable {
             controls.append(contentsOf:[first,last,points[i+1]])
             knots += [Double](repeating:parameter[i+1],count:i == n-2 ? 4 : 3)
         }
-        let curve = CADSpline(id:Polyline.newID,layer:layer,degree:3,controls:controls,knots:knots,weights:nil)
+        let curve = CADSpline(id:Polyline.newID,layer:layer,degree:3,controls:controls,knots:knots,weights:nil,topology:closed ? 1 : nil)
         try curve.validate()
         return curve
     }
@@ -122,10 +182,15 @@ struct CADSpline: Codable, Identifiable, Equatable {
         let capacity = points.count
         let count = withExtendedLifetime(storage) { oc_spline_points(storage.value,&points,capacity) }
         guard count > 1 else { throw Self.invalid }
+        if topology != nil {
+            let first = points[0], last = points[count-1]
+            guard hypot(first.x-last.x,first.y-last.y) <= 1e-7 else { throw Self.invalid }
+            points[count-1] = first
+        }
         var lines = [Segment]()
         for i in 1..<count {
             let a = points[i-1], b = points[i]
-            lines.append(Segment(id:id,layer:layer,kind:"SPLINE",a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),rgb:rgb))
+            lines.append(Segment(id:id,layer:layer,kind:segmentKind,a:.init(a.x,a.y,a.z),b:.init(b.x,b.y,b.z),rgb:rgb))
         }
         return lines
     }
@@ -150,7 +215,7 @@ final class SplineBuffer {
         weights = curve.weights.map { copy($0) }
         value = OCSplineData(degree:UInt32(curve.degree),count:UInt32(curve.controls.count),
                              controls:UnsafePointer(controls),knots:UnsafePointer(knots),
-                             weights:weights.map { UnsafePointer($0) })
+                             weights:weights.map { UnsafePointer($0) },topology:UInt32(curve.topology ?? 0))
     }
 
     deinit { controls.deallocate(); knots.deallocate(); weights?.deallocate() }
@@ -161,7 +226,7 @@ extension Drawing {
         let id = curve.id
         guard replacingOriginal == (baseSplines[id] != nil) else { throw CADSpline.invalid }
         if let old = splines[id] {
-            guard curve.layer == old.layer, curve.knots == old.knots, curve.degree == old.degree,
+            guard curve.layer == old.layer, curve.knots == old.knots, curve.topology == old.topology, curve.degree == old.degree,
                   curve.controls.count == old.controls.count, curve.controls.first?.z == old.controls.first?.z,
                   old.weights == nil || curve.weights != nil,
                   let start = lines.firstIndex(where:{ $0.id == id }),
@@ -170,7 +235,7 @@ extension Drawing {
             let geometry = try curve.geometry(rgb:lines[start].rgb)
             let end = start+geometry.count
             guard end <= lines.count, lines[start..<end].allSatisfy({
-                $0.id == id && $0.block == nil && $0.kind == "SPLINE" && $0.layer == old.layer
+                $0.id == id && $0.block == nil && $0.kind == curve.segmentKind && $0.layer == old.layer
             }), !lines[end...].contains(where:{ $0.id == id }) else { throw CADSpline.invalid }
             lines.replaceSubrange(start..<end,with:geometry)
         } else {

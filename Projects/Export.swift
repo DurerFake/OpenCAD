@@ -210,7 +210,8 @@ extension Library {
         if !gone.isEmpty {
             guard !scene.lines.contains(where:{ gone.contains($0.id) && $0.block == nil }) else { throw DXFErase.invalid }
             for edge in scene.base where gone.contains(edge.id) {
-                let kind = scene.basePolylines[edge.id] != nil ? "LWPOLYLINE" : edge.kind
+                let kind = scene.basePolylines[edge.id] != nil ? "LWPOLYLINE" :
+                    (scene.baseSplines[edge.id] != nil ? "SPLINE" : edge.kind)
                 guard edge.block == nil, ["LINE","CIRCLE","ARC","LWPOLYLINE","SPLINE"].contains(kind),
                       removals[edge.id] == nil || (kind != "LINE" && removals[edge.id] == kind) else { throw DXFErase.invalid }
                 removals[edge.id] = kind

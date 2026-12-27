@@ -2,6 +2,73 @@ import XCTest
 @testable import OpenCAD
 
 final class SplineTests: XCTestCase {
+    func testSplineSeamContinuity() throws {
+        let curve = try CADSpline.parse("SPLINE FIT 0,0 30,0 25,15 0,10 C",layer:"0")
+        let edges = try curve.geometry()
+        XCTAssertEqual(edges.count,384)
+        XCTAssertEqual(edges.first?.a,edges.last?.b)
+        XCTAssertEqual(edges[95].b,SIMD3<Double>(30,0,0))
+        let p = curve.controls
+        let start = (p[1]-p[0])/30.0
+        let end = (p[12]-p[11])/10.0
+        let a = (p[2]-p[1]*2+p[0])/900.0
+        let b = (p[10]-p[11]*2+p[12])/100.0
+        for i in 0..<3 {
+            XCTAssertEqual(start[i],end[i],accuracy:1e-12)
+            XCTAssertEqual(a[i],b[i],accuracy:1e-12)
+        }
+        var cv = try CADSpline.parse("SPLINE CV 2 0,0 30,0 20,15 0,10 C",layer:"0")
+        XCTAssertEqual(cv.uniqueCount,4)
+        cv.controls[0].x = -1
+        XCTAssertThrowsError(try cv.validate())
+        cv.synchronizeSeam()
+        try cv.validate()
+        for bad in ["FIT 0,0 1,0 C","FIT 0,0 1,0 0,0 C","FIT 0,0 1,0 1,1 P",
+                    "CV 3 0,0 10,0 10,10 P","CV 2 0,0 10,0 0,0 P"] {
+            XCTAssertThrowsError(try CADSpline.parse("SPLINE "+bad,layer:"0"))
+        }
+    }
+
+    func testLoopSplineCopies() async throws {
+        for ext in ["dxf","dwg"] {
+            let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
+            let (item,d) = try await Library.shared.importFile(url)
+            let fit = try CADSpline.parse("SPLINE FIT 0,0 30,0 25,15 0,10 C",layer:"Walls")
+            let periodic = try CADSpline.parse("SPLINE CV 3 0,0 30,0,2 30,10 0,10 P",layer:"Walls")
+            XCTAssertEqual(periodic.uniqueCount,4)
+            let history = History(done:[Edit(spline:fit),Edit(spline:periodic)])
+            _ = try await Library.shared.save(history,item:item,source:d)
+            let scene = try await Library.shared.open(item)
+            XCTAssertEqual(scene.splines[periodic.id],periodic)
+            let output = try await Library.shared.export(item,scene:scene,target:ext)
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+"."+ext)
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try output.bytes.write(to:temp)
+            let (copy,base) = try await Library.shared.importFile(temp)
+            XCTAssertEqual(base.splines.count,2)
+            var loop = try XCTUnwrap(base.splines.values.first { $0.periodic })
+            var ring = try XCTUnwrap(base.splines.values.first { !$0.periodic })
+            XCTAssertEqual(loop.topology,3)
+            XCTAssertEqual(ring.topology,1)
+            loop.controls[1].y = -4
+            loop.weights?[1] = 3
+            XCTAssertThrowsError(try loop.validate())
+            loop.synchronizeSeam()
+            ring.controls[0].x = -1
+            ring.synchronizeSeam()
+            let edits = [Edit(spline:ring,replacingOriginal:true),Edit(spline:loop,replacingOriginal:true)]
+            let revised = try base.replay(History(done:edits))
+            XCTAssertEqual(try revised.replay(History()).splines,base.splines)
+            let result = try await Library.shared.export(copy,scene:revised,target:ext)
+            try result.bytes.write(to:temp)
+            let final = try Drawing.load(temp)
+            XCTAssertEqual(final.splines[ring.id],ring)
+            XCTAssertEqual(final.splines[loop.id],loop)
+            XCTAssertEqual(try Data(contentsOf:copy.url),output.bytes)
+            if ext == "dxf" { try storeHatchProbe(result.bytes,"spline-loops") }
+        }
+    }
+
     func testDefinitions() throws {
         for bad in ["FIT 0,0 0,0 5,0","CV 3 0,0 1,1 2,0","CV 2 0,0 1,1,0 2,0",
                     "CV 2 @1,0 2,1 3,0","FIT 0,0 1,2 0,0"] {

@@ -59,6 +59,7 @@ struct SplineHandles: View {
                 if let drag, let (i,p) = plot.hit(drag,curve.controls,selected) {
                     active = i
                     draft.controls[i] = p
+                    draft.synchronizeSeam()
                     edges = (try? draft.geometry()) ?? []
                 }
                 var polygon = Path()
@@ -68,7 +69,7 @@ struct SplineHandles: View {
                 if let first = edges.first { path.move(to:plot.screen(first.a)) }
                 for edge in edges { path.addLine(to:plot.screen(edge.b)) }
                 context.stroke(path,with:.color(.mint),lineWidth:2.5)
-                for (i,p) in draft.controls.enumerated() {
+                for (i,p) in draft.controls.prefix(draft.uniqueCount).enumerated() {
                     let q = plot.screen(p)
                     let r: CGFloat = i == active ? 7 : 4
                     let dot = Path(ellipseIn:CGRect(x:q.x-r,y:q.y-r,width:r*2,height:r*2))

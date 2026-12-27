@@ -119,7 +119,7 @@ enum DXFPolyline {
                 let weights = fields(41)
                 let knots = fields(40)
                 let coords = codes.indices.filter { [10,20,30].contains(codes[$0]) }
-                guard let flags = Int(values[f]), [0,4,8,12].contains(flags),
+                guard let flags = Int(values[f]), (0...15).contains(flags), flags & 3 == (curve.topology ?? 0),
                       try Int(values[single(71)]) == curve.degree,
                       try Int(values[single(72)]) == curve.knots.count,
                       try Int(values[single(73)]) == n,

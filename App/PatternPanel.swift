@@ -90,7 +90,7 @@ struct PatternPanel: View {
                     Button { selecting = true } label: {
                         Label("点选或框选图元 · 已选 \(group.count) 个",systemImage:"rectangle.dashed")
                     }
-                    Text("支持直线、圆、圆弧、开放平面样条、多段线和同高图块。图块以顶层插入点为基点，圆以圆心为基点，其余以起点为基点。").font(.caption)
+                    Text("支持直线、圆、圆弧、平面样条、多段线和同高图块。图块以顶层插入点为基点，圆以圆心为基点，其余以起点为基点。").font(.caption)
                 }
                 parameters
                 switch Result(catching:build) {

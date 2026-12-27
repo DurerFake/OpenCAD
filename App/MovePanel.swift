@@ -73,7 +73,7 @@ struct MovePanel: View {
 }
 
 enum PickMode: String {
-    case spline = "点选开放的平面样条曲线"
+    case spline = "点选平面样条曲线"
     case group = "点选基准图元，再框选或点选其他图元"
     case curve = "点选独立的圆或圆弧"
     case properties = "点选直线、圆、圆弧或多段线"
@@ -101,7 +101,7 @@ extension Camera {
                 guard line.block == nil, d.polylines[line.id]?.closed == true ||
                       (line.kind == "CIRCLE" && d.circles[line.id] != nil) else { continue }
             case .block: guard line.block != nil else { continue }
-            case .spline: guard line.block == nil, line.kind == "SPLINE", d.splines[line.id] != nil else { continue }
+            case .spline: guard line.block == nil, d.splines[line.id]?.segmentKind == line.kind else { continue }
             case .poly: guard line.block == nil, d.polylines[line.id] != nil else { continue }
             default: guard line.kind == "LINE" else { continue }
             }

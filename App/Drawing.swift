@@ -247,7 +247,8 @@ final class Drawing {
             let curve = CADSpline(id:id,layer:String(validatingUTF8:layer) ?? "未知图层",
                                   degree:degree,controls:controls,
                                   knots:Array(UnsafeBufferPointer(start:knots,count:n+degree+1)),
-                                  weights:native.weights.map { Array(UnsafeBufferPointer(start:$0,count:n)) })
+                                  weights:native.weights.map { Array(UnsafeBufferPointer(start:$0,count:n)) },
+                                  topology:native.topology == 0 ? nil : Int(native.topology))
             if (try? curve.validate()) != nil { scene.splines[id] = curve }
         })
         d.layouts.sort { ($0.order,$0.id) < ($1.order,$1.id) }

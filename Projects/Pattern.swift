@@ -204,7 +204,7 @@ extension Drawing {
         switch line.kind {
         case "LINE": return true
         case "CIRCLE": return circles[line.id] != nil
-        case "SPLINE": return splines[line.id] != nil
+        case "SPLINE","CLOSED_SPLINE": return splines[line.id] != nil
         case "ARC": return arcs[line.id] != nil
         default: return polylines[line.id] != nil
         }

@@ -35,6 +35,50 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--loops")){
+        size_t n,length=0,size=0;
+        unsigned seed=0,next=0;
+        uint8_t *input=load(argv[2],&n),*output=NULL,*edited=NULL;
+        OCPoint ring[]={{0,0,0},{20,0,0},{20,10,0},{0,10,0},{0,0,0}};
+        OCPoint loop[]={{0,0,0},{20,0,0},{20,10,0},{0,10,0},{0,0,0},{20,0,0},{20,10,0}};
+        double k[]={0,0,0,1,2,3,3,3},u[]={0,1,2,3,4,5,6,7,8,9,10},w[]={1,2,1,1,1,2,1};
+        OCAddition a[]={{.kind=11,.layer="Walls",.vertex_count=5,.spline={2,5,ring,k,NULL,1}},
+                        {.kind=11,.layer="Walls",.vertex_count=7,.spline={3,7,loop,u,w,3}}};
+        w[5]=1;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,2,&seed,&output,&length));
+        w[5]=2;
+        u[10]=11;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,2,&seed,&output,&length));
+        u[10]=10;
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,a,2,&seed,&output,&length));
+        FILE *f=fopen(argv[3],"wbx");
+        assert(f && fwrite(output,1,length,f)==length && !fclose(f));
+        ring[0].x=ring[4].x=-2;
+        loop[1].y=loop[5].y=-5;
+        a[0].target=seed;a[1].target=seed+1;
+        assert(!oc_append_dwg(argv[3],output,length,NULL,0,NULL,0,a,2,&next,&edited,&size));
+        char temp[1024];
+        assert(strlen(argv[3])<1000);
+        snprintf(temp,sizeof temp,"%s.revised.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(edited,1,size,f)==size && !fclose(f));
+        Dwg_Data d={0};
+        assert(!dwg_read_file(temp,&d));
+        for(unsigned i=0;i<2;i++){
+            Dwg_Object *obj=dwg_resolve_handle(&d,seed+i);
+            assert(obj && obj->fixedtype==DWG_TYPE_SPLINE);
+            Dwg_Entity_SPLINE *s=obj->tio.entity->tio.SPLINE;
+            assert(s && s->closed_b && s->periodic==i && s->rational==i);
+            assert(s->num_ctrl_pts==a[i].spline.count);
+            for(unsigned j=0;j<s->num_ctrl_pts;j++){
+                assert(s->ctrl_pts[j].x==a[i].spline.controls[j].x && s->ctrl_pts[j].y==a[i].spline.controls[j].y);
+                if(i)assert(s->ctrl_pts[j].w==w[j]);
+            }
+        }
+        dwg_free(&d);
+        free(input);free(output);free(edited);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--spline")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;

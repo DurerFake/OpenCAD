@@ -43,9 +43,10 @@ struct DrawPanel: View {
                         Picker("图形",selection:$kind) {
                             ForEach(ShapeKind.allCases,id:\.self) { Text($0.title).tag($0) }
                         }.pickerStyle(.segmented)
-                        Button("绘制样条曲线") {
-                            command = "SPLINE FIT 0,0 50,30 100,0"
-                            manual = true
+                        Menu("绘制样条曲线") {
+                            Button("开放拟合") { command = "SPLINE FIT 0,0 50,30 100,0"; manual = true }
+                            Button("闭合拟合") { command = "SPLINE FIT 0,0 50,0 50,30 0,30 C"; manual = true }
+                            Button("周期控制点") { command = "SPLINE CV 3 0,0 50,0 50,30 0,30 P"; manual = true }
                         }
                         Button("绘制多段线") {
                             command = "PLINE 0,0 100,0 100,50 C"
@@ -70,7 +71,7 @@ struct DrawPanel: View {
                         }
                     }
                 } footer: {
-                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nSPLINE FIT 0,0 50,30 100,0\nSPLINE CV 2 10,0 10,10,0.7071 0,10\nCV 的第三个数为权重。\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
+                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nSPLINE FIT 0,0 50,30 100,0\nSPLINE CV 2 10,0 10,10,0.7071 0,10\nCV 的第三个数为权重。末尾 C 闭合，CV 末尾 P 生成周期曲线，无需重复起点。\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
                 }
                 if let primitive = try? Primitive(text,layer:layer) {
                     Section("预览") {

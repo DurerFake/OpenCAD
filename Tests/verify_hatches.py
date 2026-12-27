@@ -258,6 +258,21 @@ for m in paragraphs:
     assert m.dxf.style == "OpenStroke" and m.dxf.char_height == 6
     assert m.dxf.line_spacing_style == 2 and m.dxf.line_spacing_factor == 1.5
 assert doc.styles.get("OpenStroke").dxf.font == "OpenStroke.shx"
+doc, _ = read("spline-loops", 0)
+periodic, closed = sorted(doc.modelspace().query("SPLINE"), key=lambda s: len(s.control_points))
+assert closed.dxf.flags == 9 and periodic.dxf.flags == 15
+assert closed.dxf.degree == periodic.dxf.degree == 3
+assert len(closed.control_points) == 13 and len(periodic.control_points) == 7
+assert list(closed.control_points[0]) == list(closed.control_points[-1]) == [-1,0,0]
+assert list(periodic.knots) == list(range(11))
+assert list(periodic.weights) == [1,3,1,1,1,3,1]
+assert list(periodic.control_points[1]) == [30,-4,0]
+for i in range(3):
+    assert list(periodic.control_points[i]) == list(periodic.control_points[4+i])
+for curve in (periodic,closed):
+    tool = curve.construction_tool()
+    assert tool.point(curve.knots[3]).isclose(tool.point(curve.knots[-4]))
+
 doc, _ = read("spline-new", 0)
 quarter, cubic, fit = sorted(doc.modelspace().query("SPLINE"), key=lambda s: len(s.control_points))
 assert quarter.dxf.degree == 2 and quarter.dxf.flags == 12
