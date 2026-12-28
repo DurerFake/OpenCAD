@@ -184,6 +184,14 @@ struct PolyPanel: View {
                         Text("拟合或添加偏移副本时会一并保存当前路径的修改。").font(.footnote)
                     }
                     if let restriction { Text(restriction).font(.footnote).foregroundStyle(.secondary) }
+                    NavigationLink("圆角与倒角") {
+                        PolyCornerPanel(source:shape,commit:{ result in
+                            update { draft in
+                                draft = result
+                                return index
+                            }
+                        },index:index)
+                    }.disabled(!input.isEmpty)
                     NavigationLink("按距离断开或去除区间") {
                         PolylineBreakPanel(source:shape) { paths in finish(paths) }
                     }.disabled(!input.isEmpty || restriction != nil)

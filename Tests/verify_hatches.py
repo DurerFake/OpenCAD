@@ -291,6 +291,16 @@ assert isclose(second.angle, 90) and not second.dash_length_items
 boundary, = selected.paths[0].source_boundary_objects
 assert doc.entitydb[boundary].get_reactors() == [selected.dxf.handle]
 
+doc, _ = read("poly-corner", 0)
+rounded = doc.entitydb["3A"]
+assert rounded.closed and len(rounded) == 8 and rounded.dxf.layer == "Walls"
+arcs = [e for e in rounded.virtual_entities() if e.dxftype() == "ARC"]
+assert len(arcs) == 4 and all(isclose(e.dxf.radius, 10) for e in arcs)
+assert {(round(e.dxf.center.x, 8), round(e.dxf.center.y, 8)) for e in arcs} == {
+    (10, 10), (170, 10), (170, 90), (10, 90)}
+beveled, = [p for p in doc.modelspace().query("LWPOLYLINE") if not p.closed]
+assert list(beveled.get_points("xy")) == [(200, 0), (215, 0), (220, 8), (220, 30)]
+
 doc, _ = read("touch-draw", 0)
 mixed, = [p for p in doc.modelspace().query("LWPOLYLINE") if len(p) == 5]
 assert mixed.closed and mixed.dxf.layer == "Walls"
