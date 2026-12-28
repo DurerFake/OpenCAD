@@ -421,6 +421,7 @@ struct Hatch {
 struct HatchChange: Codable {
     let boundary: UInt64
     let spec: HatchSpec?
+    var boundaries: [Polyline]? = nil
 }
 
 struct ImportedFill: Identifiable {

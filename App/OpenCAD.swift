@@ -150,10 +150,11 @@ struct Viewer: View {
     @State private var blockSource: Segment?
     @State private var polySource: Polyline?
     @State private var hatchSource: HatchRegion?
+    @State private var traceRegion = false
     @State private var hatchCommand = "HATCH "
 
     private func chooseRegion(_ p: SIMD2<Double>,_ z: Double?) {
-        do { hatchSource = try drawing.region(at:p,elevation:z,hidden:hidden) }
+        do { hatchSource = try drawing.region(at:p,elevation:z,hidden:hidden,trace:traceRegion) }
         catch { failure = error.localizedDescription }
     }
 
@@ -164,7 +165,8 @@ struct Viewer: View {
         } catch { failure = error.localizedDescription }
     }
 
-    private func startRegion() {
+    private func startRegion(trace: Bool) {
+        traceRegion = trace
         if camera.yaw != 0 || camera.pitch != 0 {
             camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize)
         }
@@ -273,7 +275,11 @@ struct Viewer: View {
             } else {
             if let picking {
                 Button(picking == .region ? "取消取点" : "取消选线") { pick(nil) }
-                Text(picking == .pair && firstLine != nil ? "选边界直线、圆或圆弧" : picking.rawValue).font(.caption)
+                if picking == .region && traceRegion {
+                    Text("轻点直线或圆弧围成的区域").font(.caption)
+                } else {
+                    Text(picking == .pair && firstLine != nil ? "选边界直线、圆或圆弧" : picking.rawValue).font(.caption)
+                }
             } else {
                 Button("绘制") { adding = true }
                 Menu("编辑") {
@@ -290,7 +296,8 @@ struct Viewer: View {
                     }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("尺寸标注") { pick(.dimension) }
-                    Button("点选区域填充",action:startRegion)
+                    Button("拼接边界填充") { startRegion(trace:true) }.disabled(drawing.lines.isEmpty)
+                    Button("点选区域填充") { startRegion(trace:false) }
                         .disabled(drawing.circles.isEmpty && !drawing.polylines.values.contains { $0.closed })
                     Button("创建或修改填充") { pick(.hatch) }.disabled(drawing.circles.isEmpty && !drawing.polylines.values.contains { $0.closed })
                     if !drawing.importedHatches.isEmpty {

@@ -280,6 +280,19 @@ for name, mode, flags in [("island-outer", 1, [3, 2, 18]), ("island-ignore", 2, 
         parent = doc.entitydb[handle]
         assert parent.get_reactors() == [h.dxf.handle]
         assert list(p.vertices) == list(parent.get_points("xyb"))
+doc, fills = read("trace", 4)
+trace = fills[-1]
+assert trace.dxf.associative == 1 and len(trace.paths) == 2
+for loop, count in zip(trace.paths, [4, 3]):
+    handle, = loop.source_boundary_objects
+    edge = doc.entitydb[handle]
+    assert edge.dxftype() == "LWPOLYLINE" and edge.closed and len(edge) == count
+    assert list(loop.vertices) == list(edge.get_points("xyb"))
+    assert edge.get_reactors() == [trace.dxf.handle]
+assert isclose(max(v[2] for v in trace.paths[0].vertices), 1)
+assert len([e for e in doc.modelspace().query("LINE") if e.dxf.start.x >= 2000]) == 6
+assert len([e for e in doc.modelspace().query("ARC") if e.dxf.center.x == 2010]) == 1
+
 doc, fills = read("region", 4)
 region = fills[-1]
 assert region.dxf.associative == 1 and region.dxf.hatch_style == 1

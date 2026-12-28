@@ -3,7 +3,14 @@ import Foundation
 struct HatchRegion: Identifiable {
     let path: Polyline
     var holes: [UInt64]? = nil
+    var generated = [Polyline]()
     var id: UInt64 { path.id }
+
+    func change(_ spec: HatchSpec) -> HatchChange {
+        let used = Set([id]+spec.holes)
+        let paths = generated.filter { used.contains($0.id) }
+        return HatchChange(boundary:id,spec:spec,boundaries:paths.isEmpty ? nil : paths)
+    }
 
     static func coordinates(_ command: String) throws -> (SIMD2<Double>,Double?) {
         let parts = command.uppercased().split(whereSeparator:{ $0.isWhitespace })
@@ -61,8 +68,14 @@ private struct RingCandidate {
 }
 
 extension Drawing {
-    func region(at p: SIMD2<Double>,elevation: Double?,hidden: Set<String>) throws -> HatchRegion {
-        let paths = fillPaths()
+    func region(at p: SIMD2<Double>,elevation: Double?,hidden: Set<String>,trace: Bool = false) throws -> HatchRegion {
+        var paths = fillPaths()
+        let generated = trace ? try traceBoundaries(elevation:elevation,hidden:hidden) : []
+        let traced = Set(generated.map(\.id))
+        for ring in generated {
+            guard paths[ring.id] == nil else { throw Hatch.invalid }
+            paths[ring.id] = ring
+        }
         var rings = [RingCandidate]()
         var selected: RingCandidate?
         var minimum = Double.infinity
@@ -78,7 +91,7 @@ extension Drawing {
             if area < minimum { minimum = area; selected = ring }
         }
         guard let selected else {
-            throw CADFailure(reason:"没有找到包含该点的可见圆或闭合多段线。")
+            throw CADFailure(reason:"没有找到包含该点的闭合区域，请检查间隙、图层和标高。")
         }
         let outer = selected.path
         guard editable(outer.layer), owners[outer.id] == nil else {
@@ -86,11 +99,15 @@ extension Drawing {
         }
         // Opening an existing local fill must not replace its manually selected holes.
         if hatchSpecs[outer.id] != nil { return HatchRegion(path:outer) }
+        let nodes = traced.contains(outer.id) ? Set(outer.vertices.map(\.point)) : []
         let data = selected.data
         var budget = 2_000_000
         var holes = [UInt64]()
         guard PathAudit(outer) == .simple else { throw Hatch.invalid }
         for other in rings where other.path.id != outer.id && other.path.z == outer.z && selected.overlaps(other) {
+            // Adjacent planar faces can share a wall. They are not islands.
+            if traced.contains(other.path.id) && !nodes.isEmpty &&
+                other.path.vertices.contains(where:{ nodes.contains($0.point) }) { continue }
             let count = other.path.vertices.count
             budget -= data.count+count
             guard budget >= 0, data.count+count <= 20000 else { throw Hatch.dense }
@@ -111,6 +128,7 @@ extension Drawing {
         holes.sort()
         let spec = HatchSpec(style:.solid,holes:holes,islandMode:.outer)
         _ = try spec.build(outer,in:paths)
-        return HatchRegion(path:outer,holes:holes)
+        let included = Set([outer.id]+holes)
+        return HatchRegion(path:outer,holes:holes,generated:generated.filter { included.contains($0.id) })
     }
 }

@@ -3,6 +3,7 @@ import Foundation
 struct PolylineMeasures {
     let length: Double
     let area: Double?
+    let signedArea: Double?
 
     init?(_ path: Polyline) {
         guard let origin = path.vertices.first?.point, path.edgeCount > 0 else { return nil }
@@ -24,7 +25,8 @@ struct PolylineMeasures {
         }
         guard total.isFinite, signed.isFinite else { return nil }
         length = total
-        area = path.closed ? abs(signed) : nil
+        signedArea = path.closed ? signed : nil
+        area = signedArea.map { abs($0) }
     }
 }
 

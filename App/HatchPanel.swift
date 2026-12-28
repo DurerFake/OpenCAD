@@ -6,6 +6,7 @@ struct HatchPanel: View {
     let paths: [UInt64:Polyline]
     let commit: (HatchChange) -> Void
     let circles: [UInt64:CADCircle]
+    let region: HatchRegion?
     let automatic: Bool
     let existing: Bool
     let imported: Bool
@@ -17,6 +18,7 @@ struct HatchPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     init(item: Project, region: HatchRegion, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
+        self.region = region
         let path = region.path
         automatic = region.holes != nil
         self.item = item
@@ -24,7 +26,9 @@ struct HatchPanel: View {
         self.dwg = dwg
         layerRGB = drawing.layerInfo[path.layer]?.rgb
         self.path = path
-        paths = drawing.fillPaths().filter { drawing.owners[$0.key] == nil }
+        var candidates = drawing.fillPaths().filter { drawing.owners[$0.key] == nil }
+        for shape in region.generated { candidates[shape.id] = shape }
+        paths = candidates
         circles = drawing.circles
         self.commit = commit
         existing = drawing.hatchSpecs[path.id] != nil
@@ -40,6 +44,7 @@ struct HatchPanel: View {
 
     init(item: Project, source: ImportedFill, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
         self.item = item
+        region = nil
         imported = true
         automatic = false
         self.dwg = dwg
@@ -165,7 +170,10 @@ struct HatchPanel: View {
         NavigationStack {
             Form {
                 Section("关联边界 · \(path.layer) · #\(path.id)") {
-                    if automatic {
+                    if let region, !region.generated.isEmpty {
+                        let count = region.generated.filter { $0.id == path.id || spec.holes.contains($0.id) }.count
+                        Text("将新增 \(count) 条闭合多段线。填充跟随新边界，原始线段保留且不会联动。可一次撤销。").font(.caption)
+                    } else if automatic {
                         Text("从可见圆与闭合多段线取区 · 标高 \(path.z) · 已选 \(spec.holes.count) 个内环。请核对预览后保存。")
                             .font(.caption)
                     }
@@ -243,7 +251,10 @@ struct HatchPanel: View {
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
-                    Button("保存") { commit(HatchChange(boundary:path.id,spec:spec)); dismiss() }
+                    Button("保存") {
+                        commit(region?.change(spec) ?? HatchChange(boundary:path.id,spec:spec))
+                        dismiss()
+                    }
                         .disabled(preview == nil)
                 }
             }

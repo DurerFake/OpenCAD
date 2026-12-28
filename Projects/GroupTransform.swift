@@ -163,6 +163,12 @@ struct GroupTransform: Codable {
 extension History {
     var actions: [Edit] {
         done.flatMap { edit -> [Edit] in
+            if let paths = edit.hatch?.boundaries, !paths.isEmpty {
+                // Keep one undo step while replay and export see both actions in order.
+                var fill = edit
+                fill.hatch?.boundaries = nil
+                return [Edit(poly:.init(remove:[],add:paths)),fill]
+            }
             guard let group = edit.group else { return [edit] }
             return [edit] + group.blocks.map { Edit(block:$0) }
         }

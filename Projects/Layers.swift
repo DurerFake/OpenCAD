@@ -114,6 +114,9 @@ extension Drawing {
                 if fill.original?.links.contains(edit.id) == true { throw failure }
             }
         }
+        if let boundaries = edit.hatch?.boundaries, boundaries.contains(where:{ !editable($0.layer) }) {
+            throw failure
+        }
         if let hatch = edit.hatch, let source = importedHatches.first(where:{ $0.original?.id == hatch.boundary }),
            !editable(source.layer) { throw failure }
         var ids = Set(edit.pair.map { [$0.first,$0.second] } ?? [edit.id])
