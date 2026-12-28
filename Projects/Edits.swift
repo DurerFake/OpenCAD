@@ -2,8 +2,10 @@ import Foundation
 
 enum LineTool: String, CaseIterable, Codable {
     case move = "MOVE", copy = "COPY", erase = "ERASE", rotate = "ROTATE", scale = "SCALE", offset = "OFFSET", mirror = "MIRROR"
+    case lengthen = "LENGTHEN"
     var title: String {
         switch self {
+        case .lengthen: return "调整长度"
         case .move: return "移动"
         case .copy: return "复制"
         case .erase: return "删除"
@@ -64,6 +66,7 @@ struct Edit: Codable {
     var primitive: Primitive?
     var cut: CurveCut?
     var pair: LinePair?
+    var lengthChange: LengthChange?
     var tool: LineTool?
     var duplicate: UInt64?
     var pattern: LinePattern?
@@ -135,11 +138,19 @@ struct Edit: Codable {
     init(id: UInt64, command: String) throws {
         let tokens = command.uppercased().split(whereSeparator: { $0.isWhitespace })
         guard let word = tokens.first, let operation = LineTool(rawValue:String(word)),
-              tokens.count == (operation == .erase ? 1 : 2) else {
+              tokens.count == (operation == .lengthen ? 4 : operation == .erase ? 1 : 2) else {
             throw CADFailure(reason:"命令格式无效")
         }
         self.id = id
         tool = operation
+        if operation == .lengthen {
+            let request = try LengthChange(command)
+            guard !request.mode.angular else { throw LengthChange.invalid }
+            lengthChange = request
+            x = 0
+            y = 0
+            return
+        }
         if [.copy,.offset,.mirror].contains(operation) {
             duplicate = UInt64.random(in: (1 << 63)...UInt64.max)
         }
@@ -192,6 +203,13 @@ struct Edit: Codable {
         let invalid = CADFailure(reason:"直线变换无效")
         guard length > 0 && length.isFinite else { throw invalid }
         switch tool ?? .move {
+        case .lengthen:
+            guard let request = lengthChange, old.block == nil, duplicate == nil else { throw invalid }
+            let goal = try request.target(length)
+            let tx = dx/length*goal, ty = dy/length*goal
+            if request.start { a.x = b.x-tx; a.y = b.y-ty }
+            else { b.x = a.x+tx; b.y = a.y+ty }
+            guard abs(hypot(b.x-a.x,b.y-a.y)-goal) <= goal*1e-8 else { throw invalid }
         case .move,.copy:
             guard oc_move_line(&a,&b,x,y) == 1 else { throw invalid }
         case .offset:

@@ -59,6 +59,7 @@ struct PolyPanel: View {
     @State private var index = 0
     @State private var input = ""
     @State private var error: String?
+    @State private var length = LengthInput()
     @State private var merged = [UInt64]()
     @Environment(\.dismiss) private var dismiss
 
@@ -97,6 +98,29 @@ struct PolyPanel: View {
             let endpoints = [shape.vertices.first?.point,shape.vertices.last?.point]
             return endpoints.contains(other.vertices.first?.point) || endpoints.contains(other.vertices.last?.point)
         }.map { $0.id }.sorted()
+    }
+
+    private var lengthSection: some View {
+        Section {
+            DisclosureGroup("调整中心线长度") {
+                LengthControls(input:$length,current:PolylineMeasures(shape)?.length ?? 0)
+                Text("缩短可跨越多个顶点。延长沿端段直线或圆弧继续，保留端宽。调整会清除拟合前的节点记录。").font(.caption)
+                if let change = try? LengthChange(length.command),
+                   let result = try? change.revised(shape), let metrics = PolylineMeasures(result) {
+                    LabeledContent("调整后总长",value:String(format:"%.9g",metrics.length))
+                    LabeledContent("调整后顶点数",value:String(result.vertices.count))
+                    Button("应用到路径预览") {
+                        update { draft in
+                            draft = result
+                            return change.start ? 0 : result.vertices.count-1
+                        }
+                        length = LengthInput()
+                    }.disabled(!input.isEmpty)
+                } else if !length.number.isEmpty || !length.text.isEmpty {
+                    Text(LengthChange.invalid.localizedDescription).foregroundStyle(.orange)
+                }
+            }
+        }
     }
 
     private var vertexSection: some View {
@@ -151,6 +175,7 @@ struct PolyPanel: View {
         NavigationStack {
             Form {
                 vertexSection
+                if !shape.closed { lengthSection }
                 if let error { Text(error).foregroundStyle(.orange) }
                 Section("路径") {
                     if shape != source || !merged.isEmpty {

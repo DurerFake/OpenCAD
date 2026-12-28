@@ -363,7 +363,7 @@ extension Library {
                 continue
             }
             if gone.contains(edit.id) || created.contains(edit.id) || parents[edit.id] != nil { continue }
-            guard [.move,.rotate,.scale].contains(edit.tool ?? .move),
+            guard [.move,.rotate,.scale,.lengthen].contains(edit.tool ?? .move),
                   let line = scene.lines.first(where:{ $0.id == edit.id && $0.kind == "LINE" }) else {
                 throw CADFailure(reason:"当前版本无法安全写入此类编辑，修改仍保存在本机。")
             }

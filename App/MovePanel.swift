@@ -8,11 +8,13 @@ struct MovePanel: View {
     @State private var dy = "0"
     @State private var text = ""
     @State private var commandMode = false
+    @State private var length = LengthInput()
     @State private var tool = LineTool.move
     @State private var axis = "X"
     private var command: String {
         if commandMode { return text }
         switch tool {
+        case .lengthen: return length.command
         case .move,.copy: return "\(tool.rawValue) @\(dx),\(dy)"
         case .mirror: return "MIRROR \(axis)"
         case .erase: return "ERASE"
@@ -36,12 +38,14 @@ struct MovePanel: View {
                     }.pickerStyle(.segmented)
                     if commandMode {
                         TextField("MOVE @120,0",text:$text).autocorrectionDisabled().textInputAutocapitalization(.characters)
-                        Text("MOVE @120,0 · COPY @5,0 · ERASE\nROTATE 90 · SCALE 2 · OFFSET 5 · MIRROR X").font(.caption)
+                        Text("MOVE @120,0 · COPY @5,0 · ERASE\nROTATE 90 · SCALE 2 · OFFSET 5 · MIRROR X\nLENGTHEN END DELTA 5 · LENGTHEN START TOTAL 80 · LENGTHEN END PERCENT 150").font(.caption)
                     } else {
                         Picker("操作",selection:$tool) {
                             ForEach(LineTool.allCases,id:\.self) { Text($0.title).tag($0) }
                         }
                         switch tool {
+                        case .lengthen:
+                            LengthControls(input:$length,current:hypot(selection.b.x-selection.a.x,selection.b.y-selection.a.y),allowCommand:false)
                         case .move,.copy:
                             TextField("X 位移",text:$dx).keyboardType(.numbersAndPunctuation)
                             TextField("Y 位移",text:$dy).keyboardType(.numbersAndPunctuation)
@@ -59,6 +63,7 @@ struct MovePanel: View {
                 if let (edit, result) = preview {
                     if let result {
                         Section("结果坐标 · 图纸单位") {
+                            LabeledContent("长度",value:String(format:"%.9g",hypot(result.b.x-result.a.x,result.b.y-result.a.y)))
                             ForEach([result.a,result.b],id:\.self) { p in
                                 Text(String(format:"X %.6f   Y %.6f",p.x,p.y)).font(.subheadline.monospacedDigit())
                             }

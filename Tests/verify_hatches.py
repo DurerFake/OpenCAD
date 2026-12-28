@@ -264,6 +264,15 @@ for name in ("circle-links", "circle-resized", "circle-new"):
         assert doc.entitydb["33"].dxf.center.x == (67 if resized else 65)
         assert doc.entitydb["33"].dxf.radius == (8 if resized else 9)
         assert doc.entitydb["34"][0][0] == (48 if resized else 49)
+doc, _ = read("lengthen", 0)
+assert doc.entitydb["3B"].dxf.start.isclose((30, -15, 0))
+assert doc.entitydb["3B"].dxf.end.isclose((30, 60, 0))
+assert isclose(doc.entitydb["3F"].dxf.start_angle, 0)
+assert isclose(doc.entitydb["3F"].dxf.end_angle, 45)
+shortened, = [p for p in doc.modelspace().query("LWPOLYLINE") if not p.closed]
+assert len(shortened) == 3 and shortened.dxf.layer == "Walls"
+assert all(isclose(a, b) for a, b in zip(shortened[1], (210, 0, 2, 4, 1-2**0.5)))
+assert isclose(shortened[2][0], 215) and isclose(shortened[2][1], 5)
 doc, _ = read("vertical", 0)
 assert doc.styles.get("Column").dxf.flags & 4 and not doc.styles.get("Row").dxf.flags & 4
 assert [t.dxf.text for t in doc.modelspace().query("TEXT")] == ["工程中心", "中心", "CAD"]
