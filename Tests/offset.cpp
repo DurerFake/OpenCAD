@@ -35,6 +35,21 @@ int main(){
     assert(oc_offset_polyline(pair,3,0,-1,0,out,24)==3);
     assert(near(out[1].x,10)&&near(out[1].y,3.75-std::sqrt(7.25*7.25-25)));
     OCVertexData bow[]={{0,0,0,0,0},{10,10,0,0,0},{0,10,0,0,0},{10,0,0,0,0}};
+    OCVertexData rings[]={{-10,0,1,0,0},{10,0,1,0,0},{1,0,-1,0,0},{-1,0,-1,0,0},
+                          {-4,0,1,0,0},{4,0,1,0,0}};
+    size_t sizes[]={2,2,2};
+    uint16_t depth[3]={};
+    assert(oc_audit_rings(rings,6,sizes,3,depth).status==1);
+    assert(depth[0]==0 && depth[1]==2 && depth[2]==1);
+    rings[2].x=8; rings[3].x=6;
+    assert(oc_audit_rings(rings,6,sizes,3,depth).status==1 && depth[1]==1);
+    rings[2].x=10;
+    assert(oc_audit_rings(rings,6,sizes,3,depth).status==0);
+    rings[2].x=15; rings[3].x=13;
+    assert(oc_audit_rings(rings,6,sizes,3,depth).status==-3);
+    assert(oc_audit_rings(rings,5,sizes,3,depth).status==-1);
+    OCVertexData major[]={{1,0,2.414213562373095,0,0},{0,-1,0,0,0},{-.2,0,1,0,0},{.2,0,1,0,0}};
+    assert(oc_audit_rings(major,4,sizes,2,depth).status==1 && depth[1]==1);
     auto audit=oc_audit_polyline(bow,4,0);
     assert(audit.status==0 && audit.first==0 && audit.second==2);
     assert(oc_audit_polyline(nullptr,3,1).status==-1);

@@ -56,6 +56,9 @@ final class DWGHatchBatch {
                 }
                 if spec.mode != .normal && (spec.mode != source.spec.mode || hatch.roles != base.roles) { setRoles(hatch,entry:&entry) }
                 try pattern(hatch,entry:&entry)
+            } else if drawing.hatches[i].roles != base.roles {
+                guard base.islandMode == .outer else { throw invalid }
+                setRoles(drawing.hatches[i],entry:&entry)
             }
             entries.append(entry)
         }

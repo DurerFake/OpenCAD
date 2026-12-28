@@ -247,6 +247,29 @@ struct Hatch {
         return Float(bitPattern:packed)
     }
 
+    private static func depths(_ loops: [[OCVertexData]]) throws -> [UInt16] {
+        let sizes = loops.map(\.count)
+        let data = loops.flatMap { $0 }
+        guard sizes.count <= 512, data.count <= 20000 else { throw dense }
+        var depths = [UInt16](repeating:0,count:sizes.count)
+        let audit = oc_audit_rings(data,data.count,sizes,sizes.count,&depths)
+        func label(_ offset: Int) -> String {
+            var index = offset
+            for (i,n) in sizes.enumerated() {
+                if index < n { return (i == 0 ? "外边界" : "内环 \(i)") + "第 \(index+1) 段" }
+                index -= n
+            }
+            return "未知边界"
+        }
+        switch audit.status {
+        case 1: return depths
+        case 0: throw CADFailure(reason:"\(label(audit.first))与\(label(audit.second))相交、相切或重叠。")
+        case -3: throw CADFailure(reason:"\(label(audit.first))位于外边界之外。")
+        case -2: throw dense
+        default: throw invalid
+        }
+    }
+
     private struct Edge {
         let a,b: HatchPoint
         func x(_ y: Double) -> Double { a.x+(b.x-a.x)*((y-a.y)/(b.y-a.y)) }
@@ -275,37 +298,20 @@ struct Hatch {
             rings.append(ring)
             guard edges.count <= 20000 else { throw Self.dense }
         }
-        func inside(_ p: HatchPoint,_ ring: [Edge]) -> Bool {
-            ring.reduce(false) { value,e in value != (e.crosses(p.y) && e.x(p.y)>p.x) }
-        }
+        var depths = [UInt16]()
         if validateHoles {
-            guard edges.count <= 3000 else { throw Self.dense }
-            for (i,path) in paths.enumerated() {
-                guard let circle = path.circularBoundary else { continue }
-                for (j,other) in paths.enumerated() where i != j {
-                    if other.touches(circle) { throw Self.invalid }
-                    if i == 0, let hole = other.vertices.first {
-                        let center = SIMD2(circle.center.x,circle.center.y)
-                        guard simd_distance(center,hole.point) < circle.radius else { throw Self.invalid }
-                    }
+            let analytic = paths.map { path in
+                path.vertices.map { OCVertexData(x:$0.point.x,y:$0.point.y,bulge:$0.bulge,start:0,end:0) }
+            }
+            depths = try Self.depths(analytic)
+            // Reject any preview whose display chords cut across a narrow gap
+            // or change island nesting even though the exact curves are valid.
+            if analytic.contains(where:{ $0.contains(where:{ $0.bulge != 0 }) }) {
+                let chords = rings.map { ring in
+                    ring.map { OCVertexData(x:$0.a.x,y:$0.a.y,bulge:0,start:0,end:0) }
                 }
-            }
-            func side(_ e: Edge,_ p: HatchPoint) -> Double {
-                (e.b.x-e.a.x)*(p.y-e.a.y)-(e.b.y-e.a.y)*(p.x-e.a.x)
-            }
-            for (i,ring) in rings.enumerated() {
-                if i > 0 && !inside(ring[0].a,rings[0]) { throw Self.invalid }
-                for j in ring.indices {
-                    let a = ring[j]
-                    for k in 0...i {
-                        for l in rings[k].indices {
-                            if k == i && (l >= j || l+1 == j || (l == 0 && j == ring.count-1)) { continue }
-                            let b = rings[k][l]
-                            if max(a.a.x,a.b.x) < min(b.a.x,b.b.x) || max(b.a.x,b.b.x) < min(a.a.x,a.b.x) ||
-                               max(a.a.y,a.b.y) < min(b.a.y,b.b.y) || max(b.a.y,b.b.y) < min(a.a.y,a.b.y) { continue }
-                            if side(a,b.a)*side(a,b.b) <= 0 && side(b,a.a)*side(b,a.b) <= 0 { throw Self.invalid }
-                        }
-                    }
+                guard (try? Self.depths(chords)) == depths else {
+                    throw CADFailure(reason:"边界间距过小，预览无法保留圆弧的嵌套关系。")
                 }
             }
         }
@@ -320,10 +326,7 @@ struct Hatch {
             } else if mode == .outer && rings.count > 1 {
                 guard validateHoles, rings.count <= 512 else { throw Self.invalid }
                 for i in rings.indices.dropFirst() {
-                    let nested = rings.indices.dropFirst().contains { j in
-                        i != j && inside(rings[i][0].a,rings[j])
-                    }
-                    if !nested { flags[i] = 16 }
+                    if depths[i] == 1 { flags[i] = 16 }
                 }
             }
             let mask: UInt8 = mode == .outer ? 17 : 1
@@ -540,7 +543,9 @@ extension Drawing {
             loops[key] = loop
         }
         guard let outer = loops[source.id] else { throw Hatch.invalid }
-        return ImportedFill(id:source.id,links:source.links,outer:outer,loops:loops,spec:source.spec,verifiedReactors:source.verifiedReactors)
+        var spec = source.spec
+        if loops != source.loops && spec.mode == .outer { spec.importedRoles = nil }
+        return ImportedFill(id:source.id,links:source.links,outer:outer,loops:loops,spec:spec,verifiedReactors:source.verifiedReactors)
     }
 
     func rebuildHatches() throws {
@@ -552,7 +557,8 @@ extension Drawing {
             guard let original = fill.original else { throw Hatch.invalid }
             let source = try linkedGeometry(original)
             var current = fill
-            if let spec = pending.removeValue(forKey:source.id) {
+            if var spec = pending.removeValue(forKey:source.id) {
+                if source.loops != original.loops && spec.mode == .outer { spec.importedRoles = nil }
                 guard polylines[source.id] == nil, spec.holes == source.spec.holes else { throw Hatch.invalid }
                 // Color-only DWG edits retain the original binary pattern offsets.
                 let retain = original.spec.colorIndex != nil && spec.samePattern(as:original.spec)

@@ -280,6 +280,16 @@ for name, mode, flags in [("island-outer", 1, [3, 2, 18]), ("island-ignore", 2, 
         parent = doc.entitydb[handle]
         assert parent.get_reactors() == [h.dxf.handle]
         assert list(p.vertices) == list(parent.get_points("xyb"))
+doc, fills = read("island-relocated", 4)
+relocated = fills[-1]
+assert relocated.dxf.hatch_style == 1 and relocated.dxf.associative == 1
+assert [p.path_type_flags for p in relocated.paths] == [3, 18, 18]
+assert len(list(relocated.paths.rendering_paths(1))) == 3
+for path in relocated.paths:
+    handle, = path.source_boundary_objects
+    assert doc.entitydb[handle].get_reactors() == [relocated.dxf.handle]
+    assert list(path.vertices) == list(doc.entitydb[handle].get_points("xyb"))
+assert {v[0] for v in relocated.paths[1].vertices} == {201, 203}
 doc, fills = read("pat-library", 4)
 selected = fills[-1]
 assert selected.dxf.associative == 1 and selected.dxf.color == 30

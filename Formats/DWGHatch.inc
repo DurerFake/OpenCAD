@@ -3,7 +3,7 @@
 static int hatch_budget(const OCAddition *a,size_t *total){
     if(a->hatch_mode>3 || (a->hatch_mode && !a->restyle))return 0;
     if(a->roles){
-        if(!a->restyle || !a->loop_count || a->loop_count>512)return 0;
+        if((!a->restyle && a->kind!=10) || !a->loop_count || a->loop_count>512)return 0;
         for(unsigned i=0;i<a->loop_count;i++)if(a->roles[i]&~17u)return 0;
     }
     if(a->hatch_color>256 || a->rows>128 || (a->rows && (!a->pattern || !a->restyle)))return 0;

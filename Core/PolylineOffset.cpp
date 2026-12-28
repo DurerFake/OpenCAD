@@ -91,7 +91,8 @@ int intersections(const Edge &u,const Edge &v,P *out,double tol){
 struct Box { double x,y,X,Y; size_t i; };
 // Sweep bounding boxes and test true arcs, including overlaps on the same
 // support circle or line. Adjacent edges may share only their joint.
-bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol,OCPathAudit *audit=nullptr){
+bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol,OCPathAudit *audit=nullptr,
+            const size_t *roots=nullptr){
     std::vector<Box> boxes;
     for(size_t i=0;i<edges.size();i++){
         auto &s=edges[i];
@@ -128,9 +129,11 @@ bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol,O
             if(b.y>a.Y+tol || a.y>b.Y+tol)continue;
             size_t l=std::min(a.i,b.i),h=std::max(a.i,b.i);
             auto &u=edges[l], &v=edges[h];
-            bool same=(l<split)==(h<split);
+            bool same=roots?roots[l]==roots[h]:(l<split)==(h<split);
             bool next=same && l+1==h;
-            bool wrap=same && closed && (l==0 || l==split) && (h+1==split || h+1==edges.size());
+            bool wrap=same && closed && (roots ?
+                (l==roots[l] && (h+1==edges.size() || roots[h+1]!=l)) :
+                ((l==0 || l==split) && (h+1==split || h+1==edges.size())));
             auto conflict=[&](P p){
                 if(next && (p-u.b).length()<=tol)return false;
                 if(wrap && (p-u.a).length()<=tol)return false;
@@ -189,6 +192,59 @@ extern "C" OCPathAudit oc_audit_polyline(const OCVertexData *input,size_t count,
     }
     if(simple(edges,n,closed,tol,&result))return {1,0,0};
     return result;
+}
+
+extern "C" OCPathAudit oc_audit_rings(const OCVertexData *input,size_t count,const size_t *sizes,
+                                       size_t loops,uint16_t *depths){
+    OCPathAudit result{-1,0,0};
+    if(!input || !sizes || !depths || !loops || loops>512 || count<2 || count>20000)return result;
+    P origin{input[0].x,input[0].y};
+    double scale=0;
+    std::vector<P> points(count);
+    for(size_t i=0;i<count;i++){
+        points[i]=P{input[i].x,input[i].y}-origin;
+        if(!points[i].valid() || !std::isfinite(input[i].bulge))return result;
+        scale=std::max(scale,points[i].length());
+    }
+    const double tol=scale*1e-11;
+    if(!(tol>0) || !std::isfinite(tol))return result;
+    std::vector<size_t> starts(loops+1),roots(count);
+    std::vector<Edge> edges(count);
+    for(size_t k=0;k<loops;k++){
+        size_t a=starts[k];
+        if(sizes[k]<2 || sizes[k]>count-a)return result;
+        size_t b=starts[k+1]=a+sizes[k];
+        for(size_t i=a;i<b;i++){
+            roots[i]=a;
+            double bulge=input[i].bulge;
+            if(!makeEdge(points[i],points[i+1<b?i+1:a],std::abs(bulge)<1e-12?0:bulge,0,tol,edges[i]))return result;
+        }
+    }
+    if(starts.back()!=count)return result;
+    if(!simple(edges,count,true,tol,&result,roots.data()))return result;
+    // Disjoint simple rings need only one sample per pair. Outside a
+    // supporting disk the ray angle stays within a half-turn. Inside it
+    // the angle changes monotonically with the signed arc, even for major arcs.
+    for(size_t k=0;k<loops;k++){
+        P p=points[starts[k]];
+        depths[k]=0;
+        for(size_t j=0;j<loops;j++){
+            if(k==j)continue;
+            double winding=0;
+            for(size_t i=starts[j];i<starts[j+1];i++){
+                const auto &e=edges[i];
+                double delta=angle(e.a-p,e.b-p);
+                if(e.r && (p-e.c).length()<e.r && delta*e.sweep<0)
+                    delta+=e.sweep>0?2*pi:-2*pi;
+                winding+=delta;
+            }
+            double turns=std::abs(winding)/(2*pi);
+            if(!std::isfinite(turns) || std::min(turns,std::abs(turns-1))>1e-7)return {-1,0,0};
+            if(turns>0.5)depths[k]++;
+            else if(j==0)return {-3,starts[k],0};
+        }
+    }
+    return {1,0,0};
 }
 
 extern "C" size_t oc_offset_polyline(const OCVertexData *input,size_t count,int closed,double distance,

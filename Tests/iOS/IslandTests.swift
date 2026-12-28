@@ -35,6 +35,25 @@ final class IslandTests: XCTestCase {
         }
     }
 
+    func testGrazingArcAndLargeRing() throws {
+        let outer = try Polyline.parse("PLINE -20,-20 20,-20 20,20 -20,20 C",layer:"0")
+        let cap = try Polyline.parse("PLINE -10,0,1 10,0 C",layer:"0")
+        // Between display chords the true lower arc enters this narrow rectangle.
+        var slot = try Polyline.parse("PLINE 0.19,-11 0.2,-11 0.2,-9.997 0.19,-9.997 C",layer:"0")
+        let spec = HatchSpec(style:.solid,holes:[cap.id,slot.id])
+        XCTAssertThrowsError(try spec.build(outer,in:[cap.id:cap,slot.id:slot])) { error in
+            XCTAssertTrue(error.localizedDescription.contains("内环 1"))
+        }
+        slot.vertices[2].point.y = -10.01
+        slot.vertices[3].point.y = -10.01
+        XCTAssertNoThrow(try spec.build(outer,in:[cap.id:cap,slot.id:slot]))
+        var large = Polyline(id:1,layer:"0",closed:true)
+        var vertices = (0...4000).map { PolyVertex(point:.init(Double($0),0)) }
+        vertices += [PolyVertex(point:.init(4000,10)),PolyVertex(point:.init(0,10))]
+        large.vertices = vertices
+        XCTAssertEqual(try HatchSpec(style:.solid).build(large,in:[:]).area,40000)
+    }
+
     func testNewAndRevisedIslands() async throws {
         for ext in ["dwg","dxf"] {
             let dwg = ext == "dwg"
@@ -63,6 +82,23 @@ final class IslandTests: XCTestCase {
             XCTAssertEqual(source.spec.mode,.outer)
             XCTAssertEqual(source.links.count,3)
             XCTAssertTrue(source.verifiedReactors)
+            var moved = try XCTUnwrap(opened.polylines[source.links[1]])
+            for i in moved.vertices.indices {
+                moved.vertices[i].point.x = moved.vertices[i].point.x == 208 ? 201 : 203
+            }
+            let relocation = Edit(poly:.init(remove:[moved.id],add:[moved]))
+            let relocated = try opened.replay(History(done:[relocation]))
+            XCTAssertEqual(relocated.hatches.last?.roles,[1,16,16])
+            XCTAssertEqual(relocated.hatches.last?.area,248)
+            XCTAssertEqual(try relocated.replay(History()).hatches.last?.area,256)
+            let updatedCopy = try await Library.shared.export(second,scene:relocated,target:ext)
+            if !dwg { try storeHatchProbe(updatedCopy.bytes,"island-relocated") }
+            try updatedCopy.bytes.write(to:temp)
+            let restored = try Drawing.load(temp)
+            XCTAssertEqual(restored.hatches.last?.roles,[1,16,16])
+            XCTAssertEqual(restored.hatches.last?.area,248)
+            XCTAssertEqual(restored.hatches.last?.original?.links,source.links)
+            XCTAssertEqual(restored.hatches.last?.original?.verifiedReactors,true)
             var revised = source.spec
             revised.islandMode = .ignore
             let change = Edit(hatch:.init(boundary:source.id,spec:revised))

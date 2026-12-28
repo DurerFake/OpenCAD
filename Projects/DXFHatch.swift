@@ -68,7 +68,12 @@ enum DXFHatch {
     // Process the final DXF so that new paths already have persistent handles.
     // Retain the original bytes outside the exact fields being changed.
     static func patch(_ data: Data, scene: Drawing, handles: [UInt64:UInt64]) throws -> Data {
-        guard !scene.hatchSpecs.isEmpty else { return data }
+        var roleUpdates = [UInt64:[UInt8]]()
+        for (before,after) in zip(scene.importedHatches,scene.hatches) where before.roles != after.roles {
+            guard let id = before.original?.id, id == after.original?.id else { throw invalid }
+            if scene.hatchSpecs[id] == nil { roleUpdates[id] = after.roles }
+        }
+        guard !scene.hatchSpecs.isEmpty || !roleUpdates.isEmpty else { return data }
         guard !data.contains(0), scene.hatchSpecs.count <= 10000 else { throw invalid }
         var index = data.startIndex
         func read() throws -> Range<Int> {
@@ -103,7 +108,7 @@ enum DXFHatch {
             let field = Field(code:code,value:value,start:start,range:range)
             if code == 0 {
                 if let first = fields.first, first.code == 5, let id = UInt64(first.value,radix:16),
-                   (kind == "HATCH" && scene.hatchSpecs[id] != nil) ||
+                   (kind == "HATCH" && (scene.hatchSpecs[id] != nil || roleUpdates[id] != nil)) ||
                    ((kind == "LWPOLYLINE" || kind == "CIRCLE") && boundaries.contains(id)) {
                     records[id] = fields
                 }
@@ -154,6 +159,18 @@ enum DXFHatch {
         func pair(_ code: Int,_ value: Any) -> String { String(format:"%3d",code)+eol+String(describing:value)+eol }
         var changes = [(Range<Int>,String)]()
         var reactors = [UInt64:[UInt64]]()
+        func updateRoles(_ fields: [Field],_ roles: [UInt8]) throws {
+            let flags = fields.filter { $0.code == 92 }
+            guard flags.count == roles.count else { throw invalid }
+            for (field,role) in zip(flags,roles) {
+                guard let old = Int(field.value), old >= 0 else { throw invalid }
+                changes.append((field.range,String((old & ~17) | Int(role))))
+            }
+        }
+        for (id,roles) in roleUpdates {
+            guard let fields = records[id], fields.contains(where:{ $0.code == 75 && Int($0.value) == 1 }) else { throw invalid }
+            try updateRoles(fields,roles)
+        }
         var additions = ""
         for key in scene.hatchSpecs.keys.sorted() {
             guard let spec = scene.hatchSpecs[key] else { throw invalid }
@@ -210,12 +227,8 @@ enum DXFHatch {
                 guard f[s-1].code == 75 else { throw invalid }
                 changes.append((f[s-1].range,String(spec.mode.rawValue)))
                 if spec.mode != .normal {
-                    let flags = f.filter { $0.code == 92 }
-                    guard flags.count == hatch.roles.count else { throw invalid }
-                    for (field,role) in zip(flags,hatch.roles) {
-                        guard let old = Int(field.value), old >= 0 else { throw invalid }
-                        changes.append((field.range,String((old & ~17) | Int(role))))
-                    }
+                    guard let current = scene.hatches.first(where:{ $0.original?.id == key }) else { throw invalid }
+                    try updateRoles(f,current.roles)
                 }
                 changes.append((f[s].start..<f[t].start,style))
                 changes.append((f[g-1].range.upperBound..<last.range.upperBound,gradient.isEmpty ? "" : eol+String(gradient.dropLast())))
