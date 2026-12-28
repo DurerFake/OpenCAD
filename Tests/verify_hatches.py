@@ -280,6 +280,17 @@ for name, mode, flags in [("island-outer", 1, [3, 2, 18]), ("island-ignore", 2, 
         parent = doc.entitydb[handle]
         assert parent.get_reactors() == [h.dxf.handle]
         assert list(p.vertices) == list(parent.get_points("xyb"))
+doc, fills = read("pat-library", 4)
+selected = fills[-1]
+assert selected.dxf.associative == 1 and selected.dxf.color == 30
+first, second = selected.pattern.lines
+assert first.base_point.isclose((203, 7)) and first.offset.isclose((0, 10))
+assert list(first.dash_length_items) == [6, -4]
+assert second.base_point.isclose((201, 3)) and second.offset.isclose((-12, 0), abs_tol=1e-9)
+assert isclose(second.angle, 90) and not second.dash_length_items
+boundary, = selected.paths[0].source_boundary_objects
+assert doc.entitydb[boundary].get_reactors() == [selected.dxf.handle]
+
 doc, _ = read("poly-break", 0)
 cuts = list(doc.modelspace().query("LWPOLYLINE"))
 assert len(cuts) == 3 and all(not p.closed and p.dxf.layer == "Walls" for p in cuts)

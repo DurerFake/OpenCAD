@@ -109,6 +109,7 @@ struct HatchSpec: Codable, Equatable {
     var gradientPreset: GradientPreset?
     var gradientShift: Double?
     var gradientTint: Double?
+    var patternOrigin: HatchPoint?
     var islandMode: IslandMode? {
         didSet { if oldValue != islandMode { importedRoles = nil } }
     }
@@ -136,7 +137,7 @@ struct HatchSpec: Codable, Equatable {
 
     func samePattern(as other: HatchSpec) -> Bool {
         style == other.style && angle == other.angle && spacing == other.spacing &&
-            pattern == other.pattern && scale == other.scale
+            pattern == other.pattern && scale == other.scale && patternOrigin == other.patternOrigin
     }
 
     func build(_ outer: Polyline, in paths: [UInt64:Polyline], originalRows: [HatchRow]? = nil) throws -> Hatch {
@@ -158,6 +159,10 @@ struct HatchSpec: Codable, Equatable {
             }
         case .pat: rows = try originalRows ?? HatchRow.parse(pattern,scale:scale,rotation:a)
         default: break
+        }
+        if let origin = patternOrigin, originalRows == nil, !rows.isEmpty {
+            guard origin.x.isFinite, origin.y.isFinite else { throw Hatch.invalid }
+            for i in rows.indices { rows[i].origin += origin }
         }
         var hatch = try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true,
                               preset:gradientPreset ?? .linear,shift:gradientShift ?? 0,

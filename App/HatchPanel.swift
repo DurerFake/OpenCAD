@@ -1,7 +1,7 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct HatchPanel: View {
+    let item: Project
     let path: Polyline
     let paths: [UInt64:Polyline]
     let commit: (HatchChange) -> Void
@@ -13,10 +13,10 @@ struct HatchPanel: View {
     @State private var spec: HatchSpec
     @State private var preview: Drawing?
     @State private var error: String?
-    @State private var importing = false
     @Environment(\.dismiss) private var dismiss
 
-    init(path: Polyline, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
+    init(item: Project, path: Polyline, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
+        self.item = item
         imported = false
         self.dwg = dwg
         layerRGB = drawing.layerInfo[path.layer]?.rgb
@@ -30,7 +30,8 @@ struct HatchPanel: View {
         _spec = State(initialValue:initial)
     }
 
-    init(source: ImportedFill, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
+    init(item: Project, source: ImportedFill, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
+        self.item = item
         imported = true
         self.dwg = dwg
         layerRGB = drawing.layerInfo[source.outer.layer]?.rgb
@@ -86,21 +87,33 @@ struct HatchPanel: View {
         paths.values.filter { $0.closed && $0.id != path.id && $0.z == path.z }.sorted { $0.id < $1.id }
     }
 
-    private func loadPattern(_ result: Result<URL,Error>) {
-        do {
-            let url = try result.get()
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let handle = try FileHandle(forReadingFrom:url)
-            defer { try? handle.close() }
-            guard let bytes = try handle.read(upToCount:262145), bytes.count <= 262144,
-                  let text = String(data:bytes,encoding:.utf8) else {
-                throw CADFailure(reason:"请选择不超过 256 KB 的 UTF-8 或 ASCII 图案文件。")
+    private func origin(_ axis: Int) -> Binding<Double> {
+        Binding(get:{ spec.patternOrigin?[axis] ?? 0 },set:{ value in
+            var point = spec.patternOrigin ?? .zero
+            point[axis] = value
+            spec.patternOrigin = point == .zero ? nil : point
+        })
+    }
+
+    @ViewBuilder private var patternControls: some View {
+        if spec.style == .pat {
+            NavigationLink("选择或导入 PAT 图案") {
+                PatternBrowser(item:item) { entry in spec.pattern = entry.definition }
             }
-            _ = try HatchRow.parse(text,scale:1,rotation:0)
-            spec.pattern = text
-            refresh()
-        } catch { self.error = error.localizedDescription }
+            field("比例",$spec.scale)
+            TextEditor(text:$spec.pattern).font(.caption.monospaced()).frame(height:85)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+            Text("可编辑当前图案的定义行。多图案文件请从图案库选择。").font(.caption)
+        }
+        if spec.style == .pat || spec.style == .lines || spec.style == .grid {
+            DisclosureGroup("图案原点") {
+                field("X",origin(0))
+                field("Y",origin(1))
+                Button("对齐到外框首顶点") { spec.patternOrigin = path.vertices.first?.point }
+                Button("恢复世界坐标原点") { spec.patternOrigin = nil }
+                Text("在角度和比例生效后，按图纸坐标平移图案。边界不动。").font(.caption)
+            }
+        }
     }
 
     @ViewBuilder private var gradientControls: some View {
@@ -164,13 +177,7 @@ struct HatchPanel: View {
                     }
                     if spec.style != .solid { field("角度 (°)",$spec.angle) }
                     if spec.style == .lines || spec.style == .grid { field("间距",$spec.spacing) }
-                    if spec.style == .pat {
-                        field("比例",$spec.scale)
-                        Button("从本机导入 PAT") { importing = true }
-                        TextEditor(text:$spec.pattern).font(.caption.monospaced()).frame(height:85)
-                            .autocorrectionDisabled().textInputAutocapitalization(.never)
-                        Text("使用文件中的第一个图案。可直接编辑定义行。").font(.caption)
-                    }
+                    patternControls
                 }
                 if !spec.holes.isEmpty {
                     Section("孤岛检测") {
@@ -229,7 +236,6 @@ struct HatchPanel: View {
             }
             .onAppear { refresh() }
             .onChange(of:spec) { _ in preview = nil; error = nil }
-            .fileImporter(isPresented:$importing,allowedContentTypes:[.data],onCompletion:loadPattern)
         }
     }
 }
