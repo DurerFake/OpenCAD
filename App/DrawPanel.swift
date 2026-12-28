@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct DrawPanel: View {
-    let layers: [String]
+    let drawing: Drawing
+    let hidden: Set<String>
+    private var layers: [String] { drawing.layers }
     let commit: (Edit,String) -> Void
     @State private var kind = ShapeKind.line
     @State private var layer = "0"
@@ -34,6 +36,13 @@ struct DrawPanel: View {
                     Picker("图层",selection:$layer) {
                         ForEach(Set(layers + ["0"]).sorted(),id:\.self) { Text($0).tag($0) }
                     }
+                    NavigationLink("在图纸上点选绘制") {
+                        TouchDrawPanel(drawing:drawing,hidden:hidden,layer:layer) { edit in
+                            close()
+                            commit(edit,layer)
+                        }
+                    }.disabled(!drawing.editable(layer))
+                    if !drawing.editable(layer) { Text("图层已锁定，请选择其他图层。") }
                 }
                 Section {
                     if manual {
@@ -47,6 +56,10 @@ struct DrawPanel: View {
                             Button("开放拟合") { command = "SPLINE FIT 0,0 50,30 100,0"; manual = true }
                             Button("闭合拟合") { command = "SPLINE FIT 0,0 50,0 50,30 0,30 C"; manual = true }
                             Button("周期控制点") { command = "SPLINE CV 3 0,0 50,0 50,30 0,30 P"; manual = true }
+                        }
+                        Button("绘制正多边形") {
+                            command = "POLYGON 6 0,0 I 10"
+                            manual = true
                         }
                         Button("绘制多段线") {
                             command = "PLINE 0,0 100,0 100,50 C"
@@ -71,9 +84,9 @@ struct DrawPanel: View {
                         }
                     }
                 } footer: {
-                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nSPLINE FIT 0,0 50,30 100,0\nSPLINE CV 2 10,0 10,10,0.7071 0,10\nCV 的第三个数为权重。末尾 C 闭合，CV 末尾 P 生成周期曲线，无需重复起点。\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
+                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nSPLINE FIT 0,0 50,30 100,0\nSPLINE CV 2 10,0 10,10,0.7071 0,10\nCV 的第三个数为权重。末尾 C 闭合，CV 末尾 P 生成周期曲线，无需重复起点。\nPOLYGON 6 0,0 I 10 30\nI 内接或 C 外切，末尾为可选旋转角。\nPOLYGON 6 E 0,0 @10,0 指定边，向左构造。\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
                 }
-                if let primitive = try? Primitive(text,layer:layer) {
+                if !drawing.editable(layer) { EmptyView() } else if let primitive = try? Primitive(text,layer:layer) {
                     Section("预览") {
                         Canvas { context,size in
                             let lines = primitive.segments(id:1)

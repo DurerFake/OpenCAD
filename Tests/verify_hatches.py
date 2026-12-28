@@ -291,6 +291,15 @@ assert isclose(second.angle, 90) and not second.dash_length_items
 boundary, = selected.paths[0].source_boundary_objects
 assert doc.entitydb[boundary].get_reactors() == [selected.dxf.handle]
 
+doc, _ = read("touch-draw", 0)
+hexagon, = [p for p in doc.modelspace().query("LWPOLYLINE") if len(p) == 6]
+assert hexagon.closed and hexagon.dxf.layer == "Walls"
+points = list(hexagon.get_points("xy"))
+assert points[:2] == [(200, 0), (210, 0)]
+assert isclose(points[2][1], 75**0.5)
+for (x, y), (u, v) in zip(points, points[1:] + points[:1]):
+    assert isclose((x-u)**2 + (y-v)**2, 100)
+
 doc, _ = read("poly-break", 0)
 cuts = list(doc.modelspace().query("LWPOLYLINE"))
 assert len(cuts) == 3 and all(not p.closed and p.dxf.layer == "Walls" for p in cuts)

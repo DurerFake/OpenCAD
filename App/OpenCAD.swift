@@ -545,7 +545,7 @@ struct Viewer: View {
             }
         }
         .sheet(isPresented:$adding) {
-            DrawPanel(layers:drawing.layers) { edit,layer in
+            DrawPanel(drawing:drawing,hidden:hidden) { edit,layer in
                 var state = drawing.history
                 state.done.append(edit)
                 state.redo.removeAll()

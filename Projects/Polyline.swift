@@ -35,6 +35,7 @@ struct Polyline: Identifiable, Codable, Equatable {
 
     static func parse(_ text: String,layer: String) throws -> Polyline {
         var args = text.uppercased().split(whereSeparator:{ $0.isWhitespace })
+        if args.first == "POLYGON" { return try PolygonMode.parse(args,layer:layer) }
         guard args.first == "PLINE" else { throw invalid }
         args.removeFirst()
         var result = Polyline(id:newID,layer:layer)
