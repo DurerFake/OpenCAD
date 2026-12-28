@@ -342,6 +342,107 @@ struct Viewer: View {
         }
         return result
     }
+    private func handleTap(_ point: CGPoint,size: CGSize) {
+        if let picking {
+            if picking == .region {
+                guard camera.yaw == 0 && camera.pitch == 0 && !orbit else {
+                    failure = "请切换到俯视平移模式再取点。"
+                    return
+                }
+                chooseRegion(camera.model(point,in:drawing,size:size),nil)
+                return
+            }
+            guard let picked = camera.pickLine(point,in:drawing,size:size,hidden:hidden,mode:picking) else {
+                failure = picking.rawValue; return
+            }
+            guard drawing.editable(picked.layer,block:picked.block) else {
+                failure = "所选对象或所属图块位于锁定图层，可查看和测量。"
+                return
+            }
+            if picking != .array && drawing.owners[drawing.arrayID(picked)] != nil {
+                failure = "这是关联阵列成员。请编辑源图元，或通过“创建或修改阵列”解除关联。"
+                return
+            }
+            if picking == .group {
+                groupSource = picked
+            } else if picking == .curve {
+                curveSource = CurveEdit(in:drawing,id:picked.id)
+            } else if picking == .properties {
+                propertyTarget = PropertyTarget(line:picked)
+            } else if picking == .dimension {
+                dimensionSource = picked
+            } else if picking == .hatch {
+                if let path = drawing.polylines[picked.id] ?? drawing.circles[picked.id]?.boundary(id:picked.id,layer:picked.layer) {
+                    hatchSource = HatchRegion(path:path)
+                }
+            } else if picking == .spline {
+                pickedSpline = drawing.splines[picked.id]
+                editingSpline = true
+            } else if picking == .poly {
+                polySource = drawing.polylines[picked.id]
+            } else if picking == .block {
+                blockSource = picked
+            } else if picking == .array {
+                let source = drawing.owners[picked.id] ?? drawing.arrayRoots[picked.id] ?? picked.id
+                patternSource = drawing.arrayObjects([source])[source]
+            } else if picking != .pair { selected = picked }
+            else if firstLine == nil { firstLine = picked }
+            else if firstLine?.id == picked.id { failure = "请选择不同的边界图元" }
+            else { secondLine = picked }
+            return
+        }
+        guard ruler.mode != .off else { return }
+        ruler.tap(point,camera:camera,drawing:drawing,size:size,hidden:hidden)
+    }
+
+    private var drawingCanvas: some View {
+        GeometryReader { proxy in
+          Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
+            .accessibilityElement(children:.ignore)
+            .accessibilityLabel("图纸画布")
+            .accessibilityIdentifier("viewer.canvas")
+            .accessibilityValue(String(format:"缩放 %.5g 倍，%d 条线段，%d 个面",camera.zoom,drawing.lines.count,drawing.faces.count))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: camera = adjusted(.zero,1.25)
+                case .decrement: camera = adjusted(.zero,0.8)
+                @unknown default: break
+                }
+            }
+            .onAppear {
+                canvasSize = proxy.size
+                camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:proxy.size)
+            }
+            .onChange(of:proxy.size) { size in
+                let old = min(canvasSize.width,canvasSize.height)
+                if old > 0 {
+                    let ratio = min(size.width,size.height)/old
+                    camera.offset.width *= ratio
+                    camera.offset.height *= ratio
+                }
+                canvasSize = size
+            }
+            .overlay { TextOverlay(drawing:drawing,camera:adjusted(drag,scale),hidden:hidden,query:query) }
+            .overlay { Ruler(camera:adjusted(drag,scale),drawing:drawing,value:ruler) }
+            .contentShape(Rectangle())
+            .gesture(DragGesture().updating($drag) { v,state,_ in state = v.translation }
+                .onEnded { camera = adjusted($0.translation,1) })
+            .simultaneousGesture(MagnificationGesture().updating($scale) { v,state,_ in state = v }
+                .onEnded { camera = adjusted(.zero,$0) })
+            .onTapGesture { handleTap($0,size:proxy.size) }
+            .overlay {
+                if drawing.lines.isEmpty && drawing.labels.isEmpty && drawing.faces.isEmpty && drawing.hatches.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
+            }
+            .overlay {
+                if camera.yaw == 0 && camera.pitch == 0 && !orbit {
+                    Markup(drawing:drawing,camera:adjusted(drag,scale),marks:marks,tool:pen) { mark in
+                        saveMarks(marks + [mark])
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing:0) {
             HStack {
@@ -376,98 +477,7 @@ struct Viewer: View {
                         .frame(maxWidth:.infinity).padding(9).background(.orange.opacity(0.14))
                 }.foregroundStyle(.orange).font(.subheadline)
             }
-            GeometryReader { proxy in
-              Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
-                .accessibilityElement(children:.ignore)
-                .accessibilityLabel("图纸画布")
-                .accessibilityIdentifier("viewer.canvas")
-                .accessibilityValue(String(format:"缩放 %.5g 倍，%d 条线段，%d 个面",camera.zoom,drawing.lines.count,drawing.faces.count))
-                .accessibilityAdjustableAction { direction in
-                    camera = adjusted(.zero,direction == .increment ? 1.25 : 0.8)
-                }
-                .onAppear {
-                    canvasSize = proxy.size
-                    camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:proxy.size)
-                }
-                .onChange(of:proxy.size) { size in
-                    let old = min(canvasSize.width,canvasSize.height)
-                    if old > 0 {
-                        let ratio = min(size.width,size.height)/old
-                        camera.offset.width *= ratio
-                        camera.offset.height *= ratio
-                    }
-                    canvasSize = size
-                }
-                .overlay { TextOverlay(drawing:drawing,camera:adjusted(drag,scale),hidden:hidden,query:query) }
-                .overlay { Ruler(camera:adjusted(drag,scale),drawing:drawing,value:ruler) }
-                .contentShape(Rectangle())
-                .gesture(DragGesture().updating($drag) { v,state,_ in state = v.translation }
-                    .onEnded { camera = adjusted($0.translation,1) })
-                .simultaneousGesture(MagnificationGesture().updating($scale) { v,state,_ in state = v }
-                    .onEnded { camera = adjusted(.zero,$0) })
-                .onTapGesture { point in
-                    if let picking {
-                        if picking == .region {
-                            guard camera.yaw == 0 && camera.pitch == 0 && !orbit else {
-                                failure = "请切换到俯视平移模式再取点。"
-                                return
-                            }
-                            chooseRegion(camera.model(point,in:drawing,size:proxy.size),nil)
-                            return
-                        }
-                        guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:picking) else {
-                            failure = picking.rawValue; return
-                        }
-                        guard drawing.editable(picked.layer,block:picked.block) else {
-                            failure = "所选对象或所属图块位于锁定图层，可查看和测量。"
-                            return
-                        }
-                        if picking != .array && drawing.owners[drawing.arrayID(picked)] != nil {
-                            failure = "这是关联阵列成员。请编辑源图元，或通过“创建或修改阵列”解除关联。"
-                            return
-                        }
-                        if picking == .group {
-                            groupSource = picked
-                        } else if picking == .curve {
-                            curveSource = CurveEdit(in:drawing,id:picked.id)
-                        } else if picking == .properties {
-                            propertyTarget = PropertyTarget(line:picked)
-                        } else if picking == .dimension {
-                            dimensionSource = picked
-                        } else if picking == .hatch {
-                            if let path = drawing.polylines[picked.id] ?? drawing.circles[picked.id]?.boundary(id:picked.id,layer:picked.layer) {
-                                hatchSource = HatchRegion(path:path)
-                            }
-                        } else if picking == .spline {
-                            pickedSpline = drawing.splines[picked.id]
-                            editingSpline = true
-                        } else if picking == .poly {
-                            polySource = drawing.polylines[picked.id]
-                        } else if picking == .block {
-                            blockSource = picked
-                        } else if picking == .array {
-                            let source = drawing.owners[picked.id] ?? drawing.arrayRoots[picked.id] ?? picked.id
-                            patternSource = drawing.arrayObjects([source])[source]
-                        } else if picking != .pair { selected = picked }
-                        else if firstLine == nil { firstLine = picked }
-                        else if firstLine?.id == picked.id { failure = "请选择不同的边界图元" }
-                        else { secondLine = picked }
-                        return
-                    }
-                    guard ruler.mode != .off else { return }
-                    ruler.tap(point,camera:camera,drawing:drawing,size:proxy.size,hidden:hidden)
-                }
-                .overlay {
-                    if drawing.lines.isEmpty && drawing.labels.isEmpty && drawing.faces.isEmpty && drawing.hatches.isEmpty { Button("无可预览内容 · 查看报告") { panel = true } }
-                }
-                .overlay {
-                    if camera.yaw == 0 && camera.pitch == 0 && !orbit {
-                        Markup(drawing:drawing,camera:adjusted(drag,scale),marks:marks,tool:pen) { mark in
-                            saveMarks(marks + [mark])
-                        }
-                    }
-                }
-            }
+            drawingCanvas
             if ruler.mode != .off {
                 MeasurementBar(ruler:$ruler,hasFaces:!drawing.faces.isEmpty)
             }
