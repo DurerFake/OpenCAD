@@ -172,6 +172,16 @@ struct HatchPanel: View {
                         Text("使用文件中的第一个图案。可直接编辑定义行。").font(.caption)
                     }
                 }
+                if !spec.holes.isEmpty {
+                    Section("孤岛检测") {
+                        Picker("处理方式",selection:Binding(get:{ spec.mode },set:{ mode in
+                            spec.islandMode = mode
+                        })) {
+                            ForEach(IslandMode.allCases,id:\.self) { Text($0.title).tag($0) }
+                        }.pickerStyle(.segmented)
+                        Text("交替按嵌套层数轮流填充。仅外层在第一层孔洞处停止。忽略孤岛填满外框。三种方式均保留所选边界。").font(.caption)
+                    }
+                }
                 if !imported && !candidates.isEmpty {
                     Section("孔洞与孤岛 · 选择外框内的闭合路径") {
                         ForEach(candidates) { other in

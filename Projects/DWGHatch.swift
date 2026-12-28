@@ -7,11 +7,13 @@ final class DWGHatchBatch {
     private(set) var entries = [OCAddition]()
     private var names = [UnsafeMutablePointer<CChar>]()
     private var loops = [UnsafeMutablePointer<UInt64>]()
+    private var roleBuffers = [UnsafeMutablePointer<UInt8>]()
     private var fresh = [UInt64]()
     private var budget = 16_000_000
 
     deinit {
         for p in names { free(p) }
+        for p in roleBuffers { p.deallocate() }
         for p in loops { p.deallocate() }
         for p in buffers { p.deallocate() }
         for p in dashes { p.deallocate() }
@@ -48,10 +50,11 @@ final class DWGHatchBatch {
                 } else {
                     guard hatch.firstRGB == base.firstRGB, hatch.followsLayer == base.followsLayer else { throw invalid }
                 }
-                if spec.samePattern(as:source.spec) {
+                if spec.samePattern(as:source.spec) && spec.mode == source.spec.mode && hatch.roles == base.roles {
                     if entry.hatch_color != 0 || !changed.isEmpty { entries.append(entry) }
                     continue
                 }
+                if spec.mode != .normal && (spec.mode != source.spec.mode || hatch.roles != base.roles) { setRoles(hatch,entry:&entry) }
                 try pattern(hatch,entry:&entry)
             }
             entries.append(entry)
@@ -60,9 +63,18 @@ final class DWGHatchBatch {
         fresh = pending.sorted()
     }
 
+    private func setRoles(_ hatch: Hatch,entry: inout OCAddition) {
+        let storage = UnsafeMutablePointer<UInt8>.allocate(capacity:hatch.roles.count)
+        roleBuffers.append(storage)
+        for (i,role) in hatch.roles.enumerated() { storage.advanced(by:i).initialize(to:role) }
+        entry.loop_count = UInt32(hatch.roles.count)
+        entry.roles = UnsafePointer(storage)
+    }
+
     private func pattern(_ hatch: Hatch,entry: inout OCAddition) throws {
         let invalid = DXFHatch.invalid
         guard hatch.rows.count <= 128 else { throw invalid }
+        entry.hatch_mode = UInt32(hatch.islandMode.rawValue+1)
         entry.restyle = 1
         entry.rows = UInt32(hatch.rows.count)
         if !hatch.rows.isEmpty {
@@ -118,6 +130,7 @@ final class DWGHatchBatch {
             entry.hatch_color = UInt32(index)
             entry.a.z = boundary.z
             entry.loops = UnsafePointer(buffer)
+            if spec.mode != .normal { setRoles(hatch,entry:&entry) }
             entry.loop_count = UInt32(ids.count)
             try pattern(hatch,entry:&entry)
             additions.append(entry)

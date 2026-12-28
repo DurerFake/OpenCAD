@@ -398,7 +398,13 @@ int main(int argc,char **argv){
         OCHatchRow rows[]={{0,0,0,0,6,0,NULL},{acos(-1.)/2,0,0,-4,0,2,dashes}};
         OCAddition a={.target=0x31,.kind=10,.restyle=1,.rows=2,.pattern=rows};
         int recolor=argc==4 && !strcmp(argv[1],"--hatch-fixed");
-        if(recolor)a.hatch_color=30;
+        uint8_t roles[]={1,16};
+        if(recolor){
+            a.hatch_color=30;
+            a.roles=roles;
+            a.loop_count=2;
+            a.hatch_mode=2;
+        }
         OCCurveUpdate curve={.handle=0x30,.center={3,0,0},.radius=7};
         int status=oc_append_dwg(argv[2],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length);
         printf("DWG hatch status %d length %zu\n",status,length);
@@ -413,6 +419,7 @@ int main(int argc,char **argv){
         assert(obj && obj->fixedtype==DWG_TYPE_HATCH);
         Dwg_Entity_HATCH *h=obj->tio.entity->tio.HATCH;
         assert(obj->tio.entity->color.index==(recolor?30:4));
+        if(recolor)assert(h->style==1 && h->paths[1].flag==16);
         assert(h->is_associative && h->num_paths==2 && h->num_deflines==2);
         for(unsigned j=0;j<2;j++){
             Dwg_HATCH_Path *p=h->paths+j;
@@ -428,6 +435,8 @@ int main(int argc,char **argv){
         assert(!oc_append_dwg(argv[3],input,n,NULL,0,NULL,0,&a,1,&seed,&output,&length));
         free(output);
         a.restyle=0;
+        a.roles=NULL;
+        a.hatch_mode=0;
         curve.radius=1;
         assert(!oc_append_dwg(argv[3],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length));
         free(output);

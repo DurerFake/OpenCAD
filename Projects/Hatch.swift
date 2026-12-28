@@ -82,6 +82,18 @@ enum GradientPreset: String, CaseIterable, Codable {
     }
 }
 
+enum IslandMode: Int, Codable, CaseIterable {
+    case normal, outer, ignore
+
+    var title: String {
+        switch self {
+        case .normal: return "交替"
+        case .outer: return "仅外层"
+        case .ignore: return "忽略孤岛"
+        }
+    }
+}
+
 struct HatchSpec: Codable, Equatable {
     var style = HatchStyle.lines
     var angle = 45.0
@@ -97,6 +109,11 @@ struct HatchSpec: Codable, Equatable {
     var gradientPreset: GradientPreset?
     var gradientShift: Double?
     var gradientTint: Double?
+    var islandMode: IslandMode? {
+        didSet { if oldValue != islandMode { importedRoles = nil } }
+    }
+    var importedRoles: [UInt8]?
+    var mode: IslandMode { islandMode ?? .normal }
 
     // Retain a supplied second stop on import. Regenerate it only when
     // the user adjusts the base color or moves the tint slider.
@@ -143,7 +160,8 @@ struct HatchSpec: Codable, Equatable {
         default: break
         }
         var hatch = try Hatch(layer:outer.layer,paths:loops,gradient:style == .gradient,angle:a,rows:rows,validateHoles:true,
-                              preset:gradientPreset ?? .linear,shift:gradientShift ?? 0)
+                              preset:gradientPreset ?? .linear,shift:gradientShift ?? 0,
+                              mode:mode,roles:importedRoles)
         hatch.followsLayer = colorIndex == 256 && style != .gradient
         hatch.firstRGB = firstRGB ?? (style == .gradient ? 0x19387a : 0x39b7a6)
         if style == .gradient, let tint = gradientTint {
@@ -162,6 +180,8 @@ struct Hatch {
     static var dense: CADFailure { CADFailure(reason:"填充过密或边界过复杂，请增大间距或简化边界。") }
     let layer: String
     let rows: [HatchRow]
+    let islandMode: IslandMode
+    let roles: [UInt8]
     var followsLayer = false
     var blockColorLayer: String?
     var original: ImportedFill?
@@ -229,7 +249,9 @@ struct Hatch {
     }
 
     init(layer: String,paths: [Polyline],gradient: Bool,angle: Double,rows: [HatchRow],validateHoles: Bool = false,
-         preset: GradientPreset = .linear, shift: Double = 0) throws {
+         preset: GradientPreset = .linear, shift: Double = 0,
+         mode: IslandMode = .normal, roles supplied: [UInt8]? = nil) throws {
+        islandMode = mode
         gradientPreset = gradient ? preset : nil
         gradientShift = gradient ? shift : 0
         guard (0...1).contains(gradientShift) else { throw Self.invalid }
@@ -248,6 +270,9 @@ struct Hatch {
             rings.append(ring)
             guard edges.count <= 20000 else { throw Self.dense }
         }
+        func inside(_ p: HatchPoint,_ ring: [Edge]) -> Bool {
+            ring.reduce(false) { value,e in value != (e.crosses(p.y) && e.x(p.y)>p.x) }
+        }
         if validateHoles {
             guard edges.count <= 3000 else { throw Self.dense }
             for (i,path) in paths.enumerated() {
@@ -259,9 +284,6 @@ struct Hatch {
                         guard simd_distance(center,hole.point) < circle.radius else { throw Self.invalid }
                     }
                 }
-            }
-            func inside(_ p: HatchPoint,_ ring: [Edge]) -> Bool {
-                ring.reduce(false) { value,e in value != (e.crosses(p.y) && e.x(p.y)>p.x) }
             }
             func side(_ e: Edge,_ p: HatchPoint) -> Double {
                 (e.b.x-e.a.x)*(p.y-e.a.y)-(e.b.y-e.a.y)*(p.x-e.a.x)
@@ -282,6 +304,28 @@ struct Hatch {
                 }
             }
         }
+        // Keep every loop for export and reactors. Filter only the edges
+        // used by scan conversion, pattern clipping and gradient bounds.
+        var flags = [UInt8](repeating:0,count:rings.count)
+        flags[0] = 1
+        if mode != .normal {
+            if let supplied {
+                guard supplied.count == rings.count else { throw Self.invalid }
+                flags = supplied
+            } else if mode == .outer && rings.count > 1 {
+                guard validateHoles, rings.count <= 512 else { throw Self.invalid }
+                for i in rings.indices.dropFirst() {
+                    let nested = rings.indices.dropFirst().contains { j in
+                        i != j && inside(rings[i][0].a,rings[j])
+                    }
+                    if !nested { flags[i] = 16 }
+                }
+            }
+            let mask: UInt8 = mode == .outer ? 17 : 1
+            edges = rings.indices.filter { flags[$0] & mask != 0 }.flatMap { rings[$0] }
+            guard !edges.isEmpty else { throw Self.invalid }
+        }
+        roles = flags
         let levels = Set(edges.map { $0.a.y }).sorted()
         guard levels.count >= 2, levels.count*edges.count <= 8000000 else { throw Self.dense }
         let xs = edges.map { $0.a.x }
@@ -418,8 +462,11 @@ extension Drawing {
             }
             preset = parsed
         }
+        guard let mode = IslandMode(rawValue:Int(source.islandMode)), paths.count <= 512 else { throw Hatch.invalid }
+        let flags = mode == .normal || paths.count == 1 ? nil :
+            source.roles.map { Array(UnsafeBufferPointer(start:$0,count:paths.count)) }
         var h = try Hatch(layer:layer,paths:paths,gradient:source.gradient != 0,angle:source.angle,rows:rows,
-                          preset:preset,shift:source.gradientShift)
+                          preset:preset,shift:source.gradientShift,mode:mode,roles:flags)
         if source.hasColors != 0 {
             h.firstRGB = source.firstRGB
             h.lastRGB = source.lastRGB
@@ -439,6 +486,7 @@ extension Drawing {
         }
         guard let outer = paths.first else { throw Hatch.invalid }
         var spec = HatchSpec(style:source.gradient != 0 ? .gradient : (rows.isEmpty ? .solid : .pat))
+        if mode != .normal { spec.islandMode = mode; spec.importedRoles = flags }
         spec.angle = source.gradient == 0 ? 0 : source.angle * 180 / Double.pi
         if source.gradient != 0 {
             spec.gradientPreset = preset
@@ -512,7 +560,8 @@ extension Drawing {
                     }
                     current = try Hatch(layer:fill.layer,paths:paths,gradient:source.spec.style == .gradient,
                                         angle:source.spec.angle * .pi / 180,rows:fill.rows,validateHoles:true,
-                                        preset:source.spec.gradientPreset ?? .linear,shift:source.spec.gradientShift ?? 0)
+                                        preset:source.spec.gradientPreset ?? .linear,shift:source.spec.gradientShift ?? 0,
+                                        mode:source.spec.mode,roles:source.spec.importedRoles)
                     current.gradientTint = fill.gradientTint
                     current.firstRGB = fill.firstRGB
                     current.lastRGB = fill.lastRGB

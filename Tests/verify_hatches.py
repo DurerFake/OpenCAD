@@ -264,6 +264,22 @@ for name in ("circle-links", "circle-resized", "circle-new"):
         assert doc.entitydb["33"].dxf.center.x == (67 if resized else 65)
         assert doc.entitydb["33"].dxf.radius == (8 if resized else 9)
         assert doc.entitydb["34"][0][0] == (48 if resized else 49)
+for name, mode, flags in [("island-outer", 1, [3, 2, 18]), ("island-ignore", 2, [3, 2, 2])]:
+    doc, fills = read(name, 4)
+    h = fills[-1]
+    assert h.dxf.hatch_style == mode and h.dxf.associative == 1
+    assert [p.path_type_flags for p in h.paths] == flags
+    visible = list(h.paths.rendering_paths(h.dxf.hatch_style))
+    assert len(visible) == 3-mode
+    def square_area(path):
+        x = [p[0] for p in path.vertices]
+        return (max(x)-min(x))**2
+    assert sum((-1)**i*square_area(p) for i,p in enumerate(visible)) == (256 if mode == 1 else 400)
+    for p in h.paths:
+        handle, = p.source_boundary_objects
+        parent = doc.entitydb[handle]
+        assert parent.get_reactors() == [h.dxf.handle]
+        assert list(p.vertices) == list(parent.get_points("xyb"))
 doc, _ = read("poly-break", 0)
 cuts = list(doc.modelspace().query("LWPOLYLINE"))
 assert len(cuts) == 3 and all(not p.closed and p.dxf.layer == "Walls" for p in cuts)

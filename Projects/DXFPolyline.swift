@@ -52,7 +52,7 @@ enum DXFPolyline {
             }
             for (k,link) in source.links.enumerated() {
                 let flags = try take(92)
-                if flags == (k == 0 ? "1" : "0") {
+                if flags == (k == 0 ? "1" : "0") || (k != 0 && flags == "16") {
                     guard try take(93) == "1", try take(72) == "2" else { throw invalid }
                     let begin = i
                     guard let x = Double(try take(10)), let y = Double(try take(20)),
@@ -71,7 +71,7 @@ enum DXFPolyline {
                     }
                     continue
                 }
-                guard flags == (k == 0 ? "3" : "2"), circles[link] == nil else { throw invalid }
+                guard flags == (k == 0 ? "3" : "2") || (k != 0 && flags == "18"), circles[link] == nil else { throw invalid }
                 let begin = i
                 let arcs = try take(72)
                 guard ["0","1"].contains(arcs), try take(73) == "1",

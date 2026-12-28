@@ -82,11 +82,12 @@ static size_t encode_fill(uint8_t *record,Dwg_Data *d,const OCAddition *a,
     emit(p,&pos,1,1);
     hatch_bl(p,&pos,a->loop_count);
     for(unsigned j=0;j<a->loop_count;j++){
+        unsigned role=a->roles?a->roles[j]:(j?0:1);
         Dwg_Object *o=dwg_resolve_handle(d,a->loops[j]);
         if(!o || !o->tio.entity)return 0;
         if(o->fixedtype==DWG_TYPE_CIRCLE){
             const Dwg_Entity_CIRCLE *c=o->tio.entity->tio.CIRCLE;
-            hatch_bl(p,&pos,j?0:1);
+            hatch_bl(p,&pos,role);
             hatch_bl(p,&pos,1);
             emit(p,&pos,8,2);
             emit_double(p,&pos,c->center.x); emit_double(p,&pos,c->center.y);
@@ -95,7 +96,7 @@ static size_t encode_fill(uint8_t *record,Dwg_Data *d,const OCAddition *a,
             emit(p,&pos,1,1);
         }else{
             const Dwg_Entity_LWPOLYLINE *v=o->tio.entity->tio.LWPOLYLINE;
-            hatch_bl(p,&pos,j?2:3);
+            hatch_bl(p,&pos,role|2);
             emit(p,&pos,1,v->num_bulges!=0);
             emit(p,&pos,1,1);
             hatch_bl(p,&pos,v->num_points);
@@ -108,7 +109,7 @@ static size_t encode_fill(uint8_t *record,Dwg_Data *d,const OCAddition *a,
         }
         hatch_bl(p,&pos,1);
     }
-    hatch_bs(p,&pos,0);
+    hatch_bs(p,&pos,a->hatch_mode?a->hatch_mode-1:0);
     hatch_bs(p,&pos,a->rows?2:1);
     if(a->rows){
         emit_bd(p,&pos,0); emit_bd(p,&pos,1); emit(p,&pos,1,0);

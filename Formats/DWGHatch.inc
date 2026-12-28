@@ -1,6 +1,11 @@
 // R2000 updates to existing fills. Do not create, remove or redirect a handle.
 // Verify the complete old pattern suffix before touching any bits.
 static int hatch_budget(const OCAddition *a,size_t *total){
+    if(a->hatch_mode>3 || (a->hatch_mode && !a->restyle))return 0;
+    if(a->roles){
+        if(!a->restyle || !a->loop_count || a->loop_count>512)return 0;
+        for(unsigned i=0;i<a->loop_count;i++)if(a->roles[i]&~17u)return 0;
+    }
     if(a->hatch_color>256 || a->rows>128 || (a->rows && (!a->pattern || !a->restyle)))return 0;
     for(unsigned i=0;i<a->rows;i++){
         const OCHatchRow *r=a->pattern+i;
@@ -154,20 +159,21 @@ fail:
 }
 
 static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const OCCurveUpdate *curves,size_t count,
-                       const OCAddition *targets,size_t num){
+                       const OCAddition *targets,size_t num,const uint8_t *roles){
     if(h->num_paths>512 || !h->paths)return 0;
     hatch_bl(out,pos,h->num_paths);
     for(unsigned i=0;i<h->num_paths;i++){
         const Dwg_HATCH_Path *path=h->paths+i;
+        unsigned flags=roles?((path->flag&~17u)|roles[i]):path->flag;
         if(*pos+480>32768*8)return 0;
         if(path->flag&2){
             const OCAddition *edit=linked_path(path,targets,num);
             unsigned n=edit?edit->vertex_count:path->num_segs_or_paths;
-            if(!path->closed || path->num_boundary_handles!=1 || !path->polyline_paths ||
+            if(!path->closed || path->num_boundary_handles>1 || !path->polyline_paths ||
                n<2 || n>2000 || (edit && !edit->vertices))return 0;
             int bulges=path->bulges_present;
             if(edit)for(unsigned j=0;j<n;j++)if(edit->vertices[j].bulge)bulges=1;
-            hatch_bl(out,pos,path->flag);
+            hatch_bl(out,pos,flags);
             emit(out,pos,1,bulges);
             emit(out,pos,1,1);
             hatch_bl(out,pos,n);
@@ -179,14 +185,14 @@ static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const 
                 emit_double(out,pos,x);emit_double(out,pos,y);
                 if(bulges)emit_bd(out,pos,b);
             }
-            hatch_bl(out,pos,1);
+            hatch_bl(out,pos,path->num_boundary_handles);
             continue;
         }
         if(path->num_segs_or_paths!=1 || !path->segs ||
-           path->segs->curve_type!=2 || path->num_boundary_handles!=1)return 0;
+           path->segs->curve_type!=2 || path->num_boundary_handles>1)return 0;
         const Dwg_HATCH_PathSeg *s=path->segs;
         const OCCurveUpdate *u=hatch_update(path,curves,count);
-        hatch_bl(out,pos,path->flag);
+        hatch_bl(out,pos,flags);
         hatch_bl(out,pos,1);
         emit(out,pos,8,2);
         emit_double(out,pos,u?u->center.x:s->center.x);
@@ -195,7 +201,7 @@ static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const 
         emit_bd(out,pos,s->start_angle);
         emit_bd(out,pos,s->end_angle);
         emit(out,pos,1,s->is_ccw);
-        hatch_bl(out,pos,1);
+        hatch_bl(out,pos,path->num_boundary_handles);
     }
     return 1;
 }
@@ -242,16 +248,17 @@ static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const 
         emit(p,&pos,1,!a->rows);
         emit(p,&pos,1,h->is_associative);
     }
-    int changed=0;
+    if(a->roles && a->loop_count!=h->num_paths)return 0;
+    int changed=a->roles!=NULL;
     for(unsigned i=0;i<h->num_paths;i++)if(hatch_update(h->paths+i,curves,count) || linked_path(h->paths+i,targets,num))changed=1;
     if(changed){
         // Validate and stage both ring streams within the R2000 record limit.
         uint8_t *buf=calloc(1,32768);
         if(!buf)return 0;
         size_t n=0;
-        int valid=hatch_rings(buf,&n,h,NULL,0,NULL,0) && n==stop-at && hatch_match(old,at,buf,n);
+        int valid=hatch_rings(buf,&n,h,NULL,0,NULL,0,NULL) && n==stop-at && hatch_match(old,at,buf,n);
         n=0;
-        valid=valid && hatch_rings(buf,&n,h,curves,count,targets,num) && pos+n<32768*8;
+        valid=valid && hatch_rings(buf,&n,h,curves,count,targets,num,a->roles) && pos+n<32768*8;
         if(valid)for(size_t i=0;i<n;i++)emit(p,&pos,1,bits(buf,i,1));
         free(buf);
         if(!valid)return 0;
@@ -260,7 +267,7 @@ static int replace_hatch(uint8_t *record,const uint8_t *old,Dwg_Object *o,const 
         for(;at<stop;at++)emit(p,&pos,1,bits(old,at,1));
     }
     if(a->restyle){
-        hatch_bs(p,&pos,h->style);
+        hatch_bs(p,&pos,a->hatch_mode?a->hatch_mode-1:h->style);
         hatch_bs(p,&pos,a->rows?2:1);
         if(a->rows){
             emit_bd(p,&pos,0);

@@ -32,6 +32,10 @@ static void style(void *ctx,const char *name,uint32_t layer,uint32_t rgb,unsigne
 static unsigned fills;
 static void fill(void *ctx,uint64_t id,const char *layer,const OCHatch *h){
     ++fills;
+    if(strstr((const char*)ctx,"Islands.")){
+        assert(h->islandMode==fills-1 && h->vertices==12 && h->roles);
+        assert(h->roles[0]==1 && h->roles[1]==16 && !h->roles[2]);
+    }
     if(strstr((const char*)ctx,"Gradients.dxf")){
         const char *names[]={"LINEAR","CYLINDER","INVCYLINDER","SPHERICAL","HEMISPHERICAL",
                              "CURVED","INVSPHERICAL","INVHEMISPHERICAL","INVCURVED"};
@@ -280,6 +284,7 @@ int main(int argc,char **argv){
         if(strstr(argv[i],"Vertical."))assert(!code && labels==4 && !unsupported);
         if(strstr(argv[i],"MixedHan."))assert(!code && labels==6 && !unsupported);
         if(strstr(argv[i],"Gradients.dxf"))assert(!code && fills==9 && labels==9 && !unsupported);
+        if(strstr(argv[i],"Islands."))assert(!code && fills==3 && !unsupported);
         if(strstr(argv[i],"Shell."))assert(!code && polygons==11 && faces==22 && !unsupported);
         if(strstr(argv[i],"Mesh.")) assert(polygons==1 && faces==2);
         if(strstr(argv[i],"Paragraph.")) assert(!code && labels==3 && !unsupported);

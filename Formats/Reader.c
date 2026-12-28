@@ -190,7 +190,7 @@ static int explicit_dxf_bylayer(const Dwg_Color *c) {
     return c->index==256 && c->rgb==0xc2000000u && !(c->flag&0x80);
 }
 static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
-    if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || (p->style!=0 && p->num_paths>1) || !p->paths ||
+    if(!p || !s->hatch || (s->depth && (!s->instance || s->dimension)) || !PLANAR(p) || p->style>2 || !p->paths ||
        !p->num_paths || p->num_paths>512 || p->num_deflines>128 ||
        (p->num_deflines && !p->deflines) || (!p->is_solid_fill && !p->is_gradient_fill && !p->num_deflines)) return 0;
     OCHatchRow rows[128];
@@ -219,6 +219,10 @@ static int hatch(Sink *s, Dwg_Entity_HATCH *p,unsigned aci,Dwg_Data *drawing) {
         value.lastRGB=p->colors[1-first].color.rgb & 0xffffff;
     }
     s->remaining-=total;
+    uint8_t roles[512];
+    for(unsigned i=0;i<p->num_paths;i++)roles[i]=(uint8_t)(p->paths[i].flag&17);
+    value.roles=roles;
+    value.islandMode=p->style;
     value.colorIndex=aci<=256?aci:0;
     if((aci || s->dxf) && p->is_associative && drawing){
         value.verifiedReactors=1;

@@ -11,7 +11,8 @@ enum DXFHatch {
         let paths = scene.fillPaths(Set(added).union(scene.hatchSpecs.values.flatMap { $0.holes }))
         for (i,a) in scene.hatches.enumerated() {
             let b = check.hatches[i]
-            guard a.block == b.block, a.layer == b.layer, near(a.area,b.area),
+            guard a.islandMode == b.islandMode, a.roles == b.roles,
+                  a.block == b.block, a.layer == b.layer, near(a.area,b.area),
                   a.firstRGB == b.firstRGB, a.lastRGB == b.lastRGB,
                   a.gradientPreset == b.gradientPreset, a.gradientTint == b.gradientTint, near(a.gradientShift,b.gradientShift),
                   a.gradientV.count == b.gradientV.count,
@@ -206,6 +207,16 @@ enum DXFHatch {
                 changes.append((f[4].start..<f[sub].start,color))
                 changes.append((f[n].range,name))
                 changes.append((f[n+1].range,solid ? "1" : "0"))
+                guard f[s-1].code == 75 else { throw invalid }
+                changes.append((f[s-1].range,String(spec.mode.rawValue)))
+                if spec.mode != .normal {
+                    let flags = f.filter { $0.code == 92 }
+                    guard flags.count == hatch.roles.count else { throw invalid }
+                    for (field,role) in zip(flags,hatch.roles) {
+                        guard let old = Int(field.value), old >= 0 else { throw invalid }
+                        changes.append((field.range,String((old & ~17) | Int(role))))
+                    }
+                }
                 changes.append((f[s].start..<f[t].start,style))
                 changes.append((f[g-1].range.upperBound..<last.range.upperBound,gradient.isEmpty ? "" : eol+String(gradient.dropLast())))
             } else {
@@ -214,25 +225,26 @@ enum DXFHatch {
                 additions += pair(8,path.layer)+color+pair(100,"AcDbHatch")+pair(10,0.0)+pair(20,0.0)+pair(30,path.z)
                 additions += pair(210,0.0)+pair(220,0.0)+pair(230,1.0)+pair(2,name)+pair(70,solid ? 1 : 0)
                 additions += pair(71,1)+pair(91,1+spec.holes.count)
-                for id in [key]+spec.holes {
+                for (i,id) in ([key]+spec.holes).enumerated() {
+                    let role = Int(hatch.roles[i])
                     guard let loop = paths[id] else { throw invalid }
                     let handle = persistent(id)
                     reactors[handle,default:[]].append(next)
                     if let circle = scene.circles[id] {
-                        additions += pair(92,id == key ? 1 : 0)+pair(93,1)+pair(72,2)
+                        additions += pair(92,role)+pair(93,1)+pair(72,2)
                         additions += pair(10,circle.center.x)+pair(20,circle.center.y)+pair(40,circle.radius)
                         additions += pair(50,0)+pair(51,360)+pair(73,1)+pair(97,1)+pair(330,hex(handle))
                         continue
                     }
                     let curved = loop.vertices.contains { $0.bulge != 0 }
-                    additions += pair(92,id == key ? 3 : 2)+pair(72,curved ? 1 : 0)+pair(73,1)+pair(93,loop.vertices.count)
+                    additions += pair(92,role | 2)+pair(72,curved ? 1 : 0)+pair(73,1)+pair(93,loop.vertices.count)
                     for v in loop.vertices {
                         additions += pair(10,v.point.x)+pair(20,v.point.y)
                         if curved { additions += pair(42,v.bulge) }
                     }
                     additions += pair(97,1)+pair(330,hex(handle))
                 }
-                additions += pair(75,0)+style+pair(98,0)+gradient
+                additions += pair(75,spec.mode.rawValue)+style+pair(98,0)+gradient
                 next += 1
             }
         }

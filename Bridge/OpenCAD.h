@@ -53,6 +53,8 @@ typedef struct {
     OCSplineData spline;
     unsigned loop_count;
     const uint64_t *loops; // kind 12, outer boundary handle followed by islands
+    unsigned hatch_mode; // zero preserves style, otherwise 1 + group 75
+    const uint8_t *roles; // loop_count masks: external (1), outermost (16), default (0)
 } OCAddition;
 typedef struct { uint64_t old_id,new_id; } OCBlockPart;
 typedef struct { uint64_t handle; unsigned kind; } OCRemoval; // LINE, CIRCLE, ARC, LWPOLYLINE, SPLINE
@@ -118,6 +120,8 @@ typedef struct {
     const char *gradientName; // UTF-8, valid only during the callback
     double gradientShift,gradientTint;
     unsigned singleColor;
+    unsigned islandMode;
+    const uint8_t *roles;
 } OCHatch;
 uint32_t oc_aci_rgb(unsigned index);
 typedef void (*OCHatchVisitor)(void *, uint64_t, const char *, const OCHatch *);

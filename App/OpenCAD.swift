@@ -67,6 +67,7 @@ struct Home: View {
                         sample("Profiles","dxf","圆弧、椭圆与样条填充","circle.hexagongrid")
                         sample("Gasket","dwg","DWG 圆环与填充","circle.dotted")
                         sample("Gasket","dxf","DXF 圆环与关联孔洞","circle.circle")
+                        sample("Islands","dxf","交替、仅外层与忽略孤岛","square.on.square")
                         sample("Gradients","dxf","九种渐变填充","circle.lefthalf.filled")
                         sample("Hatch","dxf","图案、渐变与孔洞","square.grid.3x3")
                         sample("Dimensions","dxf","尺寸标注与箭头","ruler")
