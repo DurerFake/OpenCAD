@@ -17,8 +17,18 @@ struct Project: Identifiable {
 actor Library {
     static let shared = Library()
     private var db: OpaquePointer?
-    private let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("OpenCAD", isDirectory: true)
+    private let root: URL = {
+        let support = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+        #if targetEnvironment(simulator)
+        // A UI test relaunches with the same sandbox subdirectory to check
+        // persistence without changing the developer's simulator projects.
+        if let raw = ProcessInfo.processInfo.environment["OPENCAD_UI_LIBRARY"],
+           let run = UUID(uuidString:raw) {
+            return support.appendingPathComponent("OpenCAD-UI-"+run.uuidString,isDirectory:true)
+        }
+        #endif
+        return support.appendingPathComponent("OpenCAD",isDirectory:true)
+    }()
 
     private func connect() throws {
         if db != nil { return }

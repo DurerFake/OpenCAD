@@ -12,6 +12,7 @@ build() {
   fi
 }
 summaries() {
+  grep -E "Test Case .*ViewerJourneyTests.* (passed|failed|skipped)" "$log" || true
   grep -E "Test Case .*GradientTests.* (passed|failed|skipped)" "$log" || true
   grep -E "Test Suite .* (passed|failed)|Executed [0-9]+ tests|Test Case .*(ParagraphTests|GradientTests).* (passed|failed|skipped)|TEST (FAILED|SUCCEEDED)" "$log" | tail -24 || true
 }

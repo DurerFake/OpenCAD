@@ -65,10 +65,24 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.opencad.viewer.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
+  OpenCADUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests/UI
+    dependencies:
+      - target: OpenCAD
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.opencad.viewer.uitests
+        TEST_TARGET_NAME: OpenCAD
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
   OpenCAD:
     build:
       targets:
         OpenCAD: all
     test:
-      targets: [OpenCADTests]
+      targets: [OpenCADTests, OpenCADUITests]

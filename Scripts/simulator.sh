@@ -3,10 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 stage=${1:-all}
 case "$stage" in
-  all|boot|test|verify) ;;
+  all|boot|test|verify|ui) ;;
   *) echo "Unknown simulator stage $stage" >&2; exit 2 ;;
 esac
-if [[ "$stage" == test || "$stage" == verify ]]; then
+if [[ "$stage" == ui || "$stage" == test || "$stage" == verify ]]; then
   device=$(cat .build/test-udid)
 else
   device=$(xcrun simctl list devices available -j | python3 -c '
@@ -24,6 +24,11 @@ if [[ "$stage" == boot || ( "$stage" == all && "${OPENCAD_VERIFY_DXF:-}" == 1 ) 
   touch .build/probes-start
 fi
 if [[ "$stage" == boot ]]; then exit 0; fi
+if [[ "$stage" == ui || "$stage" == all ]]; then
+  xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination "platform=iOS Simulator,id=$device" \
+    ARCHS="$(uname -m)" -parallel-testing-enabled NO -only-testing:OpenCADUITests test
+  if [[ "$stage" == ui ]]; then exit 0; fi
+fi
 if [[ "$stage" != verify ]]; then
   xcodebuild -project OpenCAD.xcodeproj -scheme OpenCAD -destination "platform=iOS Simulator,id=$device" \
   ARCHS="$(uname -m)" -parallel-testing-enabled NO -only-testing:OpenCADTests test

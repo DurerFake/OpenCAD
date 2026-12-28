@@ -162,6 +162,9 @@ struct TouchDrawPanel: View {
         VStack(spacing:6) {
             controls
             canvas(preview?.edges ?? draft.pendingEdges(layer:layer))
+                .accessibilityElement(children:.contain)
+                .accessibilityLabel("点选绘图区域")
+                .accessibilityIdentifier("draft.canvas")
             if let p = draft.reference {
                 Text(String(format:"X %.6g   Y %.6g   Z 0",p.x,p.y)).font(.caption.monospacedDigit())
             }
@@ -182,6 +185,7 @@ struct TouchDrawPanel: View {
         .toolbar {
             Button("完成") { if let preview { commit(preview.edit) } }
                 .disabled(preview == nil || !drawing.editable(layer) || !input.isEmpty)
+                .accessibilityIdentifier("draft.done")
         }
     }
 }

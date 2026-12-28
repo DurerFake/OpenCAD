@@ -41,7 +41,7 @@ struct DrawPanel: View {
                             close()
                             commit(edit,layer)
                         }
-                    }.disabled(!drawing.editable(layer))
+                    }.disabled(!drawing.editable(layer)).accessibilityIdentifier("draw.touch")
                     if !drawing.editable(layer) { Text("图层已锁定，请选择其他图层。") }
                 }
                 Section {

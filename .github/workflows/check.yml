@@ -5,7 +5,7 @@ permissions:
 jobs:
   ios:
     # Alternate pools on retry when one architecture has no hosted capacity.
-    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ github.run_attempt == 2 && 'macos-15-intel' || 'macos-15' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,6 +39,9 @@ jobs:
       - name: Boot iPhone simulator
         timeout-minutes: 15
         run: bash Scripts/simulator.sh boot
+      - name: Exercise DWG and DXF viewer on iPhone
+        timeout-minutes: 20
+        run: bash Scripts/check-build.sh test ui
       - name: Run OpenCAD XCTest suite
         timeout-minutes: 35
         run: bash Scripts/check-build.sh test test

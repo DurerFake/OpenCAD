@@ -40,19 +40,19 @@ struct Home: View {
                                 Spacer()
                                 Image(systemName:"chevron.right").font(.caption)
                             }
-                        }
+                        }.accessibilityIdentifier("project.\(item.name)")
                     }
                 }
                 if search.isEmpty {
                     Section("离线示例") {
+                        sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
+                        sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")
                         sample("Paragraph","dwg","多行文字排版与混合字体","text.justify.left")
                         sample("Vertical","dxf","中文竖排与列对齐","textformat")
                         sample("MixedHan","dxf","中文大字体与混排","textformat")
                         sample("Stroke","dwg","SHX 笔画与缺字替代","textformat")
                         sample("Alignment","dwg","文字对齐与镜像","text.aligncenter")
                         sample("Notes","dwg","多行文字与图纸说明","text.alignleft")
-                        sample("Studio","dwg","平面图与三维面","square.3.layers.3d")
-                        sample("Plan","dxf","中文标注与椭圆","text.magnifyingglass")
                         sample("Bearings","dxf","图块圆弧与椭圆测量","circle.dashed")
                         sample("AttributesGB","dwg","中文设备属性","character.book.closed")
                         sample("Attributes","dwg","设备编号与图块属性","tag")
@@ -116,7 +116,7 @@ struct Home: View {
                     Spacer()
                     Text(ext.uppercased()).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
-            }
+            }.accessibilityIdentifier("sample.\(stem).\(ext)")
         }
     }
     func load(item: Project? = nil, url: URL? = nil) {
@@ -281,7 +281,7 @@ struct Viewer: View {
                     Text(picking == .pair && firstLine != nil ? "选边界直线、圆或圆弧" : picking.rawValue).font(.caption)
                 }
             } else {
-                Button("绘制") { adding = true }
+                Button("绘制") { adding = true }.accessibilityIdentifier("viewer.draw")
                 Menu("编辑") {
                     Button("图层管理") { propertyTarget = PropertyTarget(line:nil) }
                     Button("文字编辑与替换") { editingText = true }
@@ -318,11 +318,11 @@ struct Viewer: View {
             Button("撤销") {
                 var state = drawing.history
                 if let last = state.done.popLast() { state.redo.append(last); save(state) }
-            }.disabled(drawing.history.done.isEmpty)
+            }.disabled(drawing.history.done.isEmpty).accessibilityIdentifier("viewer.undo")
             Button("重做") {
                 var state = drawing.history
                 if let last = state.redo.popLast() { state.done.append(last); save(state) }
-            }.disabled(drawing.history.redo.isEmpty)
+            }.disabled(drawing.history.redo.isEmpty).accessibilityIdentifier("viewer.redo")
             }
         }.padding(.horizontal)
     }
@@ -346,6 +346,7 @@ struct Viewer: View {
         VStack(spacing:0) {
             HStack {
                 Button { close() } label: { Image(systemName:"chevron.backward").frame(width:44,height:44) }
+                    .accessibilityLabel("返回本地项目").accessibilityIdentifier("viewer.close")
                 Text(item.name).lineLimit(1).truncationMode(.middle).font(.headline)
                 Spacer()
                 if !drawing.layouts.isEmpty {
@@ -357,7 +358,7 @@ struct Viewer: View {
                         Image(systemName:"rectangle.stack").frame(width:38,height:44)
                     }.accessibilityLabel("查看布局")
                 }
-                Button("图层与报告") { panel = true }
+                Button("图层与报告") { panel = true }.accessibilityIdentifier("viewer.report")
                 Menu {
                     Button("导出 DWG 副本") { prepareExport("dwg") }
                     Button("导出 DXF 副本") {
@@ -377,6 +378,13 @@ struct Viewer: View {
             }
             GeometryReader { proxy in
               Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
+                .accessibilityElement(children:.ignore)
+                .accessibilityLabel("图纸画布")
+                .accessibilityIdentifier("viewer.canvas")
+                .accessibilityValue(String(format:"缩放 %.5g 倍，%d 条线段，%d 个面",camera.zoom,drawing.lines.count,drawing.faces.count))
+                .accessibilityAdjustableAction { direction in
+                    camera = adjusted(.zero,direction == .increment ? 1.25 : 0.8)
+                }
                 .onAppear {
                     canvasSize = proxy.size
                     camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:proxy.size)
@@ -484,7 +492,7 @@ struct Viewer: View {
                 Spacer()
                 Button { orbit = true } label: { Label("旋转",systemImage:"rotate.3d") }.tint(orbit ? .mint : .gray)
                 Spacer()
-                Button { camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize); orbit = false } label: { Label("全图",systemImage:"viewfinder") }
+                Button { camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize); orbit = false } label: { Label("全图",systemImage:"viewfinder") }.accessibilityIdentifier("viewer.fit")
                 Spacer()
                 Menu {
                     if !drawing.faces.isEmpty {
@@ -758,7 +766,7 @@ struct Viewer: View {
                     }
                 }.navigationTitle("图纸报告")
                     .searchable(text:$query,prompt:"搜索文字、属性名或属性值")
-                    .toolbar { Button("完成") { panel = false } }
+                    .toolbar { Button("完成") { panel = false }.accessibilityIdentifier("report.done") }
             }
         }
     }
