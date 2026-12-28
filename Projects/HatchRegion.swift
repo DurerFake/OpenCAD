@@ -67,14 +67,63 @@ private struct RingCandidate {
     }
 }
 
+private struct TraceKey: Hashable {
+    let elevation: Double
+    let count: Int
+    let anchor: SIMD2<Double>
+
+    init?(_ path: Polyline) {
+        guard path.closed, let first = path.vertices.min(by:{ a,b in
+            a.point.x == b.point.x ? a.point.y < b.point.y : a.point.x < b.point.x
+        }) else { return nil }
+        elevation = path.z
+        count = path.vertices.count
+        anchor = first.point
+    }
+
+    // Ring direction and start index are immaterial, but the original arc
+    // parameters must match. Never merge separate, nearly coincident walls.
+    func matches(_ path: Polyline,_ candidate: Polyline) -> Bool {
+        let a = path.vertices, b = candidate.vertices
+        guard let i = a.firstIndex(where:{ $0.point == anchor }),
+              let j = b.firstIndex(where:{ $0.point == anchor }) else { return false }
+        var forward = true, reverse = true
+        for k in 0..<count {
+            let vertex = a[(i+k)%count]
+            let next = b[(j+k)%count]
+            let previous = (j+count-k)%count
+            forward = forward && vertex.point == next.point && vertex.bulge == next.bulge
+            reverse = reverse && vertex.point == b[previous].point && vertex.bulge == -b[(previous+count-1)%count].bulge
+            if !forward && !reverse { return false }
+        }
+        return true
+    }
+}
+
 extension Drawing {
     func region(at p: SIMD2<Double>,elevation: Double?,hidden: Set<String>,trace: Bool = false) throws -> HatchRegion {
         var paths = fillPaths()
-        let generated = trace ? try traceBoundaries(elevation:elevation,hidden:hidden) : []
-        let traced = Set(generated.map(\.id))
-        for ring in generated {
-            guard paths[ring.id] == nil else { throw Hatch.invalid }
-            paths[ring.id] = ring
+        var generated = [Polyline]()
+        var traced = Set<UInt64>()
+        if trace {
+            var existing = [TraceKey:[Polyline]]()
+            for path in polylines.values where path.closed && !hidden.contains(path.layer) {
+                if let key = TraceKey(path) { existing[key,default:[]].append(path) }
+            }
+            for ring in try traceBoundaries(elevation:elevation,hidden:hidden) {
+                if let key = TraceKey(ring), let matches = existing[key] {
+                    let equal = matches.filter { key.matches(ring,$0) }
+                    guard equal.count <= 1 else { throw CADFailure(reason:"存在多条相同边界，请隐藏重复图层后重试。") }
+                    if let match = equal.first {
+                        traced.insert(match.id)
+                        continue
+                    }
+                }
+                guard paths[ring.id] == nil else { throw Hatch.invalid }
+                paths[ring.id] = ring
+                traced.insert(ring.id)
+                generated.append(ring)
+            }
         }
         var rings = [RingCandidate]()
         var selected: RingCandidate?

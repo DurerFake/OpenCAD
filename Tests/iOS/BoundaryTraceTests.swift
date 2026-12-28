@@ -22,6 +22,15 @@ final class BoundaryTraceTests: XCTestCase {
         XCTAssertTrue(try d.traceBoundaries(elevation:1,hidden:[]).isEmpty)
     }
 
+    func testReusesReversedBoundary() throws {
+        let source = try edits(["LINE 0,0 10,0","LINE 10,0 10,10","LINE 10,10 0,10","LINE 0,10 0,0"])
+        let path = try Polyline.parse("PLINE 10,10 10,0 0,0 0,10 C",layer:"0")
+        let d = try Drawing().replay(History(done:source+[Edit(poly:.init(remove:[],add:[path]))]))
+        let picked = try d.region(at:.init(5,5),elevation:nil,hidden:[],trace:true)
+        XCTAssertEqual(picked.id,path.id)
+        XCTAssertTrue(picked.generated.isEmpty)
+    }
+
     func testOpenPathAndArcSplit() throws {
         let arc = try edits(["ARC 0,0 10 0 180","LINE -12,5 12,5"])
         let d = try Drawing().replay(History(done:arc))
@@ -58,6 +67,10 @@ final class BoundaryTraceTests: XCTestCase {
             let scene = try await Library.shared.open(item)
             XCTAssertEqual(scene.polylines.count,staged.polylines.count+2)
             XCTAssertEqual(scene.history.done.count,source.count+1)
+            let repeated = try scene.region(at:.init(2010,15),elevation:0,hidden:["Grid","Symbols"],trace:true)
+            XCTAssertEqual(repeated.id,region.id)
+            XCTAssertTrue(repeated.generated.isEmpty)
+            XCTAssertNil(repeated.holes)
             let undo = try scene.replay(before)
             XCTAssertEqual(undo.polylines,staged.polylines)
             XCTAssertEqual(undo.hatches.count,staged.hatches.count)
