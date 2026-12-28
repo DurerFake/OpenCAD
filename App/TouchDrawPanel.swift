@@ -169,7 +169,7 @@ struct TouchDrawPanel: View {
                 Text(String(format:"X %.6g   Y %.6g   Z 0",p.x,p.y)).font(.caption.monospacedDigit())
             }
             Text(message ?? (preview == nil && draft.full ? "图形无效，请撤回重选。" : prompt))
-                .font(.caption)
+                .font(.caption).accessibilityIdentifier("draft.prompt")
             HStack {
                 Button(draft.closed ? "取消闭合" : "撤回") {
                     draft.undoPoint()
@@ -183,9 +183,12 @@ struct TouchDrawPanel: View {
         }
         .navigationTitle("绘图 · \(layer)").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            Button("完成") { if let preview { commit(preview.edit) } }
-                .disabled(preview == nil || !drawing.editable(layer) || !input.isEmpty)
-                .accessibilityIdentifier("draft.done")
+            ToolbarItem(placement:.confirmationAction) {
+                if let preview, drawing.editable(layer), input.isEmpty {
+                    Button("完成") { commit(preview.edit) }
+                        .accessibilityIdentifier("draft.done")
+                }
+            }
         }
     }
 }
