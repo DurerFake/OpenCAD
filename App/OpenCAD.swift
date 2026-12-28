@@ -149,7 +149,29 @@ struct Viewer: View {
     @State private var patternSource: Segment?
     @State private var blockSource: Segment?
     @State private var polySource: Polyline?
-    @State private var hatchSource: Polyline?
+    @State private var hatchSource: HatchRegion?
+    @State private var hatchCommand = "HATCH "
+
+    private func chooseRegion(_ p: SIMD2<Double>,_ z: Double?) {
+        do { hatchSource = try drawing.region(at:p,elevation:z,hidden:hidden) }
+        catch { failure = error.localizedDescription }
+    }
+
+    private func enterRegion() {
+        do {
+            let (point,z) = try HatchRegion.coordinates(hatchCommand)
+            chooseRegion(point,z)
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func startRegion() {
+        if camera.yaw != 0 || camera.pitch != 0 {
+            camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize)
+        }
+        orbit = false
+        hatchCommand = "HATCH "
+        pick(.region)
+    }
     @State private var dimensionSource: Segment?
     @State private var importedFill: ImportedFill?
     @State private var picking: PickMode?
@@ -250,7 +272,7 @@ struct Viewer: View {
                 Button("完成批注") { pen = nil }
             } else {
             if let picking {
-                Button("取消选线") { pick(nil) }
+                Button(picking == .region ? "取消取点" : "取消选线") { pick(nil) }
                 Text(picking == .pair && firstLine != nil ? "选边界直线、圆或圆弧" : picking.rawValue).font(.caption)
             } else {
                 Button("绘制") { adding = true }
@@ -268,6 +290,8 @@ struct Viewer: View {
                     }
                     Button("多段线与顶点") { pick(.poly) }.disabled(drawing.polylines.isEmpty)
                     Button("尺寸标注") { pick(.dimension) }
+                    Button("点选区域填充",action:startRegion)
+                        .disabled(drawing.circles.isEmpty && !drawing.polylines.values.contains { $0.closed })
                     Button("创建或修改填充") { pick(.hatch) }.disabled(drawing.circles.isEmpty && !drawing.polylines.values.contains { $0.closed })
                     if !drawing.importedHatches.isEmpty {
                         Menu("调整原图填充") {
@@ -368,6 +392,14 @@ struct Viewer: View {
                     .onEnded { camera = adjusted(.zero,$0) })
                 .onTapGesture { point in
                     if let picking {
+                        if picking == .region {
+                            guard camera.yaw == 0 && camera.pitch == 0 && !orbit else {
+                                failure = "请切换到俯视平移模式再取点。"
+                                return
+                            }
+                            chooseRegion(camera.model(point,in:drawing,size:proxy.size),nil)
+                            return
+                        }
                         guard let picked = camera.pickLine(point,in:drawing,size:proxy.size,hidden:hidden,mode:picking) else {
                             failure = picking.rawValue; return
                         }
@@ -388,7 +420,9 @@ struct Viewer: View {
                         } else if picking == .dimension {
                             dimensionSource = picked
                         } else if picking == .hatch {
-                            hatchSource = drawing.polylines[picked.id] ?? drawing.circles[picked.id]?.boundary(id:picked.id,layer:picked.layer)
+                            if let path = drawing.polylines[picked.id] ?? drawing.circles[picked.id]?.boundary(id:picked.id,layer:picked.layer) {
+                                hatchSource = HatchRegion(path:path)
+                            }
                         } else if picking == .spline {
                             pickedSpline = drawing.splines[picked.id]
                             editingSpline = true
@@ -421,6 +455,13 @@ struct Viewer: View {
             }
             if ruler.mode != .off {
                 MeasurementBar(ruler:$ruler,hasFaces:!drawing.faces.isEmpty)
+            }
+            if picking == .region {
+                HStack {
+                    TextField("HATCH x,y 标高",text:$hatchCommand)
+                        .textFieldStyle(.roundedBorder).autocorrectionDisabled().onSubmit(enterRegion)
+                    Button("按坐标选择",action:enterRegion)
+                }.padding(.horizontal)
             }
             editBar
             if pen == nil {
@@ -570,7 +611,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$hatchSource,onDismiss:{ pick(nil) }) { shape in
-            HatchPanel(item:item,path:shape,drawing:drawing,dwg:item.url.pathExtension.lowercased() == "dwg") { change in
+            HatchPanel(item:item,region:shape,drawing:drawing,dwg:item.url.pathExtension.lowercased() == "dwg") { change in
                 var state = drawing.history
                 state.done.append(Edit(hatch:change))
                 state.redo.removeAll()

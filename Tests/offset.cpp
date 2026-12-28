@@ -50,6 +50,16 @@ int main(){
     assert(oc_audit_rings(rings,5,sizes,3,depth).status==-1);
     OCVertexData major[]={{1,0,2.414213562373095,0,0},{0,-1,0,0,0},{-.2,0,1,0,0},{.2,0,1,0,0}};
     assert(oc_audit_rings(major,4,sizes,2,depth).status==1 && depth[1]==1);
+    assert(oc_ring_location(major,2,0,0)==1);
+    assert(oc_ring_location(major,2,0.75,-0.5)==0);
+    assert(oc_ring_location(major,2,0.5,-0.5)==2);
+    assert(oc_ring_location(major,2,-1,0)==2);
+    assert(oc_ring_location(major,2,0,0.999999)==1);
+    assert(oc_ring_location(major,2,0,1.000001)==0);
+    assert(oc_ring_location(rings,2,0,0)==1);
+    assert(oc_ring_location(rings+2,2,14,0)==1);
+    assert(oc_ring_location(nullptr,2,0,0)==-1);
+    assert(oc_ring_location(box,4,NAN,0)==-1);
     auto audit=oc_audit_polyline(bow,4,0);
     assert(audit.status==0 && audit.first==0 && audit.second==2);
     assert(oc_audit_polyline(nullptr,3,1).status==-1);

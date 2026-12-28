@@ -6,6 +6,7 @@ struct HatchPanel: View {
     let paths: [UInt64:Polyline]
     let commit: (HatchChange) -> Void
     let circles: [UInt64:CADCircle]
+    let automatic: Bool
     let existing: Bool
     let imported: Bool
     let dwg: Bool
@@ -15,7 +16,9 @@ struct HatchPanel: View {
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(item: Project, path: Polyline, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
+    init(item: Project, region: HatchRegion, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
+        let path = region.path
+        automatic = region.holes != nil
         self.item = item
         imported = false
         self.dwg = dwg
@@ -26,6 +29,11 @@ struct HatchPanel: View {
         self.commit = commit
         existing = drawing.hatchSpecs[path.id] != nil
         var initial = drawing.hatchSpecs[path.id] ?? HatchSpec()
+        if !existing, let holes = region.holes {
+            initial.style = .solid
+            initial.holes = holes
+            if !holes.isEmpty { initial.islandMode = .outer }
+        }
         if dwg, !existing, let layerRGB { initial.selectColor(256,layerRGB:layerRGB) }
         _spec = State(initialValue:initial)
     }
@@ -33,6 +41,7 @@ struct HatchPanel: View {
     init(item: Project, source: ImportedFill, drawing: Drawing, dwg: Bool, commit: @escaping (HatchChange) -> Void) {
         self.item = item
         imported = true
+        automatic = false
         self.dwg = dwg
         layerRGB = drawing.layerInfo[source.outer.layer]?.rgb
         path = source.outer
@@ -156,6 +165,10 @@ struct HatchPanel: View {
         NavigationStack {
             Form {
                 Section("关联边界 · \(path.layer) · #\(path.id)") {
+                    if automatic {
+                        Text("从可见圆与闭合多段线取区 · 标高 \(path.z) · 已选 \(spec.holes.count) 个内环。请核对预览后保存。")
+                            .font(.caption)
+                    }
                     Picker("样式",selection:$spec.style) {
                         ForEach(HatchStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)

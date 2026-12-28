@@ -16,6 +16,8 @@ typedef struct { double x,y,bulge,start,end; } OCVertexData;
 // -1 invalid or numerically unresolved, -2 comparison limit reached.
 typedef struct { int status; size_t first,second; } OCPathAudit;
 OCPathAudit oc_audit_polyline(const OCVertexData *input,size_t count,int closed);
+// -1 unresolved, 0 outside, 1 inside, 2 on boundary. Uses signed arc spans.
+int oc_ring_location(const OCVertexData *input,size_t count,double x,double y);
 // Closed loops packed consecutively. Depths are valid only for status 1.
 // Status -3 identifies a loop outside the first boundary.
 OCPathAudit oc_audit_rings(const OCVertexData *input,size_t count,const size_t *sizes,

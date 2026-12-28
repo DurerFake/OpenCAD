@@ -280,6 +280,16 @@ for name, mode, flags in [("island-outer", 1, [3, 2, 18]), ("island-ignore", 2, 
         parent = doc.entitydb[handle]
         assert parent.get_reactors() == [h.dxf.handle]
         assert list(p.vertices) == list(parent.get_points("xyb"))
+doc, fills = read("region", 4)
+region = fills[-1]
+assert region.dxf.associative == 1 and region.dxf.hatch_style == 1
+assert [p.path_type_flags for p in region.paths] == [3, 16]
+for loop, kind in zip(region.paths, ["LWPOLYLINE", "CIRCLE"]):
+    handle, = loop.source_boundary_objects
+    entity = doc.entitydb[handle]
+    assert entity.dxftype() == kind and entity.get_reactors() == [region.dxf.handle]
+arc, = region.paths[1].edges
+assert arc.radius == 4 and tuple(arc.center) == (2010, 10)
 doc, fills = read("island-relocated", 4)
 relocated = fills[-1]
 assert relocated.dxf.hatch_style == 1 and relocated.dxf.associative == 1

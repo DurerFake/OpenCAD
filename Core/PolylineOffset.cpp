@@ -194,6 +194,43 @@ extern "C" OCPathAudit oc_audit_polyline(const OCVertexData *input,size_t count,
     return result;
 }
 
+// A point in the supporting disk sees the signed angle advance in
+// the arc direction. Outside the disk it stays within a half turn.
+static int location(const std::vector<Edge> &edges,size_t start,size_t end,P p,double tol){
+    double winding=0;
+    for(size_t i=start;i<end;i++){
+        const auto &e=edges[i];
+        if(e.contains(p,tol))return 2;
+        double delta=angle(e.a-p,e.b-p);
+        if(e.r && (p-e.c).length()<e.r && delta*e.sweep<0)
+            delta+=e.sweep>0?2*pi:-2*pi;
+        winding+=delta;
+    }
+    double turns=std::abs(winding)/(2*pi);
+    if(!std::isfinite(turns) || std::min(turns,std::abs(turns-1))>1e-7)return -1;
+    return turns>0.5?1:0;
+}
+
+extern "C" int oc_ring_location(const OCVertexData *input,size_t count,double x,double y){
+    if(!input || count<2 || count>100000 || !std::isfinite(x) || !std::isfinite(y))return -1;
+    P origin{input[0].x,input[0].y};
+    std::vector<P> points(count);
+    double scale=0;
+    for(size_t i=0;i<count;i++){
+        points[i]=P{input[i].x,input[i].y}-origin;
+        if(!points[i].valid() || !std::isfinite(input[i].bulge))return -1;
+        scale=std::max(scale,points[i].length());
+    }
+    double tol=scale*1e-11;
+    if(!(tol>0) || !std::isfinite(tol))return -1;
+    std::vector<Edge> edges(count);
+    for(size_t i=0;i<count;i++){
+        double k=input[i].bulge;
+        if(!makeEdge(points[i],points[(i+1)%count],std::abs(k)<1e-12?0:k,0,tol,edges[i]))return -1;
+    }
+    return location(edges,0,count,P{x,y}-origin,tol);
+}
+
 extern "C" OCPathAudit oc_audit_rings(const OCVertexData *input,size_t count,const size_t *sizes,
                                        size_t loops,uint16_t *depths){
     OCPathAudit result{-1,0,0};
@@ -230,17 +267,9 @@ extern "C" OCPathAudit oc_audit_rings(const OCVertexData *input,size_t count,con
         depths[k]=0;
         for(size_t j=0;j<loops;j++){
             if(k==j)continue;
-            double winding=0;
-            for(size_t i=starts[j];i<starts[j+1];i++){
-                const auto &e=edges[i];
-                double delta=angle(e.a-p,e.b-p);
-                if(e.r && (p-e.c).length()<e.r && delta*e.sweep<0)
-                    delta+=e.sweep>0?2*pi:-2*pi;
-                winding+=delta;
-            }
-            double turns=std::abs(winding)/(2*pi);
-            if(!std::isfinite(turns) || std::min(turns,std::abs(turns-1))>1e-7)return {-1,0,0};
-            if(turns>0.5)depths[k]++;
+            int result=location(edges,starts[j],starts[j+1],p,tol);
+            if(result<0 || result==2)return {-1,0,0};
+            if(result==1)depths[k]++;
             else if(j==0)return {-3,starts[k],0};
         }
     }

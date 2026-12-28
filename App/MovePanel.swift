@@ -83,6 +83,7 @@ enum PickMode: String {
     case curve = "点选独立的圆或圆弧"
     case properties = "点选直线、圆、圆弧或多段线"
     case dimension = "点选要标注的直线、圆或圆弧"
+    case region = "轻点可见圆或闭合多段线内部"
     case hatch = "点选圆或闭合多段线"
     case line = "选择直线", pair = "先选要修改的直线、圆或圆弧", block = "点选图块边线", array = "选阵列源或成员", poly = "点选多段线"
 }
