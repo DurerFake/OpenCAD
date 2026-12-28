@@ -71,6 +71,33 @@ final class PolyCornerTests: XCTestCase {
         XCTAssertThrowsError(try PolyCorner("FILLET 1 2").revised(flat))
     }
 
+    func testRemoteEdgeInterference() throws {
+        let p = try Polyline.parse("PLINE 0,0 10,0 10,10 8,10 8,0.2",layer:"Walls")
+        XCTAssertEqual(PathAudit(p),.simple)
+        for command in ["FILLET 4 2","CHAMFER 4 4 2"] {
+            let tool = try PolyCorner(command)
+            let preview = try tool.candidate(p)
+            let audit = PathAudit(preview)
+            XCTAssertEqual(audit,.conflict(1,4))
+            XCTAssertGreaterThanOrEqual(audit.marks(in:preview).count,2)
+            XCTAssertThrowsError(try tool.revised(p))
+            XCTAssertEqual(PathAudit(p),.simple)
+        }
+        XCTAssertEqual(PathAudit(try PolyCorner("FILLET 1 2").revised(p)),.simple)
+    }
+
+    func testClosingSegmentAndArcAudit() throws {
+        let p = try Polyline.parse("PLINE 0,0 0,10 10,0 10,10 C",layer:"A")
+        XCTAssertEqual(PathAudit(p),.conflict(1,3))
+        XCTAssertEqual(PathAudit(p).marks(in:p).count,2)
+        var ring = try Polyline.parse("PLINE -5,0,1 5,0,1 C",layer:"A")
+        XCTAssertEqual(PathAudit(ring),.simple)
+        ring.vertices[1].bulge = -1
+        XCTAssertEqual(PathAudit(ring),.conflict(0,1))
+        ring.vertices[1].point = ring.vertices[0].point
+        XCTAssertEqual(PathAudit(ring),.unresolved)
+    }
+
     func testRoundTrip() async throws {
         for ext in ["dwg","dxf"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))

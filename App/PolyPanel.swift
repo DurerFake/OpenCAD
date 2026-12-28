@@ -3,6 +3,7 @@ import SwiftUI
 struct PolyCanvas: View {
     let shape: Polyline
     @Binding var index: Int
+    var audit: PathAudit? = nil
 
     var body: some View {
         GeometryReader { proxy in
@@ -23,6 +24,14 @@ struct PolyCanvas: View {
                     triangle.addLine(to:camera.screen(f.c,in:view,size:size))
                     triangle.closeSubpath()
                     context.fill(triangle,with:.color(.mint.opacity(0.5)))
+                }
+                if let audit {
+                    var highlight = Path()
+                    for edge in audit.marks(in:shape) {
+                        highlight.move(to:camera.screen(edge.a,in:view,size:size))
+                        highlight.addLine(to:camera.screen(edge.b,in:view,size:size))
+                    }
+                    context.stroke(highlight,with:.color(.red),lineWidth:4)
                 }
                 for (i,v) in shape.vertices.enumerated() {
                     let p = camera.screen(.init(v.point.x,v.point.y,shape.z),in:view,size:size)
@@ -58,6 +67,7 @@ struct PolyPanel: View {
     let commit: (PolyChange) -> Void
     @State private var shape: Polyline
     @State private var index = 0
+    @State private var audit: PathAudit?
     @State private var input = ""
     @State private var error: String?
     @State private var length = LengthInput()
@@ -78,6 +88,7 @@ struct PolyPanel: View {
             let next = try work(&draft)
             _ = try draft.geometry()
             index = min(max(0,next),draft.vertices.count-1)
+            audit = nil
             shape = draft
             input = ""
             error = nil
@@ -127,7 +138,16 @@ struct PolyPanel: View {
 
     private var vertexSection: some View {
         Section("点选顶点，橙色表示当前顶点") {
-            PolyCanvas(shape:shape,index:$index)
+            PolyCanvas(shape:shape,index:$index,audit:audit)
+            Button("检查中心线自交") { audit = PathAudit(shape) }
+            if let audit {
+                Text(audit.message).font(.caption)
+                HStack {
+                    ForEach(audit.indices,id:\.self) { i in
+                        Button("定位第 \(i+1) 段起点") { index = i }
+                    }
+                }.buttonStyle(.borderless).disabled(!input.isEmpty)
+            }
             if let metrics = PolylineMeasures(shape) {
                 Text(String(format:"中心线长度 %.7g",metrics.length) +
                     (metrics.area.map { String(format:" · 闭合面积 %.7g",$0) } ?? ""))

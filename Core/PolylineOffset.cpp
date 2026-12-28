@@ -91,7 +91,7 @@ int intersections(const Edge &u,const Edge &v,P *out,double tol){
 struct Box { double x,y,X,Y; size_t i; };
 // Sweep bounding boxes and test true arcs, including overlaps on the same
 // support circle or line. Adjacent edges may share only their joint.
-bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol){
+bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol,OCPathAudit *audit=nullptr){
     std::vector<Box> boxes;
     for(size_t i=0;i<edges.size();i++){
         auto &s=edges[i];
@@ -106,12 +106,24 @@ bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol){
         }
         boxes.push_back(b);
     }
-    std::sort(boxes.begin(),boxes.end(),[](Box a,Box b){return a.x<b.x;});
+    // Sweep along the more selective axis, e.g. Y for long vertical paths.
+    double sx=0,sy=0;
+    if(boxes.empty())return false;
+    Box bounds=boxes.front();
+    for(auto b:boxes){
+        sx+=b.X-b.x; sy+=b.Y-b.y;
+        bounds.x=std::min(bounds.x,b.x); bounds.X=std::max(bounds.X,b.X);
+        bounds.y=std::min(bounds.y,b.y); bounds.Y=std::max(bounds.Y,b.Y);
+    }
+    if(sx*(bounds.Y-bounds.y)>sy*(bounds.X-bounds.x) || bounds.x==bounds.X){
+        for(auto &b:boxes){std::swap(b.x,b.y);std::swap(b.X,b.Y);}
+    }
+    std::sort(boxes.begin(),boxes.end(),[](Box a,Box b){return a.x==b.x?a.i<b.i:a.x<b.x;});
     size_t budget=4000000;
     for(size_t i=0;i<boxes.size();i++){
         auto a=boxes[i];
         for(size_t j=i+1;j<boxes.size() && boxes[j].x<=a.X+tol;j++){
-            if(!budget--)return false;
+            if(!budget--){if(audit)audit->status=-2;return false;}
             auto b=boxes[j];
             if(b.y>a.Y+tol || a.y>b.Y+tol)continue;
             size_t l=std::min(a.i,b.i),h=std::max(a.i,b.i);
@@ -124,8 +136,29 @@ bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol){
                 if(wrap && (p-u.a).length()<=tol)return false;
                 return u.contains(p,tol) && v.contains(p,tol);
             };
+            if(audit)*audit={0,l,h};
             if(conflict(u.a)||conflict(u.b)||conflict(v.a)||conflict(v.b))return false;
             if(next && wrap && ((!u.r && !v.r) || (u.r && v.r && (u.c-v.c).length()<=tol && u.sweep*v.sweep<0)))return false;
+            if(next || wrap){
+                // One root is the known shared joint. Reflect it across the
+                // common normal to get the other root without subtracting
+                // nearly equal squared radii at tangent fillet endpoints.
+                if(!u.r && !v.r)continue;
+                P joint=next?u.b:u.a,foot;
+                if(u.r && v.r){
+                    P diff=v.c-u.c;
+                    double d=diff.length();
+                    if(d<=tol)continue; // coincident spans checked via endpoints
+                    P axis=diff*(1/d);
+                    foot=u.c+axis*dot(joint-u.c,axis);
+                }else{
+                    auto &line=u.r?v:u;
+                    auto &arc=u.r?u:v;
+                    foot=line.a+line.dir*dot(arc.c-line.a,line.dir);
+                }
+                if(conflict(foot+(foot-joint)))return false;
+                continue;
+            }
             P hits[2];
             int n=intersections(u,v,hits,tol);
             for(int k=0;k<n;k++)if(conflict(hits[k]))return false;
@@ -133,6 +166,29 @@ bool simple(const std::vector<Edge> &edges,size_t split,bool closed,double tol){
     }
     return true;
 }
+}
+
+extern "C" OCPathAudit oc_audit_polyline(const OCVertexData *input,size_t count,int closed){
+    OCPathAudit result{-1,0,0};
+    if(!input || count<2 || count>100000)return result;
+    const size_t n=closed?count:count-1;
+    P origin{input[0].x,input[0].y};
+    std::vector<P> points(count);
+    double scale=0;
+    for(size_t i=0;i<count;i++){
+        points[i]=P{input[i].x,input[i].y}-origin;
+        if(!points[i].valid() || !std::isfinite(input[i].bulge))return result;
+        scale=std::max(scale,points[i].length());
+    }
+    const double tol=scale*1e-11;
+    if(!(tol>0) || !std::isfinite(tol))return result;
+    std::vector<Edge> edges(n);
+    for(size_t i=0;i<n;i++){
+        const double k=input[i].bulge;
+        if(!makeEdge(points[i],points[(i+1)%count],std::abs(k)<1e-12?0:k,0,tol,edges[i]))return result;
+    }
+    if(simple(edges,n,closed,tol,&result))return {1,0,0};
+    return result;
 }
 
 extern "C" size_t oc_offset_polyline(const OCVertexData *input,size_t count,int closed,double distance,

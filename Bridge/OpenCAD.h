@@ -12,6 +12,10 @@ typedef struct { uint64_t handle; OCPoint center; double radius, start, end; int
 int oc_patch_geometry(const char *path, uint8_t *bytes, size_t size, const OCLineUpdate *lines,
                       size_t count, const OCCurveUpdate *curves, size_t curve_count);
 typedef struct { double x,y,bulge,start,end; } OCVertexData;
+// Centerline audit. status 1 simple, 0 collision (zero-based edge indices),
+// -1 invalid or numerically unresolved, -2 comparison limit reached.
+typedef struct { int status; size_t first,second; } OCPathAudit;
+OCPathAudit oc_audit_polyline(const OCVertexData *input,size_t count,int closed);
 // Signed left offset. Returns vertex count or zero, never edits the input.
 size_t oc_offset_polyline(const OCVertexData *input,size_t count,int closed,double distance,
                           int round_join,OCVertexData *output,size_t capacity);

@@ -108,6 +108,13 @@ struct PolyCorner {
     }
 
     func revised(_ source: Polyline) throws -> Polyline {
+        let path = try candidate(source)
+        let audit = PathAudit(path)
+        guard audit == .simple else { throw CADFailure(reason:audit.message) }
+        return path
+    }
+
+    func candidate(_ source: Polyline) throws -> Polyline {
         let v = source.vertices, n = v.count
         guard n >= 2, n <= 100000 else { throw Polyline.invalid }
         let range = source.closed ? 0..<n : 1..<(n-1)

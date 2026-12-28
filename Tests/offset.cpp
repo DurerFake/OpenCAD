@@ -35,6 +35,27 @@ int main(){
     assert(oc_offset_polyline(pair,3,0,-1,0,out,24)==3);
     assert(near(out[1].x,10)&&near(out[1].y,3.75-std::sqrt(7.25*7.25-25)));
     OCVertexData bow[]={{0,0,0,0,0},{10,10,0,0,0},{0,10,0,0,0},{10,0,0,0,0}};
+    auto audit=oc_audit_polyline(bow,4,0);
+    assert(audit.status==0 && audit.first==0 && audit.second==2);
+    assert(oc_audit_polyline(nullptr,3,1).status==-1);
+    assert(oc_audit_polyline(circle,2,1).status==1);
+    circle[0].bulge=1;
+    assert(oc_audit_polyline(circle,2,1).status==0);
+    assert(oc_audit_polyline(half,2,1).status==1);
+    assert(oc_audit_polyline(box,4,1).status==1);
+    OCVertexData arcCross[]={{0,0,1,0,0},{10,0,0,0,0},{11,-5,0,0,0},{-1,-5,0,0,0}};
+    assert(oc_audit_polyline(arcCross,4,0).status==0); // tangency
+    arcCross[2].y=arcCross[3].y=-5.001;
+    assert(oc_audit_polyline(arcCross,4,0).status==1);
+    OCVertexData secondHit[]={{-10,0,0,0,0},{10,0,-2,0,0},{0,10,0,0,0}};
+    assert(oc_audit_polyline(secondHit,3,0).status==0);
+    OCVertexData overlap[]={{0,0,0,0,0},{10,0,0,0,0},{5,0,0,0,0}};
+    assert(oc_audit_polyline(overlap,3,0).status==0);
+    overlap[2].x=10;
+    assert(oc_audit_polyline(overlap,3,0).status==-1);
+    static OCVertexData vertical[100000];
+    for(int i=0;i<100000;i++)vertical[i].y=i;
+    assert(oc_audit_polyline(vertical,100000,0).status==1);
     assert(!oc_offset_polyline(bow,4,0,.1,0,out,24));
     for(int i=0;i<360;i++){
         double a=i*std::acos(-1.)/180;
@@ -44,6 +65,7 @@ int main(){
             rotated[j]={v.x*std::cos(a)-v.y*std::sin(a),v.x*std::sin(a)+v.y*std::cos(a),0,0,0};
         }
         assert(oc_offset_polyline(rotated,4,1,-2,1,out,24)==8);
+        assert(oc_audit_polyline(out,8,1).status==1);
         assert(oc_offset_polyline(rotated,4,1,2,0,out,24)==4);
     }
     for(auto &p:box){p.x+=1e10;p.y-=1e10;}

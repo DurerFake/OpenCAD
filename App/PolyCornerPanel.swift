@@ -11,6 +11,7 @@ struct PolyCornerPanel: View {
     @State private var second = ""
     @State private var text = ""
     @State private var preview: Polyline?
+    @State private var audit: PathAudit?
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -23,7 +24,12 @@ struct PolyCornerPanel: View {
     private func calculate() {
         preview = nil
         error = nil
-        do { preview = try PolyCorner(command).revised(source) }
+        audit = nil
+        do {
+            let result = try PolyCorner(command).candidate(source)
+            audit = PathAudit(result)
+            preview = result
+        }
         catch { self.error = error.localizedDescription }
     }
 
@@ -51,17 +57,23 @@ struct PolyCornerPanel: View {
                     TextField(bevel ? "沿前一段回退距离" : "圆角半径",text:$first).keyboardType(.decimalPad)
                     if bevel { TextField("沿后一段前进距离",text:$second).keyboardType(.decimalPad) }
                 }
-                Text("倒角沿中心线量距。全部处理会跳过相切或共线顶点。请检查预览中的非相邻线段是否相交。").font(.caption)
+                Text("倒角沿中心线量距。全部处理会跳过相切或共线顶点。预览会检查中心线并标红冲突段。").font(.caption)
                 Button("计算预览",action:calculate)
                 if let error { Text(error).foregroundStyle(.orange) }
             }
-            if let preview {
+            if let preview, let audit {
                 Section("结果 · \(preview.vertices.count) 个顶点") {
-                    PolyCanvas(shape:preview,index:.constant(-1))
+                    PolyCanvas(shape:preview,index:.constant(-1),audit:audit)
+                    Text(audit.message).font(.caption)
+                    if audit != .simple { Text("无法应用，请调整参数或修复原轮廓。").foregroundStyle(.orange) }
                     if let metrics = PolylineMeasures(preview) {
                         Text(String(format:"中心线长度 %.8g",metrics.length))
                     }
-                    Button("应用并返回多段线编辑") { commit(preview); dismiss() }
+                    Button("应用并返回多段线编辑") {
+                        guard audit == .simple else { return }
+                        commit(preview)
+                        dismiss()
+                    }.disabled(audit != .simple)
                 }
             }
         }
