@@ -84,7 +84,7 @@ struct DrawPanel: View {
                         }
                     }
                 } footer: {
-                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nSPLINE FIT 0,0 50,30 100,0\nSPLINE CV 2 10,0 10,10,0.7071 0,10\nCV 的第三个数为权重。末尾 C 闭合，CV 末尾 P 生成周期曲线，无需重复起点。\nPOLYGON 6 0,0 I 10 30\nI 内接或 C 外切，末尾为可选旋转角。\nPOLYGON 6 E 0,0 @10,0 指定边，向左构造。\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
+                    Text("LINE 0,0 @120,0\nRECTANG 10,10 80,60\nCIRCLE 30,40 12\nARC 0,0 10 330 30\nARC 10,0 0,10 -10,0\nSPLINE FIT 0,0 50,30 100,0\nSPLINE CV 2 10,0 10,10,0.7071 0,10\nCV 的第三个数为权重。末尾 C 闭合，CV 末尾 P 生成周期曲线，无需重复起点。\nPOLYGON 6 0,0 I 10 30\nI 内接或 C 外切，末尾为可选旋转角。\nPOLYGON 6 E 0,0 @10,0 指定边，向左构造。\nPLINE 0,0 10,0 A 15,5 20,0 T 25,5 C\nA 经过点 终点，T 相切弧终点。C 可代替终点闭合。\nPLINE 0,0 50,0,1 @0,50 C\n第三个数为出段凸度，C 表示闭合。末尾可加 FIT 或 SPLINE 0.1 拟合。").font(.caption.monospaced())
                 }
                 if !drawing.editable(layer) { EmptyView() } else if let primitive = try? Primitive(text,layer:layer) {
                     Section("预览") {

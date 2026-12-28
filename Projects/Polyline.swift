@@ -38,6 +38,7 @@ struct Polyline: Identifiable, Codable, Equatable {
         if args.first == "POLYGON" { return try PolygonMode.parse(args,layer:layer) }
         guard args.first == "PLINE" else { throw invalid }
         args.removeFirst()
+        if args.contains("A") || args.contains("T") { return try TouchDraft.mixedPath(args,layer:layer) }
         var result = Polyline(id:newID,layer:layer)
         var fitting: String?
         if args.last == "FIT" {

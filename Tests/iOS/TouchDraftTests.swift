@@ -12,14 +12,16 @@ final class TouchDraftTests: XCTestCase {
         for bad in ["@3,4","10<30","0,NaN","Inf,0","1,2,3"] {
             XCTAssertThrowsError(try TouchDraft.coordinate(bad))
         }
-        var draft = TouchDraft(tool:.path,closed:true)
+        var draft = TouchDraft(tool:.path)
         try draft.add(a)
         try draft.add(b,ortho:true)
         XCTAssertEqual(draft.points.last,.init(1,6))
-        XCTAssertThrowsError(try draft.result(layer:"A"))
+        XCTAssertThrowsError(try draft.closePath())
         try draft.add(b)
+        try draft.closePath()
         XCTAssertEqual(try draft.result(layer:"A").edges.count,3)
-        _ = draft.points.popLast()
+        draft.undoPoint()
+        draft.undoPoint()
         XCTAssertThrowsError(try draft.add(.init(1,6)))
         draft.tool = .line
         XCTAssertThrowsError(try draft.add(b))
@@ -72,6 +74,47 @@ final class TouchDraftTests: XCTestCase {
         }
     }
 
+    func testArcInputAndUndo() throws {
+        var d = TouchDraft(tool:.path,segment:.arc)
+        try d.add(.zero)
+        try d.add(.init(5,5),ortho:true)
+        XCTAssertThrowsError(try d.result(layer:"A"))
+        XCTAssertThrowsError(try d.add(.init(10,10)))
+        XCTAssertEqual(d.through,.init(5,5))
+        try d.add(.init(10,0))
+        XCTAssertEqual(try XCTUnwrap(d.bends[0]).bulge,-1,accuracy:1e-12)
+        d.segment = .tangent
+        try d.add(.init(15,-5))
+        XCTAssertEqual(try XCTUnwrap(d.bends[1]).bulge,tan(Double.pi/8),accuracy:1e-12)
+        d.segment = .arc
+        try d.add(.init(0,-5))
+        try d.closePath()
+        XCTAssertTrue(d.closed)
+        XCTAssertEqual(try d.polyline(layer:"A").vertices.count,3)
+        d.undoPoint()
+        XCTAssertEqual(d.through,.init(0,-5))
+        d.undoPoint()
+        XCTAssertNil(d.through)
+        d.undoPoint()
+        XCTAssertEqual(d.segment,.tangent)
+        d.undoPoint()
+        XCTAssertEqual(d.through,.init(5,5))
+        XCTAssertTrue(d.bends.isEmpty)
+    }
+
+    func testMixedPathCommands() throws {
+        let path = try Polyline.parse("pline 1,0 a -1,0 @1,-1 0,-2 a 1,-2 c",layer:"A")
+        XCTAssertTrue(path.closed)
+        XCTAssertEqual(path.vertices.count,3)
+        XCTAssertEqual(path.vertices[0].bulge,tan(3*Double.pi/8),accuracy:1e-12)
+        XCTAssertEqual(path.vertices[1].bulge,0)
+        XCTAssertGreaterThan(path.vertices[2].bulge,0)
+        for args in ["A 0,0 1,1","0,0 T 1,1","0,0 1,0 T 2,0","0,0 A 1,1","0,0 A T 1,1",
+                     "0,0 A 1,1 2,2","0,0 1,0 A C","0,0 1,0 1,1 C T 0,1"] {
+            XCTAssertThrowsError(try Polyline.parse("PLINE "+args,layer:"A"))
+        }
+    }
+
     func testDraftRoundTrip() async throws {
         for ext in ["dwg","dxf"] {
             let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:ext))
@@ -79,7 +122,8 @@ final class TouchDraftTests: XCTestCase {
             let draft = TouchDraft(tool:.polygon,mode:.edge,points:[.init(200,0),.init(210,0)])
             let result = try draft.result(layer:"Walls")
             let expected = try Polyline.parse("POLYGON 6 E 200,0 @10,0",layer:"Walls")
-            let history = History(done:[result.edit])
+            let mixed = try Polyline.parse("PLINE 240,0 250,0 T 260,10 A 265,15 270,10 270,20 C",layer:"Walls")
+            let history = History(done:[result.edit,Edit(poly:.init(remove:[],add:[mixed]))])
             _ = try await Library.shared.save(history,item:item,source:d)
             let scene = try await Library.shared.open(item)
             let undo = try scene.replay(History())
@@ -91,6 +135,12 @@ final class TouchDraftTests: XCTestCase {
             try copy.bytes.write(to:temp)
             let check = try Drawing.load(temp)
             let hex = try XCTUnwrap(check.polylines.values.first { $0.vertices.count == 6 })
+            let saved = try XCTUnwrap(check.polylines.values.first { $0.vertices.count == 5 })
+            XCTAssertTrue(saved.closed)
+            for (v,w) in zip(saved.vertices,mixed.vertices) {
+                XCTAssertEqual(v.point,w.point)
+                XCTAssertEqual(v.bulge,w.bulge,accuracy:1e-12)
+            }
             XCTAssertTrue(hex.closed)
             XCTAssertEqual(hex.layer,"Walls")
             for (v,w) in zip(hex.vertices,expected.vertices) {

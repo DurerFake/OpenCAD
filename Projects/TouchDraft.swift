@@ -46,13 +46,114 @@ enum DraftTool: String, CaseIterable {
     case line = "直线", rectangle = "矩形", circle = "圆", arc = "三点弧", path = "多段线", polygon = "正多边形"
 }
 
+enum DraftSegment: String, CaseIterable {
+    case straight = "直线", arc = "三点弧", tangent = "相切弧"
+}
+
+struct DraftBend {
+    let bulge: Double
+    let through: SIMD2<Double>?
+}
+
 struct TouchDraft {
     var tool = DraftTool.line
     var mode = PolygonMode.vertex
     var sides = 6
     var closed = false
     var points = [SIMD2<Double>]()
-    var full: Bool { points.count >= (tool == .path ? 100000 : tool == .arc ? 3 : 2) }
+    var segment = DraftSegment.straight
+    var through: SIMD2<Double>?
+    var bends = [Int:DraftBend]()
+    var full: Bool { tool == .path ? closed || points.count >= 100000 : points.count >= (tool == .arc ? 3 : 2) }
+    var reference: SIMD2<Double>? { through ?? points.last }
+
+    mutating func undoPoint() {
+        if through != nil { through = nil; return }
+        guard !points.isEmpty else { return }
+        if closed { closed = false } else { points.removeLast() }
+        let bend = bends.removeValue(forKey:points.count-1)
+        through = bend?.through
+        segment = bend == nil ? .straight : through == nil ? .tangent : .arc
+    }
+
+    private func bend(to end: SIMD2<Double>) throws -> DraftBend {
+        guard let start = points.last, start != end else { throw CADArc.invalid }
+        let chord = end-start
+        let bulge: Double
+        if let through {
+            let arc = try CADArc(start,through,end)
+            let u = through-start
+            let sign = u.x*chord.y-u.y*chord.x > 0 ? 1.0 : -1.0
+            bulge = sign*tan(arc.sweep/4)
+        } else {
+            guard segment == .tangent, points.count >= 2 else {
+                throw CADFailure(reason:"相切弧需要前一段，三点弧需要先选经过点。")
+            }
+            let i = points.count-2
+            let previous = start-points[i]
+            // The terminal tangent turns by half the signed sweep from the chord.
+            let direction = atan2(previous.y,previous.x) + 2*atan(bends[i]?.bulge ?? 0)
+            let delta = atan2(chord.y,chord.x)-direction
+            let half = atan2(sin(delta),cos(delta))
+            guard abs(sin(half)) > 1e-10 else { throw CADFailure(reason:"终点位于切线上，无法确定相切弧。") }
+            bulge = tan(half/2)
+        }
+        guard bulge.isFinite, abs(bulge) >= 1e-12 else { throw CADArc.invalid }
+        return DraftBend(bulge:bulge,through:through)
+    }
+
+    mutating func closePath() throws {
+        guard tool == .path, !closed, points.count >= 2, let first = points.first,
+              points.last != first else { throw Polyline.invalid }
+        if segment != .straight {
+            let closing = try bend(to:first)
+            bends[points.count-1] = closing
+        } else if points.count == 2 && bends.isEmpty { throw Polyline.invalid }
+        through = nil
+        closed = true
+    }
+
+    private var pathVertices: [PolyVertex] {
+        points.indices.map { PolyVertex(point:points[$0],bulge:bends[$0]?.bulge ?? 0) }
+    }
+
+    func pendingEdges(layer: String) -> [Segment] {
+        guard through != nil else { return [] }
+        let path = Polyline(id:1,layer:layer,vertices:pathVertices)
+        return (try? path.geometry().edges) ?? []
+    }
+
+    func polyline(layer: String) throws -> Polyline {
+        guard through == nil, points.count >= 2 else { throw Polyline.invalid }
+        return Polyline(id:Polyline.newID,layer:layer,closed:closed,vertices:pathVertices)
+    }
+
+    static func mixedPath(_ args: [Substring],layer: String) throws -> Polyline {
+        var draft = TouchDraft(tool:.path)
+        var waiting = false
+        for arg in args {
+            guard !draft.closed else { throw Polyline.invalid }
+            if arg == "A" || arg == "T" {
+                guard !waiting, !draft.points.isEmpty else { throw Polyline.invalid }
+                draft.segment = arg == "A" ? .arc : .tangent
+                waiting = true
+            } else if arg == "C" {
+                try draft.closePath()
+                waiting = false
+            } else {
+                let point = try coordinate(String(arg),from:draft.reference)
+                try draft.add(point)
+                if draft.through == nil {
+                    waiting = false
+                    draft.segment = .straight
+                }
+            }
+        }
+        guard !waiting else { throw Polyline.invalid }
+        let poly = try draft.polyline(layer:layer)
+        _ = try poly.geometry()
+        return poly
+    }
 
     static func coordinate(_ input: String,from last: SIMD2<Double>? = nil) throws -> SIMD2<Double> {
         let value = input.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -71,10 +172,19 @@ struct TouchDraft {
 
     mutating func add(_ input: SIMD2<Double>,ortho: Bool = false) throws {
         var p = input
-        if ortho, let last = points.last, tool == .line || tool == .path {
+        if ortho, let last = points.last, tool == .line || (tool == .path && segment == .straight) {
             if abs(p.x-last.x) >= abs(p.y-last.y) { p.y = last.y } else { p.x = last.x }
         }
         guard !full, p != points.last, p.x.isFinite, p.y.isFinite else { throw Polyline.invalid }
+        if tool == .path && !points.isEmpty && segment != .straight {
+            if segment == .arc && through == nil {
+                through = p
+                return
+            }
+            let next = try bend(to:p)
+            bends[points.count-1] = next
+            through = nil
+        }
         points.append(p)
     }
 
@@ -89,8 +199,7 @@ struct TouchDraft {
             if tool == .polygon {
                 poly = try mode.polygon(sides,a,b,layer:layer)
             } else {
-                guard !closed || points.count >= 3 else { throw Polyline.invalid }
-                poly = Polyline(id:Polyline.newID,layer:layer,closed:closed,vertices:points.map { PolyVertex(point:$0) })
+                poly = try polyline(layer:layer)
             }
             return (Edit(poly:.init(remove:[],add:[poly])),try poly.geometry().edges)
         case .line: command = "LINE \(pair(a)) \(pair(b))"

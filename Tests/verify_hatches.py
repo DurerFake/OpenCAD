@@ -292,6 +292,11 @@ boundary, = selected.paths[0].source_boundary_objects
 assert doc.entitydb[boundary].get_reactors() == [selected.dxf.handle]
 
 doc, _ = read("touch-draw", 0)
+mixed, = [p for p in doc.modelspace().query("LWPOLYLINE") if len(p) == 5]
+assert mixed.closed and mixed.dxf.layer == "Walls"
+assert list(mixed.get_points("xy")) == [(240, 0), (250, 0), (260, 10), (270, 10), (270, 20)]
+assert isclose(mixed[1][4], 2**0.5 - 1) and isclose(mixed[2][4], -1)
+assert [e.dxftype() for e in mixed.virtual_entities()] == ["LINE", "ARC", "ARC", "LINE", "LINE"]
 hexagon, = [p for p in doc.modelspace().query("LWPOLYLINE") if len(p) == 6]
 assert hexagon.closed and hexagon.dxf.layer == "Walls"
 points = list(hexagon.get_points("xy"))

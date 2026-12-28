@@ -44,6 +44,9 @@ struct TouchDrawPanel: View {
         case .polygon where draft.mode != .edge:
             return first ? "中心" : draft.mode == .vertex ? "顶点" : "边中点"
         case .arc where draft.points.count == 1: return "经过点"
+        case .path where first: return "起点"
+        case .path where draft.segment == .arc: return draft.through == nil ? "选择弧上经过点" : "选择弧终点或闭合"
+        case .path where draft.segment == .tangent: return "选择相切弧终点或闭合"
         case .path: return "第 \(draft.points.count+1) 个顶点"
         default: return first ? "起点" : "终点"
         }
@@ -51,7 +54,7 @@ struct TouchDrawPanel: View {
 
     private func enterPoint() {
         do {
-            let p = try TouchDraft.coordinate(input,from:draft.points.last)
+            let p = try TouchDraft.coordinate(input,from:draft.reference)
             try draft.add(p)
             input = ""
             entering = false
@@ -65,7 +68,7 @@ struct TouchDrawPanel: View {
                 Picker("工具",selection:$draft.tool) {
                     ForEach(DraftTool.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.onChange(of:draft.tool) { _ in
-                    draft.points = []
+                    draft = TouchDraft(tool:draft.tool)
                     input = ""
                     message = nil
                 }
@@ -85,8 +88,17 @@ struct TouchDrawPanel: View {
             }
             if draft.tool == .line || draft.tool == .path {
                 HStack {
-                    Toggle("正交",isOn:$ortho).disabled(snap != nil)
-                    if draft.tool == .path { Toggle("闭合",isOn:$draft.closed) }
+                    if draft.tool == .path {
+                        Picker("下一段",selection:$draft.segment) {
+                            ForEach(DraftSegment.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                        }.disabled(draft.through != nil || draft.closed)
+                            .onChange(of:draft.segment) { _ in message = nil }
+                        Button("闭合") {
+                            do { try draft.closePath(); message = nil }
+                            catch { message = error.localizedDescription }
+                        }.disabled(draft.points.count < 2 || draft.closed || !input.isEmpty)
+                    }
+                    Toggle("正交",isOn:$ortho).disabled(snap != nil || draft.segment != .straight || draft.closed)
                 }.toggleStyle(.button)
             }
         }.padding(.horizontal)
@@ -111,7 +123,14 @@ struct TouchDrawPanel: View {
                             if i == 0 { guide.move(to:q) } else { guide.addLine(to:q) }
                             context.fill(Path(ellipseIn:CGRect(x:q.x-4,y:q.y-4,width:8,height:8)),with:.color(.orange))
                         }
-                        if edges.isEmpty || draft.tool == .circle || draft.tool == .polygon {
+                        if let through = draft.through, let last = draft.points.last {
+                            let q = view.screen(.init(through.x,through.y,0),in:drawing,size:size)
+                            guide = Path()
+                            guide.move(to:view.screen(.init(last.x,last.y,0),in:drawing,size:size))
+                            guide.addLine(to:q)
+                            context.fill(Path(ellipseIn:CGRect(x:q.x-4,y:q.y-4,width:8,height:8)),with:.color(.orange))
+                        }
+                        if draft.through != nil || edges.isEmpty || draft.tool == .circle || draft.tool == .polygon {
                             context.stroke(guide,with:.color(.orange),style:StrokeStyle(lineWidth:1,dash:[4,4]))
                         }
                     }.allowsHitTesting(false)
@@ -142,15 +161,15 @@ struct TouchDrawPanel: View {
         let preview = try? draft.result(layer:layer)
         VStack(spacing:6) {
             controls
-            canvas(preview?.edges ?? [])
-            if let p = draft.points.last {
+            canvas(preview?.edges ?? draft.pendingEdges(layer:layer))
+            if let p = draft.reference {
                 Text(String(format:"X %.6g   Y %.6g   Z 0",p.x,p.y)).font(.caption.monospacedDigit())
             }
             Text(message ?? (preview == nil && draft.full ? "图形无效，请撤回重选。" : prompt))
                 .font(.caption)
             HStack {
-                Button("撤回") {
-                    _ = draft.points.popLast()
+                Button(draft.closed ? "取消闭合" : "撤回") {
+                    draft.undoPoint()
                     message = nil
                 }.disabled(draft.points.isEmpty)
                 TextField("x,y 或 @距离<角度",text:$input)
