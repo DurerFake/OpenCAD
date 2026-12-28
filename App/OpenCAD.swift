@@ -577,7 +577,7 @@ struct Viewer: View {
             }
         }
         .sheet(item:$polySource,onDismiss:{ pick(nil) }) { shape in
-            PolyPanel(source:shape,others:drawing.polylines) { change in
+            PolyPanel(source:shape,others:drawing.polylines,restriction:drawing.breakRestriction(shape.id)) { change in
                 var state = drawing.history
                 state.done.append(Edit(poly:change))
                 state.redo.removeAll()

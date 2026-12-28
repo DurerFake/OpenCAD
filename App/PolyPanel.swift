@@ -54,6 +54,7 @@ struct PolyCanvas: View {
 struct PolyPanel: View {
     let source: Polyline
     let others: [UInt64:Polyline]
+    let restriction: String?
     let commit: (PolyChange) -> Void
     @State private var shape: Polyline
     @State private var index = 0
@@ -63,9 +64,10 @@ struct PolyPanel: View {
     @State private var merged = [UInt64]()
     @Environment(\.dismiss) private var dismiss
 
-    init(source: Polyline, others: [UInt64:Polyline], commit: @escaping (PolyChange) -> Void) {
+    init(source: Polyline, others: [UInt64:Polyline], restriction: String?, commit: @escaping (PolyChange) -> Void) {
         self.source = source
         self.others = others
+        self.restriction = restriction
         self.commit = commit
         _shape = State(initialValue:source)
     }
@@ -181,6 +183,10 @@ struct PolyPanel: View {
                     if shape != source || !merged.isEmpty {
                         Text("拟合或添加偏移副本时会一并保存当前路径的修改。").font(.footnote)
                     }
+                    if let restriction { Text(restriction).font(.footnote).foregroundStyle(.secondary) }
+                    NavigationLink("按距离断开或去除区间") {
+                        PolylineBreakPanel(source:shape) { paths in finish(paths) }
+                    }.disabled(!input.isEmpty || restriction != nil)
                     NavigationLink("曲线拟合与恢复") {
                         PolylineFitPanel(source:shape) { fitted,copy in
                             if copy {
@@ -225,7 +231,7 @@ struct PolyPanel: View {
                     Button("在所选顶点断开并保存") {
                         do { finish(try shape.broken(at:index)) }
                         catch { self.error = error.localizedDescription }
-                    }.disabled(!shape.closed && (index == 0 || index == shape.vertices.count-1))
+                    }.disabled(!input.isEmpty || restriction != nil || (!shape.closed && (index == 0 || index == shape.vertices.count-1)))
                 }
                 Text("凸度为 0 时为直线，1 或 −1 为两个方向的半圆。线宽应用于当前顶点的出段。修改自动保存到本地项目，导出副本时会核对顶点和圆弧。").font(.footnote)
             }

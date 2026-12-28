@@ -264,6 +264,17 @@ for name in ("circle-links", "circle-resized", "circle-new"):
         assert doc.entitydb["33"].dxf.center.x == (67 if resized else 65)
         assert doc.entitydb["33"].dxf.radius == (8 if resized else 9)
         assert doc.entitydb["34"][0][0] == (48 if resized else 49)
+doc, _ = read("poly-break", 0)
+cuts = list(doc.modelspace().query("LWPOLYLINE"))
+assert len(cuts) == 3 and all(not p.closed and p.dxf.layer == "Walls" for p in cuts)
+assert list(doc.entitydb["3A"].get_points("xy")) == [(30, 0), (180, 0), (180, 100), (0, 100), (0, 20)]
+left, right = sorted((p for p in cuts if p.dxf.handle != "3A"), key=lambda p: p[0][0])
+assert len(left) == len(right) == 3
+assert isclose(left[2][0], 220 - 50**0.5) and isclose(right[0][0], 220 + 50**0.5)
+assert isclose(left[2][1], 50**0.5) and isclose(right[0][1], 50**0.5)
+assert isclose(left[1][2], 2) and isclose(left[1][3], 4)
+assert isclose(right[0][2], 8) and isclose(right[0][3], 10)
+assert isclose(left[1][4], -0.198912367379658) and isclose(right[0][4], left[1][4])
 doc, _ = read("lengthen", 0)
 assert doc.entitydb["3B"].dxf.start.isclose((30, -15, 0))
 assert doc.entitydb["3B"].dxf.end.isclose((30, 60, 0))
