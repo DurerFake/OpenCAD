@@ -36,6 +36,10 @@ struct LinePattern: Codable, Equatable {
     // Optional so histories saved before grouped arrays still decode.
     var additional: [UInt64]?
     var omitted: Set<PatternCell>?
+    // Optional for compatibility with histories using relative path vertices.
+    var guideID: UInt64?
+    var reversePath: Bool?
+    var pitch: Double?
     var members: [UInt64] { additional ?? [] }
     func sources(_ primary: UInt64) -> [UInt64] { [primary] + members }
 
@@ -99,9 +103,7 @@ struct LinePattern: Codable, Equatable {
         typealias XY = SIMD2<Double>
         let anchor = drawing?.arrayAnchor(line) ?? line.a
         let start = XY(anchor.x,anchor.y)
-        var points = [XY.zero]
-        var distances = [0.0]
-        var angles = [Double]()
+        var placements = [(offset:XY,angle:Double)]()
         switch mode {
         case .grid:
             guard count == 1 || dx != 0, rows == 1 || dy != 0 else { throw invalid }
@@ -109,21 +111,12 @@ struct LinePattern: Codable, Equatable {
             guard sweep.isFinite, abs(sweep) <= 360, sweep != 0,
                   rotate || start != XY(centerX,centerY) else { throw invalid }
         case .path:
-            guard !vertices.isEmpty, vertices.count <= 1024 else { throw invalid }
-            for vertex in vertices {
-                let delta = vertex - points[points.count-1]
-                let length = hypot(delta.x,delta.y)
-                let next = distances[distances.count-1] + length
-                guard next.isFinite, next > distances[distances.count-1] else { throw invalid }
-                points.append(vertex)
-                distances.append(next)
-                angles.append(atan2(delta.y,delta.x))
-            }
+            let route = try PatternRoute(self,drawing:drawing,source:line)
+            placements = try route.placements(count:n,pitch:pitch)
         }
         try verifyCells()
         let trees = try drawing.map { try BlockPattern.collect(lines,in:$0) } ?? [:]
         var result = PatternGeometry()
-        var leg = 0
         for i in 1..<n {
             var offset = XY.zero
             var pivot = start
@@ -135,11 +128,8 @@ struct LinePattern: Codable, Equatable {
                 pivot = XY(centerX,centerY)
                 angle = sweep * .pi / 180 * Double(i) / Double(abs(sweep) == 360 ? n : n-1)
             case .path:
-                let target = distances[distances.count-1] * (Double(i)/Double(n-1))
-                while leg+1 < angles.count && distances[leg+1] <= target { leg += 1 }
-                let fraction = (target-distances[leg]) / (distances[leg+1]-distances[leg])
-                offset = points[leg] + (points[leg+1]-points[leg])*fraction
-                angle = angles[leg]-angles[0]
+                offset = placements[i].offset
+                angle = placements[i].angle
             }
             let c = cos(angle), s = sin(angle)
             func turn(_ v: XY) -> XY { XY(v.x*c-v.y*s,v.x*s+v.y*c) }

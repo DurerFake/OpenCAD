@@ -120,6 +120,7 @@ extension Drawing {
         if let hatch = edit.hatch, let source = importedHatches.first(where:{ $0.original?.id == hatch.boundary }),
            !editable(source.layer) { throw failure }
         var ids = Set(edit.pair.map { [$0.first,$0.second] } ?? [edit.id])
+        if let move = edit.patternMove { try checkLayers(Edit(primary:edit.id,group:move)) }
         if let pattern = edit.pattern {
             ids.formUnion(pattern.members)
             ids.formUnion(patterns[edit.id]?.members ?? [])

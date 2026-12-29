@@ -64,6 +64,7 @@ struct GroupTransform: Codable {
             let ids = group.map { $0.id }
             let selected = Set(ids)
             guard selected.allSatisfy({ d.dimensions[$0] == nil && d.arrayRoots[$0] == nil }),
+                  !d.patterns.values.contains(where:{ $0.mode == .path && $0.guideID.map(selected.contains) == true }),
                   !d.hatchSpecs.contains(where:{ selected.contains($0.key) || $0.value.holes.contains(where:selected.contains) }),
                   !d.importedHatches.contains(where:{ $0.original?.links.contains(where:selected.contains) == true })
             else { throw CADFailure(reason:"请先移除关联尺寸、填充或解除阵列。原图关联填充边界不可删除。") }
@@ -201,6 +202,11 @@ extension History {
                 var fill = edit
                 fill.hatch?.boundaries = nil
                 return [Edit(poly:.init(remove:[],add:paths)),fill]
+            }
+            if let move = edit.patternMove, edit.pattern != nil {
+                var array = edit
+                array.patternMove = nil
+                return [Edit(primary:edit.id,group:move)] + move.blocks.map { Edit(block:$0) } + [array]
             }
             guard let group = edit.group else { return [edit] }
             return [edit] + group.blocks.map { Edit(block:$0) }

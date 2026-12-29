@@ -169,6 +169,12 @@ assert group.entitydb["40"].dxf.center.isclose((195, 70, 0))
 assert group.entitydb["3F"].dxf.center.isclose((150, 60, 0))
 for p, q in zip(group.entitydb["3A"], original.entitydb["3A"], strict=True):
     assert p[0] == q[0] + 120 and tuple(p[1:]) == tuple(q[1:])
+guided, _ = read("guidedPath", 0)
+assert len(guided.modelspace()) == len(original.modelspace()) + 3
+assert guided.entitydb["3B"].dxf.end.isclose((30, 90, 0))
+assert guided.entitydb["40"].dxf.center.isclose((30, 0, 0))
+assert sorted(c.dxf.center.y for c in guided.modelspace().query("CIRCLE")
+              if c.dxf.center.x == 30 and c.dxf.radius == 6) == [0, 30, 60, 90]
 skipped, _ = read("skipped", 0)
 assert len(skipped.modelspace()) == len(original.modelspace()) + 10
 old_handles = {e.dxf.handle for e in original.modelspace()}

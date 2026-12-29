@@ -70,6 +70,7 @@ struct Edit: Codable {
     var tool: LineTool?
     var duplicate: UInt64?
     var pattern: LinePattern?
+    var patternMove: GroupTransform?
     var blockEdit: BlockEdit?
     var spline: CADSpline?
     var replacesSpline: Bool?

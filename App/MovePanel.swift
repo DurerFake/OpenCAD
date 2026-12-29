@@ -78,6 +78,7 @@ struct MovePanel: View {
 }
 
 enum PickMode: String {
+    case arrayGuide = "点选阵列路径"
     case spline = "点选平面样条曲线"
     case group = "点选基准图元，再框选或点选其他图元"
     case curve = "点选独立的圆或圆弧"
@@ -96,6 +97,10 @@ extension Camera {
             let line = d.lines[index]
             guard d.visible(line.layer,block:line.block,hidden:hidden), line.a.z == line.b.z else { continue }
             switch mode {
+            case .arrayGuide:
+                guard line.block == nil, d.owners[line.id] == nil,
+                      line.kind == "LINE" || d.arcs[line.id] != nil ||
+                      d.circles[line.id] != nil || d.polylines[line.id] != nil else { continue }
             case .array,.group: guard d.supportsArray(d.arrayObject(line)) else { continue }
             case .dimension where line.kind == "LINE": guard line.block == nil else { continue }
             case .pair where line.kind == "LINE": guard line.block == nil else { continue }
