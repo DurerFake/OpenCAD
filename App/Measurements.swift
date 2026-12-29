@@ -154,8 +154,25 @@ extension Camera {
         measurementHit(tap,in:d,size:size,hidden:hidden,snap:nil)?.curve
     }
 
+    func distanceCurve(at tap: CGPoint,in d: Drawing,size: CGSize,hidden: Set<String>) -> CurveClearance.Source? {
+        guard let hit = measurementHit(tap,in:d,size:size,hidden:hidden,snap:nil,includeSplines:true) else {
+            return nil
+        }
+        if let c = hit.curve { return .curve(c) }
+        guard let i = hit.splineIndex, let s = d.splines[d.lines[i].id] else { return nil }
+        func belongs(_ j: Int) -> Bool {
+            let line = d.lines[j]
+            return line.block == nil && line.id == s.id && line.kind == s.segmentKind
+        }
+        var lo = i, hi = i+1
+        while lo > 0 && belongs(lo-1) { lo -= 1 }
+        while hi < d.lines.count && belongs(hi) { hi += 1 }
+        return .spline(s,lo..<hi)
+    }
+
     private func measurementHit(_ tap: CGPoint,in d: Drawing,size: CGSize,hidden: Set<String>,
-                                snap: SnapKind?) -> (point:SIMD3<Double>,curve:CircularFeature?)? {
+                                snap: SnapKind?,includeSplines: Bool = false)
+        -> (point:SIMD3<Double>,curve:CircularFeature?,splineIndex:Int?)? {
         // Use the same view rotation and normalized depth bias as the Metal shader.
         let sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch)
         let scale = Double(min(size.width,size.height))*0.86*zoom
@@ -172,16 +189,17 @@ extension Camera {
             let model, view: Point
             let distance: Double
             let curve: CircularFeature?
+            let splineIndex: Int?
         }
         var candidates = [Int:Candidate]()
-        func add(_ v: Point,_ curve: CircularFeature? = nil) {
+        func add(_ v: Point,_ curve: CircularFeature? = nil,splineIndex: Int? = nil) {
             let q = project(v)
             let distance = q.x*q.x+q.y*q.y
             guard distance < 24*24, q.z.isFinite else { return }
             let key = Int((q.y*2).rounded())*100+Int((q.x*2).rounded())
             if let old = candidates[key], old.view.z > q.z ||
                 (old.view.z == q.z && old.distance <= distance) { return }
-            candidates[key] = Candidate(model:v,view:q,distance:distance,curve:curve)
+            candidates[key] = Candidate(model:v,view:q,distance:distance,curve:curve,splineIndex:splineIndex)
         }
         var nearby = [SnapGeometry]()
         func closest(_ edge: Segment,within reach: Double = 24) -> Point? {
@@ -229,6 +247,14 @@ extension Camera {
                 for i in feature.range {
                     if let p = closest(d.lines[i]) { add(p,feature) }
                 }
+            }
+        }
+        if includeSplines && !d.splines.isEmpty {
+            for index in PickIndex.query(d.lineIndex,window,count:d.lines.count) {
+                let line = d.lines[index]
+                guard line.block == nil, let spline = d.splines[line.id], line.kind == spline.segmentKind,
+                      d.visible(line.layer,block:nil,hidden:hidden), let p = closest(line) else { continue }
+                add(p,splineIndex:index)
             }
         }
         if snap == .intersection {
@@ -303,7 +329,7 @@ extension Camera {
                     continue outer
                 }
             }
-            return (candidate.model,candidate.curve)
+            return (candidate.model,candidate.curve,candidate.splineIndex)
         }
         return nil
     }
