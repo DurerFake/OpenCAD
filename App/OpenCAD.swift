@@ -209,6 +209,7 @@ struct Viewer: View {
     @State private var query = ""
     @State private var ruler = Measurement()
     @State private var marks: [Mark] = []
+    @State private var redoMarks: [Mark] = []
     @State private var notesReady = false
     @State private var pen: Mark.Tool?
     @GestureState private var drag = CGSize.zero
@@ -227,7 +228,17 @@ struct Viewer: View {
         }
     }
 
-    private func saveMarks(_ next: [Mark]) {
+    private func undoNote() {
+        guard let mark = marks.last else { return }
+        saveMarks(Array(marks.dropLast()),redo:redoMarks+[mark])
+    }
+
+    private func redoNote() {
+        guard let mark = redoMarks.last else { return }
+        saveMarks(marks+[mark],redo:Array(redoMarks.dropLast()))
+    }
+
+    private func saveMarks(_ next: [Mark],redo: [Mark] = []) {
         guard notesReady && !saving else { return }
         saving = true
         Task { @MainActor in
@@ -235,6 +246,7 @@ struct Viewer: View {
             do {
                 try await Library.shared.persist(next,for:item)
                 marks = next
+                redoMarks = redo
             } catch { failure = error.localizedDescription }
         }
     }
@@ -258,20 +270,26 @@ struct Viewer: View {
                 ForEach(Mark.Tool.allCases,id:\.self) { tool in
                     Button(tool.rawValue) {
                         pen = tool
-                        camera.yaw = 0
-                        camera.pitch = 0
+                        if camera.yaw != 0 || camera.pitch != 0 {
+                            camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize)
+                        }
                         orbit = false
                         pick(nil)
                         ruler = Measurement()
                     }
                 }
-                Button("撤销最后一条批注") { saveMarks(Array(marks.dropLast())) }
-                    .disabled(marks.isEmpty)
+                Button("撤销最后一条批注",action:undoNote).disabled(marks.isEmpty)
+                Button("重做批注",action:redoNote).disabled(redoMarks.isEmpty)
             } label: { Label(pen?.rawValue ?? "批注",systemImage:"pencil.tip") }
-                .disabled(!notesReady)
+                .disabled(!notesReady).accessibilityIdentifier("viewer.notes")
             if pen != nil {
                 Spacer()
-                Button("完成批注") { pen = nil }
+                Button(action:undoNote) { Image(systemName:"arrow.uturn.backward").frame(width:44,height:44) }
+                    .accessibilityLabel("撤销批注").accessibilityIdentifier("notes.undo").disabled(marks.isEmpty)
+                Button(action:redoNote) { Image(systemName:"arrow.uturn.forward").frame(width:44,height:44) }
+                    .accessibilityLabel("重做批注").accessibilityIdentifier("notes.redo").disabled(redoMarks.isEmpty)
+                Spacer()
+                Button("完成批注") { pen = nil }.accessibilityIdentifier("notes.done")
             } else {
             if let picking {
                 Button(picking == .region ? "取消取点" : "取消选线") { pick(nil) }
@@ -395,13 +413,19 @@ struct Viewer: View {
         ruler.tap(point,camera:camera,drawing:drawing,size:size,hidden:hidden)
     }
 
+    private var canvasSummary: String {
+        let stats = String(format:"缩放 %.5g 倍，%d 条线段，%d 个面",camera.zoom,drawing.lines.count,drawing.faces.count)
+        let orientation = String(format:"水平 %.1f°，俯仰 %.1f°",camera.yaw*180/Double.pi,camera.pitch*180/Double.pi)
+        return stats + "，" + orientation + (camera.wireframe ? "，线框" : "") + "，\(marks.count) 条批注"
+    }
+
     private var drawingCanvas: some View {
         GeometryReader { proxy in
           Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
             .accessibilityElement(children:.ignore)
             .accessibilityLabel("图纸画布")
             .accessibilityIdentifier("viewer.canvas")
-            .accessibilityValue(String(format:"缩放 %.5g 倍，%d 条线段，%d 个面",camera.zoom,drawing.lines.count,drawing.faces.count))
+            .accessibilityValue(canvasSummary)
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: camera = adjusted(.zero,1.25)
@@ -500,7 +524,7 @@ struct Viewer: View {
             HStack {
                 Button { orbit = false } label: { Label("平移",systemImage:"hand.draw") }.tint(orbit ? .gray : .mint)
                 Spacer()
-                Button { orbit = true } label: { Label("旋转",systemImage:"rotate.3d") }.tint(orbit ? .mint : .gray)
+                Button { orbit = true } label: { Label("旋转",systemImage:"rotate.3d") }.tint(orbit ? .mint : .gray).accessibilityIdentifier("viewer.orbit")
                 Spacer()
                 Button { camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize); orbit = false } label: { Label("全图",systemImage:"viewfinder") }.accessibilityIdentifier("viewer.fit")
                 Spacer()
@@ -517,10 +541,11 @@ struct Viewer: View {
                             orbit = false
                         }
                     }
-                } label: { Image(systemName:"cube").frame(width:40,height:40) }.accessibilityLabel("标准视图")
+                } label: { Image(systemName:"cube").frame(width:40,height:40) }.accessibilityLabel("标准视图").accessibilityIdentifier("viewer.views")
             }.padding()
             } else {
-                Text("二维批注仅保存在本机").font(.caption).padding()
+                Text("\(marks.count) 条二维批注 · 仅保存在本机").font(.caption).padding()
+                    .accessibilityIdentifier("notes.count")
             }
         }
         .preferredColorScheme(.dark)

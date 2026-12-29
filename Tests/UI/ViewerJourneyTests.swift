@@ -80,6 +80,53 @@ final class ViewerJourneyTests: XCTestCase {
     }
 
     @MainActor
+    func testOrbitAndWireframe() throws {
+        let app = launch()
+        tap(app,"sample.Studio.dwg")
+        let canvas = element(app,"viewer.canvas")
+        tap(app,"viewer.fit")
+        let flat = try image(canvas,"Top")
+        tap(app,"viewer.orbit")
+        let start = canvas.coordinate(withNormalizedOffset:CGVector(dx:0.22,dy:0.35))
+        let end = canvas.coordinate(withNormalizedOffset:CGVector(dx:0.53,dy:0.62))
+        start.press(forDuration:0.15,thenDragTo:end)
+        let rotated = try image(canvas,"Orbit")
+        XCTAssertGreaterThan(zip(flat,rotated).filter { abs(Int($0.0)-Int($0.1)) > 10 }.count,250)
+        tap(app,"viewer.views")
+        tap(app,"线框显示")
+        wait(canvas,"value CONTAINS '线框'")
+        let wire = try image(canvas,"Wireframe")
+        XCTAssertGreaterThan(zip(rotated,wire).filter { abs(Int($0.0)-Int($0.1)) > 5 }.count,20)
+    }
+
+    @MainActor
+    func testLocalArrowUndoRedoAndRelaunch() throws {
+        let app = launch()
+        tap(app,"sample.Plan.dxf")
+        tap(app,"viewer.notes")
+        tap(app,"箭头")
+        let canvas = element(app,"viewer.canvas")
+        let a = canvas.coordinate(withNormalizedOffset:CGVector(dx:0.2,dy:0.3))
+        let b = canvas.coordinate(withNormalizedOffset:CGVector(dx:0.8,dy:0.7))
+        a.press(forDuration:0.2,thenDragTo:b)
+        wait(element(app,"notes.count"),"label BEGINSWITH '1 '")
+        let arrow = try image(canvas,"Local annotation")
+        tap(app,"notes.undo")
+        wait(element(app,"notes.count"),"label BEGINSWITH '0 '")
+        let plain = try image(canvas,"Note removed")
+        XCTAssertGreaterThan(zip(plain,arrow).filter { abs(Int($0.0)-Int($0.1)) > 10 }.count,50)
+        tap(app,"notes.redo")
+        wait(element(app,"notes.count"),"label BEGINSWITH '1 '")
+        tap(app,"notes.done")
+        XCTAssertFalse(element(app,"viewer.undo").isEnabled)
+        app.terminate()
+        app.launch()
+        tap(app,"project.Plan.dxf")
+        wait(element(app,"viewer.canvas"),"value CONTAINS '1 条批注'")
+        XCTAssertFalse(element(app,"viewer.undo").isEnabled)
+    }
+
+    @MainActor
     func testDXFTouchDrawReopenAndUndo() throws {
         let app = launch()
         tap(app,"sample.Plan.dxf")
