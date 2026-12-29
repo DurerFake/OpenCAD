@@ -498,7 +498,7 @@ struct Viewer: View {
             }
             drawingCanvas
             if ruler.mode != .off {
-                MeasurementBar(ruler:$ruler,hasFaces:!drawing.faces.isEmpty,hasCurves:!drawing.curves.isEmpty || !drawing.splines.isEmpty)
+                MeasurementBar(ruler:$ruler,hasFaces:!drawing.faces.isEmpty,hasCurves:!drawing.curves.isEmpty || !drawing.splines.isEmpty || drawing.hasBlockSplines)
             }
             if picking == .region {
                 HStack {

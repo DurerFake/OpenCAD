@@ -7,6 +7,9 @@ struct BlockInstance {
     var basis: simd_double3x3
     var memberBasis: simd_double3x3?
     var layer = "0"
+    // Entity handles repeat across INSERTs. Keep world-space geometry
+    // on its owning occurrence, separate from editable top-level splines.
+    var splines = [UInt64:CADSpline]()
 }
 
 struct BlockEdit: Codable, Equatable {
@@ -105,6 +108,14 @@ extension Drawing {
             let v = matrix * SIMD3(p.x,p.y,1)
             guard v.x.isFinite, v.y.isFinite else { throw invalid }
             return SIMD3(v.x,v.y,p.z)
+        }
+        for (i,m) in transforms where !blocks[i].splines.isEmpty {
+            blocks[i].splines = try blocks[i].splines.mapValues { source in
+                var result = source
+                result.controls = try source.controls.map { try point($0,m) }
+                try result.validate()
+                return result
+            }
         }
         var remaining = members
         for i in lines.indices {

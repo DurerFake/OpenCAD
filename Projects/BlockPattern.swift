@@ -95,7 +95,7 @@ struct BlockPattern {
             transforms[index] = matrix
             copy.blocks.append(BlockInstance(parent:old.parent.flatMap { indices[$0] },
                 reference:old.parent == nil ? id : old.reference,definition:old.definition,
-                basis:old.basis,memberBasis:old.memberBasis,layer:old.layer))
+                basis:old.basis,memberBasis:old.memberBasis,layer:old.layer,splines:old.splines))
         }
         copy.lines = edges.map { var e = $0; e.block = e.block.flatMap { indices[$0] }; return e }
         copy.labels = labels.map { var e = $0; e.attributeID = nil; e.block = e.block.flatMap { indices[$0] }; return e }
@@ -108,7 +108,7 @@ struct BlockPattern {
             result.blocks.append(BlockInstance(parent:node.parent.map { $0+offset },
                 reference:node.reference,definition:node.definition,
                 basis:node.parent == nil ? matrix * node.basis : node.basis,
-                memberBasis:node.memberBasis,layer:node.layer))
+                memberBasis:node.memberBasis,layer:node.layer,splines:node.splines))
         }
         for var e in copy.lines { e.block = e.block.map { $0+offset }; result.lines.append(e) }
         for var e in copy.labels { e.block = e.block.map { $0+offset }; result.labels.append(e) }

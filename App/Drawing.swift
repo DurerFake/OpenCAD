@@ -74,6 +74,17 @@ final class Drawing {
     var circles = [UInt64:CADCircle]()
     var arcs = [UInt64:CADArc]()
     var splines = [UInt64:CADSpline]()
+    private(set) var hasBlockSplines = false
+
+    func measurementSpline(_ line: Segment) -> CADSpline? {
+        if let node = line.block {
+            guard line.kind == "BLOCK_EDGE", blocks.indices.contains(node) else { return nil }
+            return blocks[node].splines[line.id]
+        }
+        guard let spline = splines[line.id], line.kind == spline.segmentKind else { return nil }
+        return spline
+    }
+
     var baseSplines = [UInt64:CADSpline]()
     var baseArcs = [UInt64:CADArc]()
     var baseCircles = [UInt64:CADCircle]()
@@ -270,7 +281,9 @@ final class Drawing {
                                   knots:Array(UnsafeBufferPointer(start:knots,count:n+degree+1)),
                                   weights:native.weights.map { Array(UnsafeBufferPointer(start:$0,count:n)) },
                                   topology:native.topology == 0 ? nil : Int(native.topology))
-            if (try? curve.validate()) != nil { scene.splines[id] = curve }
+            guard (try? curve.validate()) != nil else { return }
+            if let node = scene.activeBlock { scene.blocks[node].splines[id] = curve }
+            else { scene.splines[id] = curve }
         })
         d.blockColors.begin(nil,lines:d.lines.count,labels:d.labels.count,faces:d.faces.count)
         d.layouts.sort { ($0.order,$0.id) < ($1.order,$1.id) }
@@ -306,6 +319,7 @@ final class Drawing {
         layers = names.sorted()
     }
     func fit(buildIndices: Bool = true) {
+        hasBlockSplines = blocks.contains { !$0.splines.isEmpty }
         if buildIndices {
             indexCurves()
             buildPickIndices()

@@ -249,6 +249,20 @@ static void circle(void *ctx,uint64_t id,OCPoint center,double radius){
     assert(radius>0 && isfinite(radius));
     if(strstr((const char*)ctx,"Studio.")) assert(id && isfinite(center.x+center.y+center.z));
 }
+static unsigned bends;
+static void spline_controls(void *ctx,uint64_t id,const char *layer,const OCSplineData *s){
+    if(!strstr((const char*)ctx,"Bends.")) return;
+    const OCPoint *p=s->controls;
+    printf("bend %u depth %u %s %g,%g,%g %g,%g %g,%g w%g\n",bends,depth,layer,
+           p[0].x,p[0].y,p[0].z,p[1].x,p[1].y,p[2].x,p[2].y,s->weights?s->weights[1]:0);
+    assert(id && depth==2 && !strcmp(layer,"Guide") && s->degree==2 && s->count==3);
+    assert(s->weights && s->weights[1]==2 && s->knots[2]==0 && s->knots[3]==1);
+    double x[]={2,58,87},y[]={3,3,2},mx[]={12,48,82},my[]={8,8,12};
+    assert(bends<3 && fabs(p[0].x-x[bends])<1e-9 && fabs(p[0].y-y[bends])<1e-9);
+    assert(fabs(p[1].x-mx[bends])<1e-9 && fabs(p[1].y-my[bends])<1e-9);
+    assert(p[2].z==(bends==2?4:0));
+    ++bends;
+}
 int main(int argc,char **argv){
     OCPoint a={0,0,0},b={3,0,4},c={0,2,0},rect[]={{0,0,0},{3,0,0},{3,4,0},{0,4,0}};
     assert(oc_distance(a,b)==5 && fabs(oc_angle(b,a,c)-90)<1e-9);
@@ -277,7 +291,9 @@ int main(int argc,char **argv){
         dimensionEdges=dimensionLabels=0;
         conics=0;
         styles=unusedLayer=inherited=0;
-        int code=oc_read_blocks(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic);
+        bends=0;
+        int code=oc_read_space(argv[i],strstr(argv[i],".dxf")!=NULL,argv[i],emit,label,face,block,vertex,fill,style,circle,curve,conic,0,NULL,NULL,spline_controls);
+        if(strstr(argv[i],"Bends."))assert(!code && bends==3 && segments==288 && !unsupported);
         assert(!next_triangle);
         if(strstr(argv[i],"BlockColors."))assert(!code && inherited==22 && faces==6 && labels==6 && !unsupported);
         if(strstr(argv[i],"BlockPaint."))assert(!code && inherited==27 && fills==6 && !unsupported);

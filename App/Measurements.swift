@@ -159,10 +159,10 @@ extension Camera {
             return nil
         }
         if let c = hit.curve { return .curve(c) }
-        guard let i = hit.splineIndex, let s = d.splines[d.lines[i].id] else { return nil }
+        guard let i = hit.splineIndex, let s = d.measurementSpline(d.lines[i]) else { return nil }
         func belongs(_ j: Int) -> Bool {
             let line = d.lines[j]
-            return line.block == nil && line.id == s.id && line.kind == s.segmentKind
+            return line.block == d.lines[i].block && line.id == s.id && line.kind == d.lines[i].kind
         }
         var lo = i, hi = i+1
         while lo > 0 && belongs(lo-1) { lo -= 1 }
@@ -249,11 +249,11 @@ extension Camera {
                 }
             }
         }
-        if includeSplines && !d.splines.isEmpty {
+        if includeSplines && (d.hasBlockSplines || !d.splines.isEmpty) {
             for index in PickIndex.query(d.lineIndex,window,count:d.lines.count) {
                 let line = d.lines[index]
-                guard line.block == nil, let spline = d.splines[line.id], line.kind == spline.segmentKind,
-                      d.visible(line.layer,block:nil,hidden:hidden), let p = closest(line) else { continue }
+                guard d.measurementSpline(line) != nil,
+                      d.visible(line.layer,block:line.block,hidden:hidden), let p = closest(line) else { continue }
                 add(p,splineIndex:index)
             }
         }
@@ -294,9 +294,16 @@ extension Camera {
             }
             for index in PickIndex.query(d.lineIndex,window,count:d.lines.count) {
                 let line = d.lines[index]
-                if line.kind == "SPLINE", snap == .endpoint, d.visible(line.layer,block:line.block,hidden:hidden) {
-                    if index == 0 || d.lines[index-1].id != line.id { add(line.a) }
-                    if index+1 == d.lines.count || d.lines[index+1].id != line.id { add(line.b) }
+                if snap == .endpoint, line.kind == "SPLINE" ||
+                    (line.block != nil && d.measurementSpline(line)?.segmentKind == "SPLINE"),
+                   d.visible(line.layer,block:line.block,hidden:hidden) {
+                    func belongs(_ i: Int) -> Bool {
+                        guard d.lines.indices.contains(i) else { return false }
+                        let other = d.lines[i]
+                        return other.id == line.id && other.block == line.block && other.kind == line.kind
+                    }
+                    if !belongs(index-1) { add(line.a) }
+                    if !belongs(index+1) { add(line.b) }
                     continue
                 }
                 guard kinds.contains(line.kind), d.polylines[line.id] == nil,
