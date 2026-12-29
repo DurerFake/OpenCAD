@@ -131,6 +131,11 @@ struct MeasurementBar: View {
     @Binding var ruler: Measurement
     let hasFaces: Bool
     var body: some View {
+        if ruler.mode == .length {
+            Picker("距离目标",selection:Binding(get:{ ruler.target },set:{ ruler.choose($0) })) {
+                ForEach(DistanceTarget.allCases.filter { hasFaces || $0 != .face },id:\.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).padding(.horizontal).padding(.top,6)
+        }
         HStack(spacing:12) {
             if ruler.mode != .curve && !ruler.mode.usesFaces {
                 Menu {
@@ -143,7 +148,7 @@ struct MeasurementBar: View {
             }
             Text(ruler.label).font(.footnote.monospacedDigit()).textSelection(.enabled)
                 .frame(maxWidth:.infinity,alignment:.leading)
-            Button("清除") { ruler = Measurement(mode:ruler.mode,snap:ruler.snap) }
+            Button("清除") { ruler = Measurement(mode:ruler.mode,snap:ruler.snap,target:ruler.target) }
         }.padding(.horizontal).padding(.top,8)
     }
 }

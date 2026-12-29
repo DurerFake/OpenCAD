@@ -12,7 +12,42 @@ struct Measurement {
     var snap = SnapKind.endpoint
     var curve: CircularFeature?
     var surface = SurfaceSelection()
+    var target = DistanceTarget.point
+    var clearance: Clearance?
+
+    mutating func choose(_ target: DistanceTarget) {
+        self.target = target
+        hint = nil
+        clearance = nil
+        if vertices.count > 1 { vertices.removeLast() }
+    }
+
+    private mutating func complete(_ tap: CGPoint,from p: SIMD3<Double>,camera: Camera,
+                                   drawing: Drawing,size: CGSize,hidden: Set<String>) {
+        switch target {
+        case .point: return
+        case .edge:
+            guard let edge = camera.distanceEdge(tap,in:drawing,size:size,hidden:hidden) else {
+                hint = "未点中可见直边，请放大或旋转后重试"
+                return
+            }
+            clearance = Clearance(from:p,edge:edge)
+        case .face:
+            guard let hit = camera.surfaceHit(tap,in:drawing,size:size,hidden:hidden),
+                  let result = Clearance(from:p,hit:hit,in:drawing) else {
+                hint = "未点中有效面，请在面内点选"
+                return
+            }
+            clearance = result
+        }
+        hint = nil
+        if let clearance { vertices.append(clearance.end) }
+    }
     mutating func tap(_ point: CGPoint,camera: Camera,drawing: Drawing,size: CGSize,hidden: Set<String>) {
+        if mode == .length, target != .point, vertices.count == 1, let p = vertices.first {
+            complete(point,from:p,camera:camera,drawing:drawing,size:size,hidden:hidden)
+            return
+        }
         if mode.usesFaces {
             guard let hit = camera.surfaceHit(point,in:drawing,size:size,hidden:hidden) else {
                 hint = "未点中面，请点选面内或旋转视图"
@@ -30,7 +65,7 @@ struct Measurement {
     }
     mutating func select(_ p: SIMD3<Double>) {
         hint = nil
-        if vertices.count >= mode.limit { vertices.removeAll() }
+        if vertices.count >= mode.limit { vertices.removeAll(); clearance = nil }
         if vertices.last != p { vertices.append(p) }
     }
     var label: String {
@@ -39,8 +74,17 @@ struct Measurement {
         if mode == .surface { return surface.label }
         if mode == .curve { return curve?.label ?? "点选圆、椭圆或弧线，尺寸使用图纸单位" }
         let v = vertices.map { OCPoint(x:$0.x,y:$0.y,z:$0.z) }
+        if mode == .length && target != .point && v.count < 2 {
+            if v.isEmpty { return "先捕捉测量起点" }
+            return target == .edge ? "再点选直线段或网格边" : "再点选目标面内部"
+        }
         if mode == .length && v.count == 2 {
             let delta = vertices[1]-vertices[0]
+            if let clearance {
+                let finite = String(format:"最短距离 %.7g",oc_distance(v[0],v[1]))
+                let plane = clearance.planeDistance.map { String(format:" · 到平面 %.7g",$0) } ?? ""
+                return finite+plane+String(format:"\nΔX %.6g · ΔY %.6g · ΔZ %.6g",delta.x,delta.y,delta.z)
+            }
             return String(format:"%.7g 图纸单位\nΔX %.6g · ΔY %.6g · ΔZ %.6g",
                           oc_distance(v[0],v[1]),delta.x,delta.y,delta.z)
         }
@@ -282,6 +326,14 @@ struct Ruler: View {
                 marker.addLine(to:.init(x:center.x,y:center.y+7))
                 context.stroke(marker,with:.color(.yellow),lineWidth:2)
                 return
+            }
+            if let clearance = value.clearance {
+                var outline = Path()
+                for edge in clearance.outline {
+                    outline.move(to:camera.screen(edge.a,in:drawing,size:size))
+                    outline.addLine(to:camera.screen(edge.b,in:drawing,size:size))
+                }
+                context.stroke(outline,with:.color(.mint),lineWidth:3)
             }
             let points = value.vertices.map { camera.screen($0,in:drawing,size:size) }
             guard let first = points.first else { return }
