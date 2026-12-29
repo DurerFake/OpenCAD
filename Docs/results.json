@@ -187,6 +187,20 @@
     "missing": 10,
     "extra": 10,
     "result": "mismatch",
+    "differences": {
+      "ARC_DIMENSION": {
+        "missing": 1,
+        "extra": 1,
+        "missing_example": "['ARC_DIMENSION', 'Tavolo 3', 4.131293, 1.165265, '']",
+        "extra_example": "['ARC_DIMENSION', 'Tavolo 3', 4.131293, 1.165265]"
+      },
+      "DIMENSION": {
+        "missing": 9,
+        "extra": 9,
+        "missing_example": "['DIMENSION', 'Tavolo 3', '']",
+        "extra_example": "['DIMENSION', 'Tavolo 3']"
+      }
+    },
     "examples": [
       "['DIMENSION', 'Tavolo 3', '']",
       "['DIMENSION', 'Tavolo 3']"
@@ -200,6 +214,13 @@
     "missing": 1,
     "extra": 0,
     "result": "mismatch",
+    "differences": {
+      "LIGHT": {
+        "missing": 1,
+        "extra": 0,
+        "missing_example": "['LIGHT', '*ADSK_SYSTEM_LIGHTS', 'Spotlight1']"
+      }
+    },
     "examples": [
       "['LIGHT', '*ADSK_SYSTEM_LIGHTS', 'Spotlight1']",
       ""
@@ -222,6 +243,25 @@
     "missing": 11,
     "extra": 10,
     "result": "mismatch",
+    "differences": {
+      "ARC_DIMENSION": {
+        "missing": 1,
+        "extra": 1,
+        "missing_example": "['ARC_DIMENSION', 'Tavolo 3', 4.131293, 1.165265, '']",
+        "extra_example": "['ARC_DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0), 4.131293, 1.165265]"
+      },
+      "DIMENSION": {
+        "missing": 9,
+        "extra": 9,
+        "missing_example": "['DIMENSION', 'Tavolo 3', '']",
+        "extra_example": "['DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0)]"
+      },
+      "LIGHT": {
+        "missing": 1,
+        "extra": 0,
+        "missing_example": "['LIGHT', '*ADSK_SYSTEM_LIGHTS', 'Spotlight1']"
+      }
+    },
     "examples": [
       "['DIMENSION', 'Tavolo 3', '']",
       "['DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0)]"
@@ -235,6 +275,14 @@
     "missing": 1,
     "extra": 1,
     "result": "mismatch",
+    "differences": {
+      "ACAD_TABLE": {
+        "missing": 1,
+        "extra": 1,
+        "missing_example": "['ACAD_TABLE', '0', (3298.794777, 839.613348, 0.0)]",
+        "extra_example": "['ACAD_TABLE', '0', (0.0, 0.0, 0.0)]"
+      }
+    },
     "examples": [
       "['ACAD_TABLE', '0', (3298.794777, 839.613348, 0.0)]",
       "['ACAD_TABLE', '0', (0.0, 0.0, 0.0)]"
@@ -248,6 +296,13 @@
     "missing": 1,
     "extra": 0,
     "result": "mismatch",
+    "differences": {
+      "LIGHT": {
+        "missing": 1,
+        "extra": 0,
+        "missing_example": "['LIGHT', 'ADSK_SYSTEM_LIGHTS', 'Spotlight1']"
+      }
+    },
     "examples": [
       "['LIGHT', 'ADSK_SYSTEM_LIGHTS', 'Spotlight1']",
       ""
@@ -261,6 +316,20 @@
     "missing": 11,
     "extra": 11,
     "result": "mismatch",
+    "differences": {
+      "ACAD_TABLE": {
+        "missing": 1,
+        "extra": 1,
+        "missing_example": "['ACAD_TABLE', '0', (3298.794777, 839.613348, 0.0)]",
+        "extra_example": "['ACAD_TABLE', '0', (0.0, 0.0, 0.0)]"
+      },
+      "INSERT": {
+        "missing": 10,
+        "extra": 10,
+        "missing_example": "['INSERT', 'Tavolo 3', (3642.137358, 6066.049567, 0.0), 'bloko']",
+        "extra_example": "['INSERT', 'Tavolo 3', (3642.137358, 6066.049567, 0.0), '']"
+      }
+    },
     "examples": [
       "['INSERT', 'Tavolo 3', (3642.137358, 6066.049567, 0.0), 'bloko']",
       "['INSERT', 'Tavolo 3', (3642.137358, 6066.049567, 0.0), '']"
@@ -274,6 +343,30 @@
     "missing": 12,
     "extra": 10,
     "result": "mismatch",
+    "differences": {
+      "ACAD_TABLE": {
+        "missing": 1,
+        "extra": 0,
+        "missing_example": "['ACAD_TABLE', '0', (3298.794777, 839.613348, 0.0)]"
+      },
+      "ARC_DIMENSION": {
+        "missing": 1,
+        "extra": 1,
+        "missing_example": "['ARC_DIMENSION', 'Tavolo 3', 4.131293, 1.165265]",
+        "extra_example": "['ARC_DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0), 4.131293, 1.165265]"
+      },
+      "DIMENSION": {
+        "missing": 9,
+        "extra": 9,
+        "missing_example": "['DIMENSION', 'Tavolo 3']",
+        "extra_example": "['DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0)]"
+      },
+      "LIGHT": {
+        "missing": 1,
+        "extra": 0,
+        "missing_example": "['LIGHT', 'ADSK_SYSTEM_LIGHTS', 'Spotlight1']"
+      }
+    },
     "examples": [
       "['DIMENSION', 'Tavolo 3']",
       "['DIMENSION', 'Tavolo 3', (0.0, 0.0, 0.0)]"

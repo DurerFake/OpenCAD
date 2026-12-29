@@ -58,7 +58,7 @@ def inspect(src):
                 values.append(round(v,6) if isinstance(v,float) else v)
         if e.dxftype()=="LWPOLYLINE":
             values.extend([e.closed,tuple(map(coords,e.get_points()))])
-        return repr(values)
+        return e.dxftype(),repr(values)
     return collections.Counter(entity(e) for e in doc.modelspace())
 
 results=[]
@@ -102,7 +102,15 @@ with tempfile.TemporaryDirectory() as tmp:
                            extra=sum((after-before).values()),
                            result="subset_match" if before==after and before else "mismatch")
                 if before!=after:
-                    row["examples"]=[str(next(iter(group),""))[:160] for group in (before-after,after-before)]
+                    changes = {}
+                    for side,group in (("missing",before-after),("extra",after-before)):
+                        for (kind,signature),count in group.items():
+                            fields = changes.setdefault(kind,{"missing":0,"extra":0})
+                            fields[side] += count
+                            fields.setdefault(side+"_example",signature[:160])
+                    row["differences"] = dict(sorted(changes.items()))
+                    row["examples"] = [next((s[:160] for _,s in group),"")
+                                       for group in (before-after,after-before)]
             except Exception as error:
                 row.update(result="error",detail=str(error).replace(tmp,"<temp>")[:180])
             results.append(row)

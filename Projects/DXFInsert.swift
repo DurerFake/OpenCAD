@@ -61,6 +61,26 @@ struct DXFInsert {
         }
     }
 
+    // Display chords alone cannot establish knot, topology or weight equality.
+    // A private clone can change a member handle without changing its spline.
+    static func verifySplines(_ scene: Drawing,_ check: Drawing,changes: DXFDefinitions) throws {
+        let failure = CADFailure(reason:"图块样条的控制点、节点或权重未通过复核，未生成副本。")
+        guard scene.blocks.count == check.blocks.count else { throw failure }
+        for (i,node) in scene.blocks.enumerated() {
+            let actual = check.blocks[i].splines
+            guard node.splines.count == actual.count else { throw failure }
+            var seen = Set<UInt64>()
+            for (id,s) in node.splines {
+                let key = changes.members[i]?[id] ?? id
+                guard seen.insert(key).inserted, let other = actual[key],
+                      other.id == key, s.layer == other.layer, s.degree == other.degree,
+                      s.topology == other.topology, s.weights == other.weights, s.knots == other.knots,
+                      s.controls.count == other.controls.count,
+                      zip(s.controls,other.controls).allSatisfy({ close($0.0,$0.1) }) else { throw failure }
+            }
+        }
+    }
+
     static func sameLabel(_ a: CADLabel,_ b: CADLabel) -> Bool {
         if a == b { return true }
         guard a.block != nil, a.block == b.block, a.layer == b.layer, a.rgb == b.rgb,

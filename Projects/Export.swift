@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 struct CADCopy: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
     var bytes: Data
-    init(_ bytes: Data) { self.bytes = bytes }
+    private(set) var isOriginal = false
+    init(_ bytes: Data,original: Bool = false) { self.bytes = bytes; isOriginal = original }
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else {
             throw CADFailure(reason:"无法读取副本")
@@ -165,15 +166,26 @@ enum DWGLinePatch {
     }
 }
 
+extension Project {
+    var copyExtension: String {
+        let ext = url.pathExtension.lowercased()
+        return ext == "dxfb" ? "dxf" : ext
+    }
+}
+
 extension Library {
+    func originalCopy(_ project: Project) throws -> CADCopy {
+        CADCopy(try Data(contentsOf:project.url),original:true)
+    }
+
     func export(_ project: Project, scene: Drawing, target: String, snapshotDimensions: Bool = false) throws -> CADCopy {
         guard scene.layoutID == 0 else { throw CADFailure(reason:"布局仅供查看。请回到模型空间导出。") }
         let ext = project.url.pathExtension.lowercased()
-        let original = try Data(contentsOf:project.url)
-        guard (ext == "dxfb" ? "dxf" : ext) == target else {
+        guard project.copyExtension == target else {
             throw CADFailure(reason:"跨格式转换尚未通过对象完整性验证，已阻止导出。")
         }
-        if scene.history.done.isEmpty { return CADCopy(original) }
+        if scene.history.done.isEmpty { return try originalCopy(project) }
+        let original = try Data(contentsOf:project.url)
         guard (ext == "dxf" || ext == "dwg"), scene.warning == 0 else {
             throw CADFailure(reason:"文件有解析警告或格式不支持修改导出，已保留本机工作副本。")
         }
@@ -392,7 +404,7 @@ extension Library {
             throw CADFailure(reason:"无法复核原图尺寸与编辑后几何的关联，已阻止导出。")
         }
         guard additions.count == parents.count + created.count else { throw CADFailure(reason:"无法确认副本数量。") }
-        if revised.isEmpty && removals.isEmpty && scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && texts.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original) }
+        if revised.isEmpty && removals.isEmpty && scene.dimensions.isEmpty && scene.hatchSpecs.isEmpty && texts.isEmpty && attributes.isEmpty && !blockChanges && changed.isEmpty && curves.isEmpty && shapes.isEmpty && additions.isEmpty && properties.isEmpty { return CADCopy(original,original:true) }
         var dimensions = DXFDimensions()
         let patched: Data
         var handles = [UInt64:UInt64]()
@@ -627,6 +639,7 @@ extension Library {
         guard check.warning == 0, check.omissions == scene.omissions,
               check.invisibleCount == scene.invisibleCount else { throw mismatch("解析报告") }
         guard check.layouts == scene.layouts else { throw mismatch("布局列表") }
+        try DXFInsert.verifySplines(scene,check,changes:definitions)
         if blockChanges {
             try DXFInsert.verify(scene,check,handles:handles,changes:definitions)
             guard checkedLabels.count == originalLabels.count,
@@ -672,6 +685,6 @@ extension Library {
             }
             guard a.a == b.a, a.b == b.b else { throw mismatch("坐标 " + key) }
         }
-        return CADCopy(patched)
+        return CADCopy(patched,original:patched == original)
     }
 }

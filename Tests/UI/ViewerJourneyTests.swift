@@ -76,6 +76,11 @@ final class ViewerJourneyTests: XCTestCase {
         XCTAssertEqual(canvas.value as? String,scale)
         tap(app,"viewer.report")
         tap(app,"report.done")
+        tap(app,"viewer.export")
+        tap(app,"export.check")
+        _ = element(app,"export.ready")
+        XCTAssertTrue(element(app,"export.save").isEnabled)
+        tap(app,"export.close")
         tap(app,"viewer.close")
         _ = element(app,"project.Studio.dwg")
     }
