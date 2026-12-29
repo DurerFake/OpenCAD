@@ -25,7 +25,8 @@ final class ViewerJourneyTests: XCTestCase {
     @MainActor
     private func wait(_ element: XCUIElement,_ condition: String) {
         let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:condition),object:element)
-        XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:20),.completed,"\(element) failed \(condition)")
+        let status = XCTWaiter.wait(for:[ready],timeout:20)
+        XCTAssertEqual(status,.completed,"\(element) failed \(condition) enabled=\(element.isEnabled) hittable=\(element.isHittable) frame=\(element.frame) label=\(element.label)")
     }
 
     @MainActor
@@ -92,8 +93,7 @@ final class ViewerJourneyTests: XCTestCase {
         start.press(forDuration:0.15,thenDragTo:end)
         let rotated = try image(canvas,"Orbit")
         XCTAssertGreaterThan(zip(flat,rotated).filter { abs(Int($0.0)-Int($0.1)) > 10 }.count,250)
-        tap(app,"viewer.views")
-        tap(app,"线框显示")
+        tap(app,"viewer.wireframe")
         wait(canvas,"value CONTAINS '线框'")
         let wire = try image(canvas,"Wireframe")
         XCTAssertGreaterThan(zip(rotated,wire).filter { abs(Int($0.0)-Int($0.1)) > 5 }.count,20)
@@ -104,7 +104,10 @@ final class ViewerJourneyTests: XCTestCase {
         let app = launch()
         tap(app,"sample.Plan.dxf")
         tap(app,"viewer.notes")
-        tap(app,"箭头")
+        let arrowTool = app.segmentedControls.buttons["箭头"]
+        XCTAssertTrue(arrowTool.waitForExistence(timeout:10))
+        arrowTool.tap()
+        XCTAssertTrue(arrowTool.isSelected)
         let canvas = element(app,"viewer.canvas")
         let a = canvas.coordinate(withNormalizedOffset:CGVector(dx:0.2,dy:0.3))
         let b = canvas.coordinate(withNormalizedOffset:CGVector(dx:0.8,dy:0.7))

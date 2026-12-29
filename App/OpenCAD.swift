@@ -266,23 +266,8 @@ struct Viewer: View {
 
     private var editBar: some View {
         HStack {
-            Menu {
-                ForEach(Mark.Tool.allCases,id:\.self) { tool in
-                    Button(tool.rawValue) {
-                        pen = tool
-                        if camera.yaw != 0 || camera.pitch != 0 {
-                            camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize)
-                        }
-                        orbit = false
-                        pick(nil)
-                        ruler = Measurement()
-                    }
-                }
-                Button("撤销最后一条批注",action:undoNote).disabled(marks.isEmpty)
-                Button("重做批注",action:redoNote).disabled(redoMarks.isEmpty)
-            } label: { Label(pen?.rawValue ?? "批注",systemImage:"pencil.tip") }
-                .disabled(!notesReady).accessibilityIdentifier("viewer.notes")
             if pen != nil {
+                Label("批注",systemImage:"pencil.tip")
                 Spacer()
                 Button(action:undoNote) { Image(systemName:"arrow.uturn.backward").frame(width:44,height:44) }
                     .accessibilityLabel("撤销批注").accessibilityIdentifier("notes.undo").disabled(marks.isEmpty)
@@ -291,6 +276,16 @@ struct Viewer: View {
                 Spacer()
                 Button("完成批注") { pen = nil }.accessibilityIdentifier("notes.done")
             } else {
+            Button {
+                pen = .ink
+                if camera.yaw != 0 || camera.pitch != 0 {
+                    camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize)
+                }
+                orbit = false
+                pick(nil)
+                ruler = Measurement()
+            } label: { Label("批注",systemImage:"pencil.tip").frame(minHeight:44) }
+                .disabled(!notesReady).accessibilityIdentifier("viewer.notes")
             if let picking {
                 Button(picking == .region ? "取消取点" : "取消选线") { pick(nil) }
                 if picking == .region && traceRegion {
@@ -528,11 +523,16 @@ struct Viewer: View {
                 Spacer()
                 Button { camera = Camera(wireframe:camera.wireframe).fitted(drawing,hidden:hidden,size:canvasSize); orbit = false } label: { Label("全图",systemImage:"viewfinder") }.accessibilityIdentifier("viewer.fit")
                 Spacer()
+                if !drawing.faces.isEmpty {
+                    Button { camera.wireframe.toggle() } label: {
+                        Image(systemName:camera.wireframe ? "cube.transparent.fill" : "cube.transparent")
+                            .frame(width:44,height:44)
+                    }.tint(camera.wireframe ? .mint : .gray)
+                        .accessibilityLabel("线框显示").accessibilityIdentifier("viewer.wireframe")
+                        .accessibilityValue(camera.wireframe ? "开" : "关")
+                    Spacer()
+                }
                 Menu {
-                    if !drawing.faces.isEmpty {
-                        Toggle("线框显示",isOn:$camera.wireframe)
-                        Divider()
-                    }
                     ForEach(StandardView.allCases,id:\.self) { view in
                         Button(view.rawValue) {
                             var next = view.camera
@@ -544,6 +544,11 @@ struct Viewer: View {
                 } label: { Image(systemName:"cube").frame(width:40,height:40) }.accessibilityLabel("标准视图").accessibilityIdentifier("viewer.views")
             }.padding()
             } else {
+                Picker("批注工具",selection:Binding(get:{ pen ?? .ink },set:{ pen = $0 })) {
+                    ForEach(Mark.Tool.allCases,id:\.self) { tool in
+                        Text(tool.rawValue).tag(tool)
+                    }
+                }.pickerStyle(.segmented).padding(.horizontal)
                 Text("\(marks.count) 条二维批注 · 仅保存在本机").font(.caption).padding()
                     .accessibilityIdentifier("notes.count")
             }
