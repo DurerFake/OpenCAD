@@ -39,7 +39,13 @@ struct GroupTransform: Codable {
         guard let first = group.first, group.count <= 10000, Set(group.map { $0.id }).count == group.count,
               group.allSatisfy({ d.supportsArray($0) && $0.a.z == first.a.z && d.owners[$0.id] == nil &&
                                  d.editable($0.layer,block:$0.block) }),
-              let token = tokens.first, let tool = LineTool(rawValue:String(token)),
+              let token = tokens.first else { throw invalid }
+        if token == "ALIGN" {
+            let alignment = try AlignmentGuide(tokens:tokens).parameters()
+            return try similarity(group,drawing:d,pivot:alignment.pivot,offset:alignment.offset,
+                                  degrees:alignment.degrees,scale:alignment.factor)
+        }
+        guard let tool = LineTool(rawValue:String(token)),
               [.move,.copy,.rotate,.scale,.erase].contains(tool) else { throw invalid }
         if tool == .erase {
             guard tokens.count == 1 else { throw invalid }
@@ -76,7 +82,12 @@ struct GroupTransform: Codable {
         let offset = tool == .move ? XY(op.x,op.y) : .zero
         let degrees = tool == .rotate ? op.x.truncatingRemainder(dividingBy:360) : 0
         let scale = tool == .scale ? op.x : 1
-        guard offset != .zero || degrees != 0 || scale != 1 else { throw invalid }
+        return try similarity(group,drawing:d,pivot:pivot,offset:offset,degrees:degrees,scale:scale)
+    }
+
+    private static func similarity(_ group: [Segment],drawing d: Drawing,pivot: XY,offset: XY,
+                                   degrees: Double,scale: Double) throws -> Edit {
+        guard let first = group.first, offset != .zero || degrees != 0 || scale != 1 else { throw invalid }
         let ids = group.filter { $0.block == nil }.map { $0.id }
         let transform = GroupTransform(ids:ids,blocks:[],pivot:pivot,offset:offset,degrees:degrees,factor:scale)
         _ = try BlockPattern.collect(group,in:d)

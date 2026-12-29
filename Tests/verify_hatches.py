@@ -169,6 +169,15 @@ assert group.entitydb["40"].dxf.center.isclose((195, 70, 0))
 assert group.entitydb["3F"].dxf.center.isclose((150, 60, 0))
 for p, q in zip(group.entitydb["3A"], original.entitydb["3A"], strict=True):
     assert p[0] == q[0] + 120 and tuple(p[1:]) == tuple(q[1:])
+aligned, _ = read("aligned", 0)
+assert len(aligned.modelspace()) == len(original.modelspace())
+assert aligned.entitydb["3B"].dxf.start.isclose((250, 80, 0))
+assert aligned.entitydb["3B"].dxf.end.isclose((130, 80, 0))
+assert aligned.entitydb["40"].dxf.center.isclose((110, 170, 0))
+assert aligned.entitydb["40"].dxf.radius == 12
+assert aligned.entitydb["3F"].dxf.center.isclose(original.entitydb["3F"].dxf.center)
+for p, q in zip(aligned.entitydb["3A"], original.entitydb["3A"], strict=True):
+    assert tuple(p) == (250 - 2*q[1], 20 + 2*q[0], *q[2:])
 erased, _ = read("erased", 0)
 removed = {"3A", "3B", "3F", "40"}
 assert {e.dxf.handle for e in erased.modelspace()} == {e.dxf.handle for e in original.modelspace()} - removed
