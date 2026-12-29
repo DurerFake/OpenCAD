@@ -178,7 +178,8 @@ extension Library {
         CADCopy(try Data(contentsOf:project.url),original:true)
     }
 
-    func export(_ project: Project, scene: Drawing, target: String, snapshotDimensions: Bool = false) throws -> CADCopy {
+    func export(_ project: Project, scene: Drawing, target: String, snapshotDimensions: Bool = false,
+                snapshotArrays: Bool = false) throws -> CADCopy {
         guard scene.layoutID == 0 else { throw CADFailure(reason:"布局仅供查看。请回到模型空间导出。") }
         let ext = project.url.pathExtension.lowercased()
         guard project.copyExtension == target else {
@@ -189,9 +190,7 @@ extension Library {
         guard (ext == "dxf" || ext == "dwg"), scene.warning == 0 else {
             throw CADFailure(reason:"文件有解析警告或格式不支持修改导出，已保留本机工作副本。")
         }
-        guard scene.patterns.isEmpty else {
-            throw CADFailure(reason:"导出会丢失阵列关联，已阻止。可在本地工作副本解除关联后再试。")
-        }
+        let actions = try scene.copyActions(snapshotArrays:snapshotArrays)
         var texts = [UInt64:TextChange]()
         var attributes = [UInt64:AttributeChange]()
         var memberOwners = [UInt64:UInt64]()
@@ -208,7 +207,6 @@ extension Library {
             if created.contains(source) { created.insert(id) }
             else { parents[id] = parents[source] ?? source }
         }
-        let actions = scene.history.actions
         // Compute the final absence set before resolving earlier edits. A moved
         // then erased entity has no final coordinates to write. Copies still
         // need the original source record until DXFAppend has validated it.

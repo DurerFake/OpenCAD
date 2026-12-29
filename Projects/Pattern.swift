@@ -18,7 +18,7 @@ struct PatternGeometry {
     var circles = [UInt64:CADCircle]()
 }
 
-struct LinePattern: Codable {
+struct LinePattern: Codable, Equatable {
     var mode = PatternMode.grid
     var linked = true
     var count = 4

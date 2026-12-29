@@ -8,6 +8,7 @@ struct ExportReview: View {
     let markCount: Int
     @State private var original = false
     @State private var snapshot = false
+    @State private var snapshotArrays = false
     @State private var busy = false
     @State private var copy: CADCopy?
     @State private var problem: String?
@@ -18,9 +19,11 @@ struct ExportReview: View {
     private var useOriginal: Bool { !edited || original }
     private var ext: String { item.copyExtension }
     private var needsConsent: Bool { !useOriginal && !drawing.dimensions.isEmpty && ext == "dxf" }
+    private var needsArrayConsent: Bool { !useOriginal && !drawing.patterns.isEmpty }
     private var name: String {
         let stem = (item.name as NSString).deletingPathExtension
-        return stem + (copy?.isOriginal == true ? "-原图." : "-副本.") + ext
+        if copy?.isOriginal == true { return stem + "-原图." + ext }
+        return stem + (needsArrayConsent ? "-非关联阵列副本." : "-副本.") + ext
     }
 
     private func reset() {
@@ -39,7 +42,7 @@ struct ExportReview: View {
                 if useOriginal { copy = try await Library.shared.originalCopy(item) }
                 else {
                     copy = try await Library.shared.export(item,scene:drawing,target:ext,
-                                                           snapshotDimensions:snapshot)
+                                                           snapshotDimensions:snapshot,snapshotArrays:snapshotArrays)
                 }
             } catch { problem = error.localizedDescription }
         }
@@ -63,6 +66,9 @@ struct ExportReview: View {
                 Text("文件与导入原图逐字节一致。此文件不包含本机编辑。")
             } else {
                 Text("已核对可解析的图元、图层和布局列表。仍需在目标 CAD 中检查显示效果与对象关联。")
+                if needsArrayConsent {
+                    Text("副本中阵列成员可独立编辑。修改源对象不会更新其他成员。").foregroundStyle(.orange)
+                }
                 if ext == "dwg" { Text("DWG 缩略图及范围缓存可能未更新，打开后请使用全图。") }
             }
         }
@@ -77,10 +83,25 @@ struct ExportReview: View {
                             Text("当前工作副本").tag(false)
                             Text("导入原图").tag(true)
                         }.pickerStyle(.segmented).disabled(busy)
-                            .onChange(of:original) { _ in reset(); snapshot = false }
+                            .onChange(of:original) { _ in reset(); snapshot = false; snapshotArrays = false }
                     }
                     Text(useOriginal ? "原样复制导入文件，不会撤销本机修改。" :
                          "检查并导出当前图纸。编辑历史仅保存在本机。")
+                    if needsArrayConsent {
+                        Toggle("允许在副本中解除阵列关联",isOn:$snapshotArrays)
+                            .disabled(busy).onChange(of:snapshotArrays) { _ in reset() }
+                            .accessibilityIdentifier("export.arrayConsent")
+                        Text("将 \(drawing.patterns.count) 组阵列的 \(drawing.owners.count) 个副本按当前位置写成独立对象。副本不含阵列参数，本机仍可联动编辑。")
+                        DisclosureGroup("核对阵列") {
+                            ForEach(drawing.patterns.keys.sorted(),id:\.self) { id in
+                                if let pattern = drawing.patterns[id] {
+                                    let source = String(id,radix:16,uppercase:true)
+                                    LabeledContent("\(pattern.mode.rawValue) #\(source)",
+                                                   value:"源 \(pattern.members.count+1) · 副本 \(pattern.ids.count)")
+                                }
+                            }
+                        }
+                    }
                     if needsConsent {
                         Toggle("允许导出非关联尺寸",isOn:$snapshot)
                             .disabled(busy).onChange(of:snapshot) { _ in reset() }
@@ -92,7 +113,7 @@ struct ExportReview: View {
                             .accessibilityIdentifier("export.save")
                     } else if !busy {
                         Button(useOriginal ? "准备原图" : "检查工作副本") { prepare() }
-                            .disabled(needsConsent && !snapshot).accessibilityIdentifier("export.check")
+                            .disabled((needsConsent && !snapshot) || (needsArrayConsent && !snapshotArrays)).accessibilityIdentifier("export.check")
                     }
                     result
                 }
@@ -100,7 +121,7 @@ struct ExportReview: View {
                     LabeledContent("已应用的编辑",value:String(drawing.history.done.count))
                     LabeledContent("本机批注（不导出）",value:String(markCount))
                     if !drawing.patterns.isEmpty {
-                        Text("关联阵列无法写回。若需导出修改，可先在本机解除关联。").foregroundStyle(.orange)
+                        LabeledContent("本机关联阵列",value:String(drawing.patterns.count))
                     }
                     if drawing.warning != 0 { Text("解析警告码 \(drawing.warning)").foregroundStyle(.orange) }
                     if !drawing.omissions.isEmpty {

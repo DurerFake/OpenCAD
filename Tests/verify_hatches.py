@@ -169,6 +169,26 @@ assert group.entitydb["40"].dxf.center.isclose((195, 70, 0))
 assert group.entitydb["3F"].dxf.center.isclose((150, 60, 0))
 for p, q in zip(group.entitydb["3A"], original.entitydb["3A"], strict=True):
     assert p[0] == q[0] + 120 and tuple(p[1:]) == tuple(q[1:])
+snapshot, _ = read("arraySnapshot", 0)
+assert len(snapshot.modelspace()) == len(original.modelspace()) + 26
+wall_starts = {(35 + 200*x, 150*y) for x in range(5) for y in range(5)}
+for line in snapshot.modelspace().query("LINE"):
+    if line.dxf.layer == "Walls" and tuple(line.dxf.start)[:2] in wall_starts:
+        x, y, z = line.dxf.start
+        assert z == 0 and line.dxf.end.isclose((x, y+60, 0))
+        wall_starts.remove((x, y))
+assert not wall_starts
+path_centers = {(75, 70), (275, 70), (275, 270)}
+for circle in snapshot.modelspace().query("CIRCLE"):
+    if tuple(circle.dxf.center)[:2] in path_centers:
+        assert circle.dxf.radius == 8 and circle.dxf.center.z == 0
+        path_centers.remove(tuple(circle.dxf.center)[:2])
+assert not path_centers
+combined, _ = read("arrayWithDimension", 0)
+dimensions = list(combined.modelspace().query("DIMENSION"))
+assert len(dimensions) == 1 and isclose(dimensions[0].get_measurement(), 60)
+assert any(line.dxf.start.isclose((230, 0, 0)) and line.dxf.end.isclose((230, 60, 0))
+           for line in combined.modelspace().query("LINE"))
 stretch, _ = read("stretch", 0)
 assert len(stretch.modelspace()) == len(original.modelspace())
 assert stretch.entitydb["3B"].dxf.start.isclose((35, 0, 0))
