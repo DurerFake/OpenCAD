@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-// One model-space similarity, recorded as one undo step. Block transforms are
+// One group operation, recorded as one undo step. Block transforms are
 // stored in definition coordinates so subsequent instance edits compose normally.
 struct GroupTransform: Codable {
     typealias XY = SIMD2<Double>
@@ -12,6 +12,7 @@ struct GroupTransform: Codable {
     let offset: XY
     let degrees: Double
     let factor: Double
+    var window: StretchWindow?
     static let invalid = CADFailure(reason:"请选择同高、可编辑且编号唯一的二维对象，并检查基点和变换参数。")
 
     var radians: Double { degrees * .pi / 180 }
@@ -24,6 +25,7 @@ struct GroupTransform: Codable {
         }
     }
     func transform(_ p: XY) -> XY {
+        if let window, !window.contains(p) { return p }
         if factor == 1 && degrees == 0 { return p+offset }
         let v = p-pivot, u = axis
         return pivot+XY(v.x*u.x-v.y*u.y,v.x*u.y+v.y*u.x)+offset
@@ -40,6 +42,13 @@ struct GroupTransform: Codable {
               group.allSatisfy({ d.supportsArray($0) && $0.a.z == first.a.z && d.owners[$0.id] == nil &&
                                  d.editable($0.layer,block:$0.block) }),
               let token = tokens.first else { throw invalid }
+        if token == "STRETCH" {
+            let (box,delta) = try StretchWindow.parse(command)
+            let hit = group.filter { box.hits($0,in:d) }
+            var edit = try similarity(hit,drawing:d,pivot:.zero,offset:delta,degrees:0,scale:1)
+            edit.group?.window = box
+            return edit
+        }
         if token == "ALIGN" {
             let alignment = try AlignmentGuide(tokens:tokens).parameters()
             return try similarity(group,drawing:d,pivot:alignment.pivot,offset:alignment.offset,
@@ -116,6 +125,10 @@ struct GroupTransform: Codable {
     }
 
     func apply(to d: Drawing) throws {
+        if let window {
+            guard factor == 1, degrees == 0, offset != .zero, offset.x.isFinite, offset.y.isFinite,
+                  window.low.x < window.high.x, window.low.y < window.high.y else { throw Self.invalid }
+        }
         guard !ids.isEmpty else { return }
         var pending = Set(ids)
         guard pending.count == ids.count, !pending.contains(0), factor > 0, factor.isFinite else { throw Self.invalid }
@@ -128,6 +141,7 @@ struct GroupTransform: Codable {
             i += 1
             guard edge.block == nil && selected.contains(id) else { output.append(edge); continue }
             guard pending.remove(id) != nil, d.supportsArray(edge) else { throw Self.invalid }
+            if let window, !window.hits(edge,in:d) { throw Self.invalid }
             if edge.kind == "LINE" {
                 let a = try point(edge.a), b = try point(edge.b)
                 guard a != b else { throw Self.invalid }
@@ -148,15 +162,23 @@ struct GroupTransform: Codable {
                 output += try spline.geometry(rgb:edge.rgb)
                 d.splines[id] = spline
             } else if var path = d.polylines[id] {
+                if let window, !path.vertices.allSatisfy({ window.contains($0.point) }) {
+                    // A local vertex edit breaks the previous curve-fit construction.
+                    path.fitNodes = nil
+                }
                 path.mapVertices { v in
                     PolyVertex(point:transform(v.point),bulge:v.bulge,start:v.start*factor,end:v.end*factor)
                 }
                 output += try path.geometry().edges
                 d.polylines[id] = path
             } else if var curve = CurveEdit(in:d,id:id) {
-                curve.center = try point(curve.center)
-                curve.radius *= factor
-                if let angles = curve.angles { curve.angles = angles + XY(repeating:radians) }
+                if let window, let arc = d.arcs[id] {
+                    try window.reshape(arc,by:offset,curve:&curve)
+                } else {
+                    curve.center = try point(curve.center)
+                    curve.radius *= factor
+                    if let angles = curve.angles { curve.angles = angles + XY(repeating:radians) }
+                }
                 let (arc,points) = try curve.geometry()
                 if let arc { d.arcs[id] = arc }
                 else { d.circles[id] = CADCircle(center:curve.center,radius:curve.radius) }

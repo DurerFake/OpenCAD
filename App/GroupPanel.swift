@@ -48,6 +48,14 @@ struct GroupPanel: View {
         let before = drawing.arrayEdges(group).filter { $0.kind != "LOCAL_DIMENSION" }
         if edit.removal != nil { return (edit,before,[]) }
         if let change = edit.group {
+            if change.window != nil {
+                var history = drawing.history
+                history.done.append(edit)
+                let result = try drawing.replay(history)
+                let ids = Set(group.map { $0.id })
+                let after = result.lines.filter { ids.contains(result.arrayID($0)) && $0.kind != "LOCAL_DIMENSION" }
+                return (edit,before,after)
+            }
             let after = try before.map { edge in
                 Segment(id:0,layer:edge.layer,kind:edge.kind,a:try change.point(edge.a),b:try change.point(edge.b))
             }
@@ -74,6 +82,8 @@ struct GroupPanel: View {
             if typed {
                 TextField("MOVE @10,5",text:$input).autocorrectionDisabled().textInputAutocapitalization(.characters)
                 Text("MOVE @10,5 · COPY @20,0\nROTATE 0,0 90 · SCALE 5,5 2 · ERASE").font(.caption.monospaced())
+                Text("STRETCH 8,-1 12,11 @5,0").font(.caption.monospaced())
+                Text("拉伸只作用于已选对象的框内控制点。").font(.caption)
                 Text("ALIGN 0,0 5,2 10,0 5,22 Y").font(.caption.monospaced())
                 Text("按源点、目标点顺序输入。一对点平移，两对点旋转对齐，末尾加 Y 才按长度缩放。").font(.caption)
                 Text("旋转和缩放省略基点坐标时使用基准图元的锚点。").font(.caption)

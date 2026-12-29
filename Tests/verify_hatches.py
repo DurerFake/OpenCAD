@@ -169,6 +169,16 @@ assert group.entitydb["40"].dxf.center.isclose((195, 70, 0))
 assert group.entitydb["3F"].dxf.center.isclose((150, 60, 0))
 for p, q in zip(group.entitydb["3A"], original.entitydb["3A"], strict=True):
     assert p[0] == q[0] + 120 and tuple(p[1:]) == tuple(q[1:])
+stretch, _ = read("stretch", 0)
+assert len(stretch.modelspace()) == len(original.modelspace())
+assert stretch.entitydb["3B"].dxf.start.isclose((35, 0, 0))
+assert stretch.entitydb["3B"].dxf.end.isclose((30, 60, 0))
+assert stretch.entitydb["3A"].closed
+assert list(stretch.entitydb["3A"].get_points("xy")) == [(5, 0), (180, 0), (180, 100), (0, 100)]
+for line in original.modelspace().query("LINE"):
+    if line.dxf.handle != "3B":
+        other = stretch.entitydb[line.dxf.handle]
+        assert other.dxf.start.isclose(line.dxf.start) and other.dxf.end.isclose(line.dxf.end)
 aligned, _ = read("aligned", 0)
 assert len(aligned.modelspace()) == len(original.modelspace())
 assert aligned.entitydb["3B"].dxf.start.isclose((250, 80, 0))

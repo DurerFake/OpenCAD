@@ -145,6 +145,7 @@ struct Viewer: View {
     @State private var curveSource: CurveEdit?
     @State private var propertyTarget: PropertyTarget?
     @State private var selected: Segment?
+    @State private var stretching = false
     @State private var groupSource: Segment?
     @State private var patternSource: Segment?
     @State private var blockSource: Segment?
@@ -286,6 +287,7 @@ struct Viewer: View {
                     Button("对象属性") { pick(.properties) }
                     Button("圆与圆弧") { pick(.curve) }.disabled(drawing.circles.isEmpty && drawing.arcs.isEmpty)
                     Button("多选变换") { pick(.group) }
+                    Button("框选拉伸") { pick(nil); stretching = true }.disabled(saving)
                     Button("单条直线") { pick(.line) }
                     Menu("样条曲线") {
                         Button("点选编辑") { pick(.spline) }.disabled(drawing.splines.isEmpty)
@@ -659,6 +661,14 @@ struct Viewer: View {
                     state.redo.removeAll()
                     save(state)
                 }
+            }
+        }
+        .fullScreenCover(isPresented:$stretching) {
+            StretchPanel(drawing:drawing,hidden:hidden,camera:camera) { edit in
+                var state = drawing.history
+                state.done.append(edit)
+                state.redo.removeAll()
+                save(state)
             }
         }
         .sheet(item:$groupSource,onDismiss:{ pick(nil) }) { line in
