@@ -39,7 +39,8 @@ struct DXFDefinitions {
         let sources = pattern.sources(primary)
         var paths = [[UInt64]:Int]()
         for i in scene.blocks.indices { paths[scene.referencePath(i)] = i }
-        for (j,id) in pattern.ids.enumerated() {
+        for j in pattern.activeIndices {
+            let id = pattern.ids[j]
             for (suffix,changes) in byRoot[sources[j % sources.count]] ?? [] {
                 guard let i = paths[[id]+suffix] else { throw Self.invalid }
                 local[i] = changes

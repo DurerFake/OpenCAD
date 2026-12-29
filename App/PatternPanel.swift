@@ -8,6 +8,8 @@ struct PatternPanel: View {
     let camera: Camera
     @State private var group: [Segment]
     @State private var selecting = false
+    @State private var memberMap: PatternMemberMap?
+    @State private var memberError: String?
     let commit: (Edit) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var spec: LinePattern
@@ -29,7 +31,7 @@ struct PatternPanel: View {
         _path = State(initialValue:defaults.vertices.map { "\($0.x),\($0.y)" }.joined(separator:" "))
     }
 
-    private func build() throws -> (LinePattern,[Segment]) {
+    private func prepared() throws -> LinePattern {
         var next = spec
         let ids = group.dropFirst().map { $0.id }
         next.additional = ids.isEmpty ? nil : ids
@@ -42,7 +44,11 @@ struct PatternPanel: View {
                 return SIMD2<Double>(x,y)
             }
         }
-        next = try next.prepared(previous:previous)
+        return try next.prepared(previous:previous)
+    }
+
+    private func build() throws -> (LinePattern,[Segment]) {
+        let next = try prepared()
         return (next,try next.geometry(of:group,in:drawing,limit:1000000-drawing.lines.count).lines)
     }
 
@@ -93,9 +99,23 @@ struct PatternPanel: View {
                     Text("支持直线、圆、圆弧、平面样条、多段线和同高图块。图块以顶层插入点为基点，圆以圆心为基点，其余以起点为基点。").font(.caption)
                 }
                 parameters
+                Section("成员与位置") {
+                    Button {
+                        do {
+                            memberMap = try PatternMemberMap(spec:prepared(),group:group,drawing:drawing)
+                        } catch { memberError = error.localizedDescription }
+                    } label: {
+                        Label("跳过或恢复副本",systemImage:"square.grid.3x3")
+                    }
+                    Text("跳过位置不改变其他副本的间距。矩形按行列记录，环形与路径按序号记录。切换排列方式会重置跳过项。")
+                        .font(.caption)
+                    if spec.omitted != nil {
+                        Button("恢复全部副本") { spec.omitted = nil }
+                    }
+                }
                 switch Result(catching:build) {
                 case .success(let value):
-                    Section("预览 · 共 \(value.0.ids.count+group.count) 个 · 橙色为源图元") {
+                    Section("预览 · 共 \(value.0.activeIndices.count+group.count) 个 · 跳过 \(value.0.omitted?.count ?? 0) 个 · 橙色为源图元") {
                         PatternPreview(group:drawing.arrayEdges(group),copies:value.1).frame(height:190)
                         Button(previous == nil ? "创建阵列" : "更新阵列") {
                             commit(Edit(source:source.id,pattern:value.0))
@@ -107,6 +127,13 @@ struct PatternPanel: View {
                 }
                 Text("关联阵列仅保存在本机。普通阵列（含图块）支持部分文本 DXF 和 R2000 DWG。").font(.footnote)
             }
+            .onChange(of:spec.mode) { _ in spec.omitted = nil }
+            .fullScreenCover(item:$memberMap) { map in
+                PatternMembers(map:map) { spec.omitted = $0 }
+            }
+            .alert("阵列成员",isPresented:Binding(get:{ memberError != nil },set:{ if !$0 { memberError = nil } })) {
+                Button("好",role:.cancel) {}
+            } message: { Text(memberError ?? "") }
             .fullScreenCover(isPresented:$selecting) {
                 PatternSelection(drawing:drawing,hidden:hidden,primary:source,camera:camera,group:group) {
                     group = $0

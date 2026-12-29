@@ -97,7 +97,7 @@ struct ExportReview: View {
                                 if let pattern = drawing.patterns[id] {
                                     let source = String(id,radix:16,uppercase:true)
                                     LabeledContent("\(pattern.mode.rawValue) #\(source)",
-                                                   value:"源 \(pattern.members.count+1) · 副本 \(pattern.ids.count)")
+                                                   value:"源 \(pattern.members.count+1) · 副本 \(pattern.activeIndices.count) · 跳过 \(pattern.omitted?.count ?? 0)")
                                 }
                             }
                         }

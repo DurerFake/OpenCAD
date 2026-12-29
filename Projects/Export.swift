@@ -345,7 +345,7 @@ extension Library {
                 if !pattern.linked {
                     try definitions.inherit(pattern,primary:edit.id,scene:scene)
                     let sources = pattern.sources(edit.id)
-                    for (i,id) in pattern.ids.enumerated() { copy(id,from:sources[i % sources.count]) }
+                    for i in pattern.activeIndices { copy(pattern.ids[i],from:sources[i % sources.count]) }
                 }
                 continue
             }

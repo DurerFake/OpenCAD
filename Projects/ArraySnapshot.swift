@@ -33,7 +33,9 @@ extension Drawing {
             for source in sources {
                 guard source != 0, roots.updateValue(id,forKey:source) == nil else { throw invalid }
             }
-            for member in spec.ids {
+            try spec.verifyCells()
+            for i in spec.activeIndices {
+                let member = spec.ids[i]
                 guard member != 0, copies.updateValue(id,forKey:member) == nil else { throw invalid }
             }
             spec.linked = false
@@ -47,7 +49,8 @@ extension Drawing {
         guard objects.count == wanted.count else { throw invalid }
         for (id,spec) in active {
             let sources = spec.sources(id)
-            for (index,member) in spec.ids.enumerated() {
+            for index in spec.activeIndices {
+                let member = spec.ids[index]
                 guard let a = objects[sources[index % sources.count]], let b = objects[member],
                       supportsArray(a), supportsArray(b), a.layer == b.layer, a.a.z == b.a.z,
                       a.kind == b.kind || (polylines[a.id] != nil && polylines[b.id] != nil) else {

@@ -169,6 +169,17 @@ assert group.entitydb["40"].dxf.center.isclose((195, 70, 0))
 assert group.entitydb["3F"].dxf.center.isclose((150, 60, 0))
 for p, q in zip(group.entitydb["3A"], original.entitydb["3A"], strict=True):
     assert p[0] == q[0] + 120 and tuple(p[1:]) == tuple(q[1:])
+skipped, _ = read("skipped", 0)
+assert len(skipped.modelspace()) == len(original.modelspace()) + 10
+old_handles = {e.dxf.handle for e in original.modelspace()}
+new = [e for e in skipped.modelspace() if e.dxf.handle not in old_handles]
+assert len(new) == 10
+assert {tuple(e.dxf.center)[:2] for e in new if e.dxftype() == "CIRCLE"} == {
+    (475, 70), (75, 220), (475, 220)}
+assert {tuple(e.dxf.start)[:2] for e in new if e.dxftype() == "LINE"} == {
+    (435, 0), (35, 150), (435, 150)}
+assert {tuple(e[0][:2]) for e in new if e.dxftype() == "LWPOLYLINE"} == {
+    (200, 0), (400, 0), (0, 150), (400, 150)}
 snapshot, _ = read("arraySnapshot", 0)
 assert len(snapshot.modelspace()) == len(original.modelspace()) + 26
 wall_starts = {(35 + 200*x, 150*y) for x in range(5) for y in range(5)}

@@ -12,6 +12,7 @@ struct PatternGeometry {
     var faces = [Face]()
     var labels = [CADLabel]()
     var lines = [Segment]()
+    var memberRanges = [Range<Int>]()
     var splines = [UInt64:CADSpline]()
     var paths = [UInt64:Polyline]()
     var arcs = [UInt64:CADArc]()
@@ -34,6 +35,7 @@ struct LinePattern: Codable, Equatable {
     var ids: [UInt64] = []
     // Optional so histories saved before grouped arrays still decode.
     var additional: [UInt64]?
+    var omitted: Set<PatternCell>?
     var members: [UInt64] { additional ?? [] }
     func sources(_ primary: UInt64) -> [UInt64] { [primary] + members }
 
@@ -59,14 +61,19 @@ struct LinePattern: Codable, Equatable {
         for (i,id) in (previous?.members ?? []).enumerated() { oldColumns[id] = i+1 }
         let oldWidth = (previous?.members.count ?? 0)+1
         let columns = ([UInt64(0)]+members).map { oldColumns[$0] }
-        for slot in 0..<(n-1) {
+        for slot in 1..<n {
+            let prior = previous.flatMap { previousSlot(slot,in:$0) }
             for column in columns {
-                if let previous, let column, previous.ids.indices.contains(slot*oldWidth+column) {
-                    next.ids.append(previous.ids[slot*oldWidth+column])
+                if let previous, let column, let prior, previous.ids.indices.contains((prior-1)*oldWidth+column) {
+                    next.ids.append(previous.ids[(prior-1)*oldWidth+column])
                 } else {
                     next.ids.append(UInt64.random(in:(1 << 63)...UInt64.max))
                 }
             }
+        }
+        if let omitted {
+            let kept = omitted.intersection(next.ids.indices.map { next.cell(at:$0) })
+            next.omitted = kept.isEmpty ? nil : kept
         }
         return next
     }
@@ -113,6 +120,7 @@ struct LinePattern: Codable, Equatable {
                 angles.append(atan2(delta.y,delta.x))
             }
         }
+        try verifyCells()
         let trees = try drawing.map { try BlockPattern.collect(lines,in:$0) } ?? [:]
         var result = PatternGeometry()
         var leg = 0
@@ -144,7 +152,10 @@ struct LinePattern: Codable, Equatable {
                 return rotate ? pivot+turn(xy-pivot)+offset : xy+(origin-start)
             }
             for (column,member) in lines.enumerated() {
-                let id = ids[(i-1)*lines.count+column]
+                let index = (i-1)*lines.count+column
+                if omitted?.contains(cell(at:index)) == true { continue }
+                let id = ids[index]
+                let firstEdge = result.lines.count
                 if let root = member.block, let drawing, let tree = trees[root] {
                     let t = transform(.zero)
                     let u = rotate ? c : 1.0
@@ -187,6 +198,7 @@ struct LinePattern: Codable, Equatable {
                     result.lines.append(Segment(id:id,layer:member.layer,kind:"LINE",
                                                 a:.init(a.x,a.y,member.a.z),b:.init(b.x,b.y,member.b.z),rgb:member.rgb))
                 }
+                result.memberRanges.append(firstEdge..<result.lines.count)
                 guard result.lines.count <= limit else { throw CADFailure(reason:"阵列超出图纸预览容量。") }
             }
         }
@@ -227,7 +239,8 @@ extension Drawing {
         let wanted = Set(sources)
         var matches = [UInt64:Segment]()
         let ids = Set(pattern.ids)
-        guard lines.count+pattern.ids.count <= 1000000 else { throw CADFailure(reason:"阵列超出图纸预览容量。") }
+        let active = pattern.activeIndices
+        guard lines.count+active.count <= 1000000 else { throw CADFailure(reason:"阵列超出图纸预览容量。") }
         var references = Set<UInt64>()
         for node in blocks where node.parent == nil {
             if ids.contains(node.reference) || (wanted.contains(node.reference) && !references.insert(node.reference).inserted) {
@@ -267,7 +280,7 @@ extension Drawing {
         for (id,circle) in result.circles { circles[id] = circle }
         if pattern.linked {
             for id in sources { arrayRoots[id] = source }
-            for id in ids { owners[id] = source }
+            for i in active { owners[pattern.ids[i]] = source }
         }
     }
 }
