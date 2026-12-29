@@ -132,12 +132,17 @@ struct MeasurementBar: View {
     let hasFaces: Bool
     var body: some View {
         if ruler.mode == .length {
-            Picker("距离目标",selection:Binding(get:{ ruler.target },set:{ ruler.choose($0) })) {
-                ForEach(DistanceTarget.allCases.filter { hasFaces || $0 != .face },id:\.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).padding(.horizontal).padding(.top,6)
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:3),spacing:4) {
+                ForEach(DistanceTarget.allCases.filter { hasFaces || !$0.needsMesh },id:\.self) { target in
+                    Button { ruler.choose(target) } label: {
+                        Text(target.rawValue).font(.subheadline).frame(maxWidth:.infinity,minHeight:24)
+                    }.buttonStyle(.bordered).tint(ruler.target == target ? .mint : .gray)
+                        .accessibilityAddTraits(ruler.target == target ? .isSelected : [])
+                }
+            }.padding(.horizontal).padding(.top,6)
         }
         HStack(spacing:12) {
-            if ruler.mode != .curve && !ruler.mode.usesFaces {
+            if ruler.mode != .curve && !ruler.mode.usesFaces && !ruler.target.isPair {
                 Menu {
                     Picker("捕捉",selection:$ruler.snap) {
                         ForEach(SnapKind.allCases.filter { hasFaces || $0 != .surface },id:\.self) { Text($0.rawValue).tag($0) }

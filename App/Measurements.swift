@@ -14,8 +14,12 @@ struct Measurement {
     var surface = SurfaceSelection()
     var target = DistanceTarget.point
     var clearance: Clearance?
+    var pair = SpatialPair()
 
     mutating func choose(_ target: DistanceTarget) {
+        if self.target == target { return }
+        if self.target.isPair || target.isPair { vertices = [] }
+        pair = SpatialPair()
         self.target = target
         hint = nil
         clearance = nil
@@ -25,7 +29,7 @@ struct Measurement {
     private mutating func complete(_ tap: CGPoint,from p: SIMD3<Double>,camera: Camera,
                                    drawing: Drawing,size: CGSize,hidden: Set<String>) {
         switch target {
-        case .point: return
+        case .point,.edges,.edgeFace,.faces: return
         case .edge:
             guard let edge = camera.distanceEdge(tap,in:drawing,size:size,hidden:hidden) else {
                 hint = "未点中可见直边，请放大或旋转后重试"
@@ -44,6 +48,14 @@ struct Measurement {
         if let clearance { vertices.append(clearance.end) }
     }
     mutating func tap(_ point: CGPoint,camera: Camera,drawing: Drawing,size: CGSize,hidden: Set<String>) {
+        if mode == .length && target.isPair {
+            do {
+                try pair.pick(point,target:target,camera:camera,drawing:drawing,size:size,hidden:hidden)
+                hint = nil
+                vertices = pair.result.map { [$0.a,$0.b] } ?? []
+            } catch { hint = error.localizedDescription }
+            return
+        }
         if mode == .length, target != .point, vertices.count == 1, let p = vertices.first {
             complete(point,from:p,camera:camera,drawing:drawing,size:size,hidden:hidden)
             return
@@ -70,6 +82,11 @@ struct Measurement {
     }
     var label: String {
         if let hint { return hint }
+        if mode == .length && target.isPair {
+            if let result = pair.result { return result.label }
+            if pair.first == nil { return target == .faces ? "选择第一个面" : "选择第一条直边" }
+            return target == .edges ? "选择第二条直边" : "选择目标面内部"
+        }
         if mode == .component { return surface.connectedLabel }
         if mode == .surface { return surface.label }
         if mode == .curve { return curve?.label ?? "点选圆、椭圆或弧线，尺寸使用图纸单位" }
@@ -327,14 +344,17 @@ struct Ruler: View {
                 context.stroke(marker,with:.color(.yellow),lineWidth:2)
                 return
             }
-            if let clearance = value.clearance {
+            func highlight(_ edges: [SurfaceSelection.Edge],_ color: Color) {
                 var outline = Path()
-                for edge in clearance.outline {
+                for edge in edges {
                     outline.move(to:camera.screen(edge.a,in:drawing,size:size))
                     outline.addLine(to:camera.screen(edge.b,in:drawing,size:size))
                 }
-                context.stroke(outline,with:.color(.mint),lineWidth:3)
+                context.stroke(outline,with:.color(color),lineWidth:3)
             }
+            if let clearance = value.clearance { highlight(clearance.outline,.mint) }
+            if let first = value.pair.first { highlight(first.outline,.mint) }
+            if let second = value.pair.second { highlight(second.outline,.orange) }
             let points = value.vertices.map { camera.screen($0,in:drawing,size:size) }
             guard let first = points.first else { return }
             var path = Path()
