@@ -11,7 +11,9 @@ struct StretchPanel: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mode = Mode.box
     @State private var window: StretchWindow?
-    @State private var dx = "", dy = "0", input = ""
+    @State private var dx = ""
+    @State private var dy = "0"
+    @State private var input = ""
     @State private var preview: StretchPreview?
     @State private var busy = false
     @State private var error: String?
