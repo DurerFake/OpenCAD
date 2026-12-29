@@ -129,11 +129,11 @@ extension Drawing {
 
 struct MeasurementBar: View {
     @Binding var ruler: Measurement
-    let hasFaces: Bool
+    let hasFaces,hasCurves: Bool
     var body: some View {
         if ruler.mode == .length {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:3),spacing:4) {
-                ForEach(DistanceTarget.allCases.filter { hasFaces || !$0.needsMesh },id:\.self) { target in
+                ForEach(DistanceTarget.allCases.filter { (hasFaces || !$0.needsMesh) && (hasCurves || !$0.needsCurve) },id:\.self) { target in
                     Button { ruler.choose(target) } label: {
                         Text(target.rawValue).font(.subheadline).frame(maxWidth:.infinity,minHeight:24)
                     }.buttonStyle(.bordered).tint(ruler.target == target ? .mint : .gray)

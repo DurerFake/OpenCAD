@@ -4,8 +4,10 @@ import simd
 enum DistanceTarget: String, CaseIterable {
     case point = "点到点", edge = "点到边", face = "点到面"
     case edges = "边到边", edgeFace = "边到面", faces = "面到面"
+    case pointCurve = "点到曲线", edgeCurve = "边到曲线", curves = "曲线间"
+    var needsCurve: Bool { self == .pointCurve || self == .edgeCurve || self == .curves }
     var needsMesh: Bool { self == .face || self == .edgeFace || self == .faces }
-    var isPair: Bool { self == .edges || self == .edgeFace || self == .faces }
+    var isPair: Bool { self == .curves || self == .edgeCurve || self == .edges || self == .edgeFace || self == .faces }
 }
 
 struct Clearance {

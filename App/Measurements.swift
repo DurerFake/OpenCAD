@@ -15,11 +15,13 @@ struct Measurement {
     var target = DistanceTarget.point
     var clearance: Clearance?
     var pair = SpatialPair()
+    var curved = CurveClearance()
 
     mutating func choose(_ target: DistanceTarget) {
         if self.target == target { return }
         if self.target.isPair || target.isPair { vertices = [] }
         pair = SpatialPair()
+        curved = CurveClearance()
         self.target = target
         hint = nil
         clearance = nil
@@ -29,7 +31,7 @@ struct Measurement {
     private mutating func complete(_ tap: CGPoint,from p: SIMD3<Double>,camera: Camera,
                                    drawing: Drawing,size: CGSize,hidden: Set<String>) {
         switch target {
-        case .point,.edges,.edgeFace,.faces: return
+        case .point,.curves,.edgeCurve,.pointCurve,.edges,.edgeFace,.faces: return
         case .edge:
             guard let edge = camera.distanceEdge(tap,in:drawing,size:size,hidden:hidden) else {
                 hint = "未点中可见直边，请放大或旋转后重试"
@@ -48,6 +50,15 @@ struct Measurement {
         if let clearance { vertices.append(clearance.end) }
     }
     mutating func tap(_ point: CGPoint,camera: Camera,drawing: Drawing,size: CGSize,hidden: Set<String>) {
+        if mode == .length && target.needsCurve && (target.isPair || vertices.count == 1) {
+            do {
+                try curved.pick(point,target:target,point:target.isPair ? nil : vertices.first,
+                                camera:camera,drawing:drawing,size:size,hidden:hidden)
+                vertices = curved.reading.map { [$0.pair.a,$0.pair.b] } ?? []
+                hint = nil
+            } catch { hint = error.localizedDescription }
+            return
+        }
         if mode == .length && target.isPair {
             do {
                 try pair.pick(point,target:target,camera:camera,drawing:drawing,size:size,hidden:hidden)
@@ -77,11 +88,17 @@ struct Measurement {
     }
     mutating func select(_ p: SIMD3<Double>) {
         hint = nil
-        if vertices.count >= mode.limit { vertices.removeAll(); clearance = nil }
+        if vertices.count >= mode.limit { vertices.removeAll(); clearance = nil; curved = CurveClearance() }
         if vertices.last != p { vertices.append(p) }
     }
     var label: String {
         if let hint { return hint }
+        if mode == .length && target.needsCurve {
+            if let reading = curved.reading { return reading.label }
+            if target == .pointCurve { return vertices.isEmpty ? "先捕捉测量起点" : "再点选目标曲线" }
+            if curved.first != nil { return "再点选目标曲线" }
+            return target == .curves ? "选择第一条曲线" : "选择直线段或网格边"
+        }
         if mode == .length && target.isPair {
             if let result = pair.result { return result.label }
             if pair.first == nil { return target == .faces ? "选择第一个面" : "选择第一条直边" }
@@ -353,6 +370,8 @@ struct Ruler: View {
                 context.stroke(outline,with:.color(color),lineWidth:3)
             }
             if let clearance = value.clearance { highlight(clearance.outline,.mint) }
+            if let first = value.curved.first { highlight(first.outline(in:drawing),.mint) }
+            if let second = value.curved.second { highlight(second.outline(in:drawing),.orange) }
             if let first = value.pair.first { highlight(first.outline,.mint) }
             if let second = value.pair.second { highlight(second.outline,.orange) }
             let points = value.vertices.map { camera.screen($0,in:drawing,size:size) }
