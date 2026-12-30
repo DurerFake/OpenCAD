@@ -127,6 +127,9 @@ Confirm-OpenCADStep
 $editedProfiles = Join-Path .build ("profiles-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --profiles Fixtures/Profiles.dwg $editedProfiles
 Confirm-OpenCADStep
+$mixedHatch = Join-Path .build ("mixed-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --mixed-fill Fixtures/Gasket.dwg $mixedHatch
+if ($LASTEXITCODE -ne 0) { throw "Mixed DWG hatch and geometry failed" }
 $editedHatch = Join-Path .build ("fill-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --hatch Fixtures/Gasket.dwg $editedHatch
 Confirm-OpenCADStep
@@ -202,6 +205,8 @@ if ($Compare) {
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-inserts Fixtures/Nested.dwg $inserts
     Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-mixed Fixtures/Gasket.dwg $mixedHatch
+    if ($LASTEXITCODE -ne 0) { throw "Independent mixed DWG check failed" }
     & dotnet $extra[1] --verify-hatch Fixtures/Gasket.dwg $editedHatch
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-fixed $layerHatch $fixedHatch

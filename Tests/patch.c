@@ -390,7 +390,7 @@ int main(int argc,char **argv){
         dwg_free(&data);
         return 0;
     }
-    if(argc==4 && (!strcmp(argv[1],"--hatch") || !strcmp(argv[1],"--hatch-fixed"))){
+    if(argc==4 && (!strcmp(argv[1],"--mixed-fill") || !strcmp(argv[1],"--hatch") || !strcmp(argv[1],"--hatch-fixed"))){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
         unsigned seed=0;
@@ -406,7 +406,15 @@ int main(int argc,char **argv){
             a.hatch_mode=2;
         }
         OCCurveUpdate curve={.handle=0x30,.center={3,0,0},.radius=7};
-        int status=oc_append_dwg(argv[2],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length);
+        int mixed=!strcmp(argv[1],"--mixed-fill");
+        OCAddition batch[]={a,{.layer="0",.a={40,2,0},.b={48,7,0}},
+            {.layer="0",.kind=2,.a={60,8,0},.radius=3,.start=0,.end=1.5}};
+        if(mixed){
+            batch[1].parent=0x2f;
+            assert(oc_append_dwg(argv[2],input,n,NULL,0,&curve,1,batch,3,&seed,&output,&length));
+            batch[1].parent=0;
+        }
+        int status=oc_append_dwg(argv[2],input,n,NULL,0,&curve,1,batch,mixed?3:1,&seed,&output,&length);
         printf("DWG hatch status %d length %zu\n",status,length);
         if(status)return status;
         FILE *f=fopen(argv[3],"wbx");
@@ -418,6 +426,11 @@ int main(int argc,char **argv){
         Dwg_Object *obj=dwg_resolve_handle(&data,0x31);
         assert(obj && obj->fixedtype==DWG_TYPE_HATCH);
         Dwg_Entity_HATCH *h=obj->tio.entity->tio.HATCH;
+        if(mixed){
+            Dwg_Object *line=dwg_resolve_handle(&data,seed),*arc=dwg_resolve_handle(&data,seed+1);
+            assert(line && line->fixedtype==DWG_TYPE_LINE && line->tio.entity->tio.LINE->end.y==7);
+            assert(arc && arc->fixedtype==DWG_TYPE_ARC && arc->tio.entity->tio.ARC->radius==3);
+        }
         assert(obj->tio.entity->color.index==(recolor?30:4));
         if(recolor)assert(h->style==1 && h->paths[1].flag==16);
         assert(h->is_associative && h->num_paths==2 && h->num_deflines==2);

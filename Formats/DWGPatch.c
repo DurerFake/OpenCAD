@@ -999,16 +999,17 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         vertex_total+=added[i].vertex_count;
     }
     if(new_fills && (new_fills!=num || count || curve_count || clone || erase))return 1;
+    // Additions with no source handle cannot change any existing HATCH
+    // boundary. Keep them out of the sorted list of linked replacements.
+    int independent=num>path_count && !count && !clone && !erase;
+    for(size_t i=path_count;independent && i<num;i++)
+        if(added[i].parent || (added[i].kind>3 && added[i].kind!=11))independent=0;
     if(hatches){
-        if(path_count!=num || count || clone || erase)return 1;
-        for(size_t i=0;i<num;i++)if(added[i].kind!=10 && added[i].kind!=3)return 1;
+        if(count || clone || erase || (num>path_count && !independent))return 1;
+        for(size_t i=0;i<path_count;i++)if(added[i].kind!=10 && added[i].kind!=3)return 1;
         hatch_total+=25*vertex_total;
     }
-    // Pure additions of independent boundaries cannot move a pre-existing
-    // HATCH source. Keep the stricter checks for edits and template copies.
-    int fresh_boundaries=num && !path_count && !count && !curve_count && !clone && !erase;
-    for(size_t i=0;fresh_boundaries && i<num;i++)
-        if(added[i].parent || (added[i].kind!=1 && added[i].kind!=3))fresh_boundaries=0;
+    int fresh_only=independent && !path_count && !curve_count;
     if(vertex_total>2000000) return 1;
     if(path_count) added+=path_count;
     num-=path_count;
@@ -1052,7 +1053,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
-           (o->fixedtype==DWG_TYPE_HATCH && !hatches && !new_fills && !fresh_boundaries) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
+           (o->fixedtype==DWG_TYPE_HATCH && !hatches && !new_fills && !fresh_only) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
         if(o->address<2 || o->size>=32768 || o->address>=map) goto done;
         if((num || property_count || new_layers) && o->fixedtype==DWG_TYPE_LAYER){
             if(!o->tio.object || !o->tio.object->tio.LAYER)goto done;

@@ -2,6 +2,43 @@ import XCTest
 @testable import OpenCAD
 
 final class DWGFillTests: XCTestCase {
+    func testIndependentGeometryAlongsideExistingHatch() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
+        let (item,drawing) = try await Library.shared.importFile(url)
+        let fill = try XCTUnwrap(drawing.hatches.first?.original)
+        var hole = try XCTUnwrap(CurveEdit(in:drawing,id:0x30))
+        hole.center.x = 3
+        hole.radius = 7
+        let path = try Polyline.parse("PLINE 90,0 100,0 100,5 C",layer:"0")
+        let curve = try CADSpline.parse("SPLINE CV 2 110,0 115,6 120,0",layer:"0")
+        let additions = [
+            Edit(create:try Primitive("LINE 40,2 48,7",layer:"0")),
+            Edit(create:try Primitive("ARC 60,8 3 0 90",layer:"0")),
+            Edit(create:try Primitive("CIRCLE 75,0 2",layer:"0")),
+            Edit(poly:PolyChange(remove:[],add:[path])), Edit(spline:curve)
+        ]
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:file) }
+        for reshape in [false,true] {
+            let edits = reshape ? [Edit(curve:hole)] + additions : additions
+            let scene = try drawing.replay(History(done:edits))
+            let result = try await Library.shared.export(item,scene:scene,target:"dwg")
+            try result.bytes.write(to:file)
+            let checked = try Drawing.load(file)
+            let source = try XCTUnwrap(checked.hatches.first?.original)
+            XCTAssertEqual(source.id,fill.id)
+            XCTAssertEqual(source.links,fill.links)
+            XCTAssertTrue(source.verifiedReactors)
+            XCTAssertEqual(checked.circles[0x30],scene.circles[0x30])
+            XCTAssertTrue(checked.lines.contains { $0.kind == "LINE" && $0.a.x == 40 && $0.b.y == 7 })
+            XCTAssertTrue(checked.arcs.values.contains { $0.center.x == 60 && $0.radius == 3 })
+            XCTAssertTrue(checked.circles.values.contains { $0.center.x == 75 && $0.radius == 2 })
+            XCTAssertTrue(checked.polylines.values.contains { $0.vertices == path.vertices })
+            XCTAssertEqual(checked.splines.count,drawing.splines.count+1)
+        }
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testAddThenReviseMixedBoundaries() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let (item,base) = try await Library.shared.importFile(url)

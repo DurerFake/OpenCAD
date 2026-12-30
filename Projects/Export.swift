@@ -442,9 +442,10 @@ extension Library {
             try fills.prepare(scene,curves:curves,shapes:shapes)
             defer { withExtendedLifetime(fills) {} }
             if !fills.entries.isEmpty {
-                guard geometryCount == shapes.count, changed.isEmpty, attributes.isEmpty, texts.isEmpty,
+                guard geometryCount == shapes.count + additions.count, parents.isEmpty,
+                      changed.isEmpty, attributes.isEmpty, texts.isEmpty,
                       !blockChanges, removals.isEmpty else {
-                    throw CADFailure(reason:"当前 DWG 填充导出不能混合无关编辑。已保留本地修改。")
+                    throw CADFailure(reason:"修改 DWG 填充时可同步新增独立几何，暂不能同时复制对象或修改无关原图图元。已保留本地修改。")
                 }
             }
             var splineBuffers = [SplineBuffer]()

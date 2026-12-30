@@ -35,7 +35,7 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
-if (args.Length == 3 && (args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
+if (args.Length == 3 && (args[0] == "--verify-mixed" || args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
 {
     var before = DwgReader.Read(args[1]);
     var after = DwgReader.Read(args[2]);
@@ -44,7 +44,19 @@ if (args.Length == 3 && (args[0] == "--verify-hatch" || args[0] == "--verify-fix
     bool recolor = args[0] == "--verify-fixed";
     if (recolor && (!old.IsSolid || old.Color.Index != 256 || !old.IsAssociative))
         throw new InvalidDataException("Expected BYLAYER source fill");
-    if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
+    var originals = before.Entities.Select(e => e.Handle).ToArray();
+    var extra = after.Entities.Skip(originals.Length).ToArray();
+    if (args[0] == "--verify-mixed")
+    {
+        if (extra.Length != 2 || extra[0] is not Line line || extra[1] is not Arc addedArc ||
+            line.StartPoint.X != 40 || line.StartPoint.Y != 2 || line.EndPoint.X != 48 || line.EndPoint.Y != 7 ||
+            addedArc.Center.X != 60 || addedArc.Center.Y != 8 || addedArc.Radius != 3 ||
+            addedArc.StartAngle != 0 || addedArc.EndAngle != 1.5 || addedArc.Handle != line.Handle + 1)
+            throw new InvalidDataException("Independent additions diverged");
+        Console.WriteLine("ACadSharp verified LINE and ARC appended with HATCH edits");
+    }
+    else if (extra.Length != 0) throw new InvalidDataException("Unexpected entities");
+    if (!originals.SequenceEqual(after.Entities.Take(originals.Length).Select(e => e.Handle)) ||
         fill.Handle != old.Handle || fill.Layer.Name != old.Layer.Name || fill.Color.Index != (recolor ? 30 : old.Color.Index) ||
         !fill.IsAssociative || fill.IsSolid || fill.Pattern.Name != "OPENCAD" || fill.Paths.Count != 2 ||
         fill.Pattern.Lines.Count != 2) throw new InvalidDataException("Modified hatch properties");
