@@ -859,6 +859,30 @@ static int replace_spline(uint8_t *record,const uint8_t *old,Dwg_Object *o,const
     return finish_entity(record,old,o,pos);
 }
 
+// Geometry copies are independent objects. Permit one verified HATCH
+// reactor on a source boundary, but never emit it on the copy.
+static int boundary_template(Dwg_Data *d,const Dwg_Object *o){
+    const Dwg_Object_Entity *e=o->tio.entity;
+    if((o->fixedtype!=DWG_TYPE_CIRCLE && o->fixedtype!=DWG_TYPE_LWPOLYLINE) ||
+       e->entmode!=2 || e->num_reactors!=1 || !e->reactors || !e->reactors[0])return 0;
+    const Dwg_Object *owner=dwg_resolve_handle(d,e->reactors[0]->absolute_ref);
+    if(!owner || owner->fixedtype!=DWG_TYPE_HATCH || !owner->tio.entity ||
+       owner->tio.entity->entmode!=2)return 0;
+    const Dwg_Entity_HATCH *h=owner->tio.entity->tio.HATCH;
+    if(!h || !h->is_associative || !h->paths || h->num_paths>512)return 0;
+    unsigned matches=0;
+    for(unsigned i=0;i<h->num_paths;i++){
+        const Dwg_HATCH_Path *path=h->paths+i;
+        if(path->num_boundary_handles!=1 || !path->boundary_handles || !path->boundary_handles[0])return 0;
+        if(path->boundary_handles[0]->absolute_ref!=o->handle.value)continue;
+        if(o->fixedtype==DWG_TYPE_CIRCLE){
+            if((path->flag&2) || path->num_segs_or_paths!=1 || !path->segs || path->segs[0].curve_type!=2)return 0;
+        }else if(!(path->flag&2) || !path->closed || !path->polyline_paths)return 0;
+        matches++;
+    }
+    return matches==1;
+}
+
 // Reserve 128 bytes for fixed-size additions including four-byte handles.
 static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const OCAddition *a,
                          unsigned id,unsigned prev,unsigned next,unsigned layer){
@@ -868,11 +892,14 @@ static size_t encode_new(uint8_t *record,Dwg_Data *d,const uint8_t *source,const
     if(a->parent){
         Dwg_Object *o=dwg_resolve_handle(d,a->parent);
         size_t flags=50+8*handle_bytes((unsigned)a->parent);
-        if(!o || o->supertype!=DWG_SUPERTYPE_ENTITY || !o->tio.entity || o->common_size!=flags+16 ||
-           o->size*8<flags+26 || bits(source+o->address,flags,7)!=0x4a ||
-           bits(source+o->address,flags+8,18)!=0x3421d ||
+        if(!o || o->supertype!=DWG_SUPERTYPE_ENTITY || !o->tio.entity)return 0;
+        const int linked=o->tio.entity->num_reactors!=0;
+        const size_t style=flags+(linked?16:8);
+        if((linked && !boundary_template(d,o)) || o->common_size!=style+8 ||
+           o->size*8<style+18 || bits(source+o->address,flags,linked?15:7)!=(linked?0x4901:0x4a) ||
+           bits(source+o->address,style,18)!=0x3421d ||
            !o->tio.entity->layer || o->tio.entity->layer->absolute_ref!=layer ||
-           o->tio.entity->num_reactors || o->tio.entity->num_eed ||
+           o->tio.entity->num_eed ||
            (o->tio.entity->xdicobjhandle && o->tio.entity->xdicobjhandle->absolute_ref)) return 0;
         const Dwg_Object_Entity *e=o->tio.entity;
         if(a->kind==4){
@@ -1001,11 +1028,11 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         vertex_total+=added[i].vertex_count;
     }
     if(new_fills && (new_fills!=num || count || curve_count || clone || erase))return 1;
-    // Additions with no source handle cannot change any existing HATCH
-    // boundary. Keep them out of the sorted list of linked replacements.
+    // Copies are checked by encode_new and receive no boundary reactors.
+    // Keep additions out of the sorted list of linked replacements.
     int independent=!clone && !erase && !property_count && !new_layers;
     for(size_t i=path_count;independent && i<num;i++)
-        if(added[i].parent || (added[i].kind>3 && added[i].kind!=11))independent=0;
+        if(added[i].kind>3 && added[i].kind!=11)independent=0;
     for(size_t i=0;independent && i<path_count;i++)
         if(added[i].kind!=3 && added[i].kind!=10 && added[i].kind!=11)independent=0;
     if(hatches){

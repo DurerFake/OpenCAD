@@ -2,6 +2,42 @@ import XCTest
 @testable import OpenCAD
 
 final class DWGFillTests: XCTestCase {
+    func testCopyBoundaryWithoutDuplicatingAssociation() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
+        let (item,base) = try await Library.shared.importFile(url)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:file) }
+        var hole = try XCTUnwrap(CurveEdit(in:base,id:0x30))
+        hole.center.x = 3
+        hole.radius = 7
+        for linked in [false,true] {
+            let spec = try LinePattern(linked:linked,count:3,rows:1,dx:100).prepared(previous:nil)
+            let scene = try base.replay(History(done:[Edit(curve:hole),Edit(source:hole.id,pattern:spec)]))
+            if linked { XCTAssertThrowsError(try scene.copyActions(snapshotArrays:false)) }
+            let output = try await Library.shared.export(item,scene:scene,target:"dwg",snapshotArrays:linked)
+            try output.bytes.write(to:file)
+            let (again,read) = try await Library.shared.importFile(file)
+            XCTAssertEqual(read.hatches.count,1)
+            XCTAssertEqual(read.hatches.first?.original?.links,[0x2f,0x30])
+            XCTAssertEqual(read.hatches.first?.original?.verifiedReactors,true)
+            XCTAssertEqual(read.circles.count,base.circles.count+2)
+            XCTAssertTrue(read.circles.values.contains { $0.center.x == 203 && $0.radius == 7 })
+            let id = try XCTUnwrap(read.circles.first { $0.value.center.x == 103 && $0.value.radius == 7 }?.key)
+            var detached = try XCTUnwrap(CurveEdit(in:read,id:id))
+            detached.radius = 10
+            let revised = try read.replay(History(done:[Edit(curve:detached)]))
+            let copy = try await Library.shared.export(again,scene:revised,target:"dwg")
+            try copy.bytes.write(to:file)
+            let check = try Drawing.load(file)
+            XCTAssertEqual(check.circles[id]?.radius,10)
+            XCTAssertEqual(check.circles[hole.id]?.radius,7)
+            XCTAssertEqual(check.hatches.first?.area,read.hatches.first?.area)
+            XCTAssertEqual(check.hatches.first?.original?.links,[0x2f,0x30])
+            XCTAssertEqual(scene.patterns.isEmpty,!linked)
+        }
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testIndependentGeometryAlongsideExistingHatch() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
         let (item,drawing) = try await Library.shared.importFile(url)
@@ -46,6 +82,13 @@ final class DWGFillTests: XCTestCase {
 
     private func reviseIndependentGeometry(_ item: Project,_ base: Drawing,_ file: URL) async throws {
         let line = try XCTUnwrap(base.lines.first { $0.kind == "LINE" && $0.a.x == 40 })
+        let copies = try base.replay(History(done:[try Edit(id:line.id,command:"COPY @100,0"),
+                                                    try Edit(id:line.id,command:"OFFSET 5")]))
+        let duplicates = try await Library.shared.export(item,scene:copies,target:"dwg")
+        try duplicates.bytes.write(to:file)
+        let read = try Drawing.load(file)
+        XCTAssertEqual(read.lines.filter { $0.kind == "LINE" }.count,base.lines.filter { $0.kind == "LINE" }.count+2)
+        XCTAssertEqual(read.hatches.first?.original?.links,[0x2f,0x30])
         let move = try Edit(id:line.id,command:"MOVE @3,4")
         let arcID = try XCTUnwrap(base.arcs.first { $0.value.center.x == 60 }?.key)
         var arc = try XCTUnwrap(CurveEdit(in:base,id:arcID))
@@ -111,6 +154,15 @@ final class DWGFillTests: XCTestCase {
         var inner = try XCTUnwrap(CurveEdit(in:read,id:links[1]))
         inner.center.x = 231
         inner.radius = 7
+        let array = try LinePattern(linked:false,count:2,rows:1,dx:100).prepared(previous:nil)
+        let duplicated = try read.replay(History(done:[Edit(source:outline.id,pattern:array)]))
+        let duplicateFile = try await Library.shared.export(second,scene:duplicated,target:"dwg")
+        try duplicateFile.bytes.write(to:file)
+        let detached = try Drawing.load(file)
+        XCTAssertEqual(detached.polylines.count,read.polylines.count+1)
+        XCTAssertEqual(detached.hatches.count,read.hatches.count)
+        XCTAssertTrue(detached.hatches.contains { $0.original?.links == links })
+        XCTAssertTrue(detached.polylines.values.contains { $0.vertices.first?.point.x == 300 && $0.vertices.first?.bulge == 0.25 })
         let reshape = Edit(poly:PolyChange(remove:[outline.id],add:[outline]))
         let revised = try read.replay(History(done:[reshape,Edit(curve:inner)]))
         let result = try await Library.shared.export(second,scene:revised,target:"dwg")

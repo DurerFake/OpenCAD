@@ -207,6 +207,8 @@ if ($Compare) {
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-mixed Fixtures/Gasket.dwg $mixedHatch
     if ($LASTEXITCODE -ne 0) { throw "Independent mixed DWG check failed" }
+    & dotnet $extra[1] --verify-copies $mixedHatch "$mixedHatch.copies.dwg"
+    if ($LASTEXITCODE -ne 0) { throw "DWG boundary copy check failed" }
     & dotnet $extra[1] --verify-moved $mixedHatch "$mixedHatch.moved.dwg"
     if ($LASTEXITCODE -ne 0) { throw "Mixed DWG movement check failed" }
     & dotnet $extra[1] --verify-hatch Fixtures/Gasket.dwg $editedHatch

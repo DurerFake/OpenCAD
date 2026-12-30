@@ -299,6 +299,11 @@ int main(int argc,char **argv){
         OCCurveUpdate hole={.handle=0x4b,.center={231,25,0},.radius=7};
         uint8_t *res=NULL;
         size_t size=0;
+        OCAddition offset=shapes[0];
+        offset.parent=0x4a;
+        unsigned detached=0;
+        assert(!oc_append_dwg(argv[3],out,length,NULL,0,NULL,0,&offset,1,&detached,&res,&size));
+        free(res);
         changes[0].closed=0;
         assert(oc_append_dwg(argv[3],out,length,NULL,0,&hole,1,changes,2,&seed,&res,&size));
         changes[0].closed=1;
@@ -444,6 +449,24 @@ int main(int argc,char **argv){
         }
         dwg_free(&data);
         if(mixed){
+            OCAddition copies[]={
+                {.layer="0",.parent=seed,.a={140,2,0},.b={148,7,0}},
+                {.layer="0",.parent=0x30,.kind=1,.a={103,0,0},.radius=7}};
+            unsigned first=0;
+            assert(!oc_append_dwg(argv[3],input,n,NULL,0,NULL,0,copies,2,&first,&output,&length));
+            char *duplicate=malloc(strlen(argv[3])+16);
+            assert(duplicate);
+            sprintf(duplicate,"%s.copies.dwg",argv[3]);
+            FILE *fcopy=fopen(duplicate,"wbx");
+            assert(fcopy && fwrite(output,1,length,fcopy)==length && !fclose(fcopy));
+            free(output);
+            Dwg_Data copied={0};
+            assert(!dwg_read_file(duplicate,&copied));
+            Dwg_Object *round=dwg_resolve_handle(&copied,first+1);
+            assert(round && round->fixedtype==DWG_TYPE_CIRCLE && !round->tio.entity->num_reactors);
+            assert(dwg_resolve_handle(&copied,0x31)->tio.entity->tio.HATCH->paths[1].boundary_handles[0]->absolute_ref==0x30);
+            dwg_free(&copied);
+            free(duplicate);
             OCLineUpdate move={.handle=seed,.a={43,6,0},.b={51,11,0}};
             OCCurveUpdate edits[]={{.handle=0x30,.center={3,0,0},.radius=7},
                 {.handle=0x32,.center={81,9,0},.radius=11},

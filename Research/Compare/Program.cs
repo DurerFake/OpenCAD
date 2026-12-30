@@ -35,7 +35,7 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
-if (args.Length == 3 && (args[0] == "--verify-moved" || args[0] == "--verify-mixed" || args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
+if (args.Length == 3 && (args[0] == "--verify-copies" || args[0] == "--verify-moved" || args[0] == "--verify-mixed" || args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
 {
     var before = DwgReader.Read(args[1]);
     var after = DwgReader.Read(args[2]);
@@ -46,7 +46,17 @@ if (args.Length == 3 && (args[0] == "--verify-moved" || args[0] == "--verify-mix
         throw new InvalidDataException("Expected BYLAYER source fill");
     var originals = before.Entities.Select(e => e.Handle).ToArray();
     var extra = after.Entities.Skip(originals.Length).ToArray();
-    if (args[0] == "--verify-moved")
+    if (args[0] == "--verify-copies")
+    {
+        if (extra.Length != 2 || extra[0] is not Line copy || extra[1] is not Circle circleCopy ||
+            copy.StartPoint.X != 140 || copy.StartPoint.Y != 2 || copy.EndPoint.X != 148 || copy.EndPoint.Y != 7 ||
+            circleCopy.Center.X != 103 || circleCopy.Center.Y != 0 || circleCopy.Radius != 7 ||
+            circleCopy.Layer.Name != "0" || copy.Layer.Name != "0" || circleCopy.Reactors.Any() ||
+            copy.Reactors.Any() || circleCopy.Handle != copy.Handle + 1)
+            throw new InvalidDataException("Copied geometry inherited a reactor or lost its properties");
+        Console.WriteLine("ACadSharp verified detached copies of a hatch boundary and an independent line");
+    }
+    else if (args[0] == "--verify-moved")
     {
         var movedLine = after.Entities.OfType<Line>().Single();
         var movedArc = after.Entities.OfType<Arc>().Single();
