@@ -443,6 +443,29 @@ int main(int argc,char **argv){
             assert(p->segs[0].radius==(j?7:25) && p->segs[0].center.x==(j?3:0));
         }
         dwg_free(&data);
+        if(mixed){
+            OCLineUpdate move={.handle=seed,.a={43,6,0},.b={51,11,0}};
+            OCCurveUpdate edits[]={{.handle=0x30,.center={3,0,0},.radius=7},
+                {.handle=0x32,.center={81,9,0},.radius=11},
+                {.handle=seed+1,.arc=1,.center={65,9,0},.radius=4,.start=0,.end=1.5}};
+            assert(oc_patch_geometry(argv[3],input,n,&move,1,NULL,0)==4);
+            assert(!oc_append_dwg(argv[3],input,n,&move,1,NULL,0,NULL,0,&seed,&output,&length));
+            free(output);
+            assert(oc_append_dwg(argv[3],input,n,&move,1,edits,3,NULL,0,&seed,&output,&length));
+            assert(!oc_append_dwg(argv[3],input,n,&move,1,edits,3,&a,1,&seed,&output,&length));
+            char *path=malloc(strlen(argv[3])+16);
+            assert(path);
+            sprintf(path,"%s.moved.dwg",argv[3]);
+            FILE *moved=fopen(path,"wbx");
+            assert(moved && fwrite(output,1,length,moved)==length && !fclose(moved));
+            free(output);
+            Dwg_Data check={0};
+            assert(!dwg_read_file(path,&check));
+            Dwg_Object *fill=dwg_resolve_handle(&check,0x31);
+            assert(fill && fill->tio.entity->tio.HATCH->paths[1].boundary_handles[0]->absolute_ref==0x30);
+            dwg_free(&check);
+            free(path);
+        }
         a.rows=0;
         a.pattern=NULL;
         assert(!oc_append_dwg(argv[3],input,n,NULL,0,NULL,0,&a,1,&seed,&output,&length));
@@ -454,7 +477,7 @@ int main(int argc,char **argv){
         assert(!oc_append_dwg(argv[3],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length));
         free(output);
         a.restyle=1;
-        curve.handle=0x32;
+        curve.handle=0x31;
         assert(oc_append_dwg(argv[3],input,n,NULL,0,&curve,1,&a,1,&seed,&output,&length));
         a.rows=2;
         assert(oc_append_dwg(argv[3],input,n,NULL,0,NULL,0,&a,1,&seed,&output,&length));

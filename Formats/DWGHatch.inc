@@ -30,72 +30,71 @@ static const OCAddition *linked_path(const Dwg_HATCH_Path *path,const OCAddition
     return a && a->kind==3?a:NULL;
 }
 
-static int check_hatch_links(Dwg_Data *d,const Record *records,const OCCurveUpdate *curves,
-                             size_t count,const OCAddition *targets,size_t num){
-    size_t required=count;
-    for(size_t i=0;i<num;i++)if(targets[i].kind==3)required++;
-    if(!required)return 1;
-    uint8_t *seen=calloc(count+num,1);
-    if(!seen)return 0;
-    size_t found=0;
+// Mark only proven bidirectional associations. Unmarked geometry must have
+// zero reactors when its entity record is rewritten, even in a mixed batch.
+static int check_hatch_links(Dwg_Data *d,Record *records,const OCCurveUpdate *curves,
+                             size_t count,const OCAddition *targets,size_t num,
+                             const OCLineUpdate *lines,size_t line_count){
     for(size_t i=0;i<d->num_objects;i++){
         const Dwg_Object *o=d->object+i;
         if(o->fixedtype!=DWG_TYPE_HATCH)continue;
         const Dwg_Entity_HATCH *h=o->tio.entity?o->tio.entity->tio.HATCH:NULL;
-        if(!h || !h->paths || h->num_paths>512)goto fail;
+        if(!h || !h->paths || h->num_paths>512)return 0;
         for(unsigned j=0;j<h->num_paths;j++){
             const Dwg_HATCH_Path *path=h->paths+j;
-            if(path->num_boundary_handles>1)goto fail;
+            if(!path->num_boundary_handles)continue;
+            if(path->num_boundary_handles!=1 || !path->boundary_handles ||
+               !path->boundary_handles[0] || !path->boundary_handles[0]->absolute_ref)return 0;
+            const uint64_t id=path->boundary_handles[0]->absolute_ref;
+            OCLineUpdate line={.handle=id};
+            if(line_count && bsearch(&line,lines,line_count,sizeof *lines,compare_update))return 0;
+            OCAddition source={.target=id};
+            const OCAddition *target=num?bsearch(&source,targets,num,sizeof *targets,compare_path):NULL;
+            if(target && target->kind!=3)return 0;
             const OCCurveUpdate *u=hatch_update(path,curves,count);
-            const OCAddition *edit=linked_path(path,targets,num);
+            const OCAddition *edit=target;
             if(!u && !edit)continue;
+            if(!num)return 0;
             OCAddition key={.target=o->handle.value};
             const OCAddition *fill=bsearch(&key,targets,num,sizeof *targets,compare_path);
-            if(!fill || fill->kind!=10 || !h->is_associative || !records[i].model)goto fail;
+            if(!fill || fill->kind!=10 || !h->is_associative || !records[i].model)return 0;
             if(edit){
-                size_t k=count+(edit-targets);
-                if(u || seen[k] || !edit->closed || !edit->vertices || !(path->flag&2) || !path->closed ||
-                   !path->polyline_paths || edit->a.z!=h->elevation)goto fail;
+                if(u || !edit->closed || !edit->vertices || !(path->flag&2) || !path->closed ||
+                   !path->polyline_paths || edit->a.z!=h->elevation)return 0;
                 Dwg_Object *obj=dwg_resolve_handle(d,edit->target);
-                if(!obj || obj->index>=d->num_objects || !records[obj->index].model ||
-                   obj->fixedtype!=DWG_TYPE_LWPOLYLINE || !obj->tio.entity)goto fail;
+                if(!obj || obj->index>=d->num_objects || !records[obj->index].model || records[obj->index].linked ||
+                   obj->fixedtype!=DWG_TYPE_LWPOLYLINE || !obj->tio.entity)return 0;
                 const Dwg_Object_Entity *e=obj->tio.entity;
                 const Dwg_Entity_LWPOLYLINE *v=e->tio.LWPOLYLINE;
                 if(e->num_reactors!=1 || !e->reactors || !e->reactors[0] ||
                    e->reactors[0]->absolute_ref!=o->handle.value || !v || !(v->flag&512) ||
                    !v->points || v->num_points!=path->num_segs_or_paths || v->elevation!=h->elevation ||
-                   v->num_points>20000 || (v->num_bulges && !v->bulges))goto fail;
+                   v->num_points>20000 || (v->num_bulges && !v->bulges))return 0;
                 for(unsigned l=0;l<v->num_points;l++){
                     const Dwg_HATCH_PolylinePath *p=path->polyline_paths+l;
                     if(p->point.x!=v->points[l].x || p->point.y!=v->points[l].y ||
-                       p->bulge!=(l<v->num_bulges?v->bulges[l]:0))goto fail;
+                       p->bulge!=(l<v->num_bulges?v->bulges[l]:0))return 0;
                 }
-                seen[k]=1;
-                found++;
+                records[obj->index].linked=1;
                 continue;
             }
-            if(seen[u-curves] || u->arc)goto fail;
+            if(u->arc)return 0;
             const Dwg_Object *circle=dwg_resolve_handle(d,u->handle);
-            if(!circle || circle->index>=d->num_objects || !records[circle->index].model ||
-               circle->fixedtype!=DWG_TYPE_CIRCLE || !circle->tio.entity)goto fail;
+            if(!circle || circle->index>=d->num_objects || !records[circle->index].model || records[circle->index].linked ||
+               circle->fixedtype!=DWG_TYPE_CIRCLE || !circle->tio.entity)return 0;
             const Dwg_Object_Entity *e=circle->tio.entity;
             if(e->num_reactors!=1 || !e->reactors || !e->reactors[0] ||
-               e->reactors[0]->absolute_ref!=o->handle.value || !e->tio.CIRCLE)goto fail;
+               e->reactors[0]->absolute_ref!=o->handle.value || !e->tio.CIRCLE)return 0;
             const Dwg_Entity_CIRCLE *c=e->tio.CIRCLE;
             const Dwg_HATCH_PathSeg *s=path->segs;
             if((path->flag&2) || path->num_segs_or_paths!=1 || !s || s->curve_type!=2 ||
                !s->is_ccw || s->start_angle!=0 || fabs(s->end_angle-2*acos(-1.))>1e-12 ||
                s->center.x!=c->center.x || s->center.y!=c->center.y ||
-               c->center.z!=h->elevation || c->radius!=s->radius)goto fail;
-            seen[u-curves]=1;
-            found++;
+               c->center.z!=h->elevation || c->radius!=s->radius)return 0;
+            records[circle->index].linked=1;
         }
     }
-    free(seen);
-    return found==required;
-fail:
-    free(seen);
-    return 0;
+    return 1;
 }
 
 static void hatch_bs(uint8_t *p,size_t *pos,unsigned n){

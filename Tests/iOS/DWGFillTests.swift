@@ -35,8 +35,48 @@ final class DWGFillTests: XCTestCase {
             XCTAssertTrue(checked.circles.values.contains { $0.center.x == 75 && $0.radius == 2 })
             XCTAssertTrue(checked.polylines.values.contains { $0.vertices == path.vertices })
             XCTAssertEqual(checked.splines.count,drawing.splines.count+1)
+            if !reshape {
+                let (copy,reopened) = try await Library.shared.importFile(file)
+                try await reviseIndependentGeometry(copy,reopened,file)
+                XCTAssertEqual(try Data(contentsOf:copy.url),result.bytes)
+            }
         }
         XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
+    private func reviseIndependentGeometry(_ item: Project,_ base: Drawing,_ file: URL) async throws {
+        let line = try XCTUnwrap(base.lines.first { $0.kind == "LINE" && $0.a.x == 40 })
+        let move = try Edit(id:line.id,command:"MOVE @3,4")
+        let arcID = try XCTUnwrap(base.arcs.first { $0.value.center.x == 60 }?.key)
+        var arc = try XCTUnwrap(CurveEdit(in:base,id:arcID))
+        arc.radius = 4
+        var circle = try XCTUnwrap(CurveEdit(in:base,id:0x32))
+        circle.center.x = 81
+        var outline = try XCTUnwrap(base.polylines.values.first { $0.vertices.first?.point.x == 90 })
+        outline.vertices[1].point.x = 102
+        var spline = try XCTUnwrap(base.splines.values.first)
+        spline.controls[1].y = 9
+        var hole = try XCTUnwrap(CurveEdit(in:base,id:0x30))
+        hole.radius = 7
+        let independent = [move,Edit(curve:arc),Edit(curve:circle),
+                           Edit(poly:PolyChange(remove:[outline.id],add:[outline])),
+                           Edit(spline:spline,replacingOriginal:true)]
+        for edits in [[move],independent,independent+[Edit(curve:hole)]] {
+            let scene = try base.replay(History(done:edits))
+            let output = try await Library.shared.export(item,scene:scene,target:"dwg")
+            try output.bytes.write(to:file)
+            let result = try Drawing.load(file)
+            let shifted = try XCTUnwrap(result.lines.first { $0.id == line.id })
+            XCTAssertEqual(shifted.a,SIMD3<Double>(43,6,0))
+            XCTAssertEqual(shifted.b,SIMD3<Double>(51,11,0))
+            XCTAssertEqual(result.circles,scene.circles)
+            XCTAssertEqual(result.arcs,scene.arcs)
+            XCTAssertEqual(result.polylines[outline.id]?.vertices,scene.polylines[outline.id]?.vertices)
+            XCTAssertEqual(result.splines,scene.splines)
+            XCTAssertEqual(result.hatches.first?.original?.links,[0x2f,0x30])
+            XCTAssertEqual(result.hatches.first?.original?.verifiedReactors,true)
+            XCTAssertEqual(result.hatches.first?.area,scene.hatches.first?.area)
+        }
     }
 
     func testAddThenReviseMixedBoundaries() async throws {

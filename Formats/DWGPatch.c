@@ -248,7 +248,9 @@ int oc_patch_geometry(const char *path,uint8_t *bytes,size_t size,const OCLineUp
     for(unsigned i=0;i<d->num_objects;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
-           o->fixedtype==DWG_TYPE_HATCH || (o->name && strstr(o->name,"ASSOC"))) goto finish;
+           (o->name && strstr(o->name,"ASSOC"))) goto finish;
+        // The repacker audits forward and reverse references before editing.
+        if(o->fixedtype==DWG_TYPE_HATCH){ result=4; goto finish; }
     }
     result=4;
     size_t found=0,visited=0;
@@ -297,7 +299,7 @@ static size_t modular(uint8_t *p,uint64_t v,int signed_offset){
 typedef struct {
     const Dwg_Object *object;
     size_t offset;
-    int model,erase,repair;
+    int model,erase,repair,linked;
     unsigned previous,next,fill_index;
     uint64_t handle;
 } Record;
@@ -1001,15 +1003,16 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     if(new_fills && (new_fills!=num || count || curve_count || clone || erase))return 1;
     // Additions with no source handle cannot change any existing HATCH
     // boundary. Keep them out of the sorted list of linked replacements.
-    int independent=num>path_count && !count && !clone && !erase;
+    int independent=!clone && !erase && !property_count && !new_layers;
     for(size_t i=path_count;independent && i<num;i++)
         if(added[i].parent || (added[i].kind>3 && added[i].kind!=11))independent=0;
+    for(size_t i=0;independent && i<path_count;i++)
+        if(added[i].kind!=3 && added[i].kind!=10 && added[i].kind!=11)independent=0;
     if(hatches){
-        if(count || clone || erase || (num>path_count && !independent))return 1;
-        for(size_t i=0;i<path_count;i++)if(added[i].kind!=10 && added[i].kind!=3)return 1;
+        if(!independent)return 1;
         hatch_total+=25*vertex_total;
     }
-    int fresh_only=independent && !path_count && !curve_count;
+    int has_fill=0;
     if(vertex_total>2000000) return 1;
     if(path_count) added+=path_count;
     num-=path_count;
@@ -1053,7 +1056,8 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
-           (o->fixedtype==DWG_TYPE_HATCH && !hatches && !new_fills && !fresh_only) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
+           (o->fixedtype==DWG_TYPE_HATCH && !new_fills && !independent) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
+        if(o->fixedtype==DWG_TYPE_HATCH)has_fill=1;
         if(o->address<2 || o->size>=32768 || o->address>=map) goto done;
         if((num || property_count || new_layers) && o->fixedtype==DWG_TYPE_LAYER){
             if(!o->tio.object || !o->tio.object->tio.LAYER)goto done;
@@ -1083,7 +1087,8 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         last=o;
     }
     if(new_fills && !plan_fills(d,records,added,num,&hatch_total))goto done;
-    if(hatches && !check_hatch_links(d,records,curves,curve_count,paths,path_count))goto done;
+    if(has_fill && (count || curve_count || path_count) &&
+       !check_hatch_links(d,records,curves,curve_count,paths,path_count,updates,count))goto done;
     if(erase && !plan_erase(erase,d,model,records)) goto done;
     qsort(records,total,sizeof *records,compare_record);
     if(write_map(index,records,total)!=sz[2] || memcmp(bytes+map,index,sz[2])) goto done;
@@ -1230,13 +1235,13 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
                 if(records[i].model || !patch_member(candidate+pos,record_size,d,&local,shape,&growth)) goto done;
             } else if(shape->kind==4){
                 if(!replace_insert(candidate+pos,bytes+cursor+2,&local,shape,records[i].model)) goto done;
-            } else if(!records[i].model || !replace_path(candidate+pos,bytes+cursor+2,&local,shape,hatches!=0)) goto done;
+            } else if(!records[i].model || !replace_path(candidate+pos,bytes+cursor+2,&local,shape,records[i].linked)) goto done;
             paths_found++;
         } else if(curve || line){
             if(!records[i].model || (curve && line) || ++found>count+curve_count) goto done;
             local.address=2;
             if(curve){
-                if(!patch_curve(candidate+pos,record_size,&local,curve,&growth,hatches!=0)) goto done;
+                if(!patch_curve(candidate+pos,record_size,&local,curve,&growth,records[i].linked)) goto done;
             } else if(o->fixedtype!=DWG_TYPE_LINE || !patch(candidate+pos,record_size,&local,line,&growth)) goto done;
         }
         if(num && o==model && !replace_last(candidate+pos+2,model,seed+(unsigned)num-1,&growth)) goto done;
@@ -1247,7 +1252,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
         cursor+=record_size;
         pos+=local.size+4+growth;
     }
-    if(ref_index!=ref_count || found!=count+curve_count || cursor!=map-2 || paths_found!=path_count || styled!=property_count || (!property_count && !erase && !clone && !path_count && pos<=cursor)) goto done;
+    if(ref_index!=ref_count || found!=count+curve_count || cursor!=map-2 || paths_found!=path_count || styled!=property_count || (!property_count && !erase && !clone && !path_count && !has_fill && pos<=cursor)) goto done;
     if(erase){
         size_t kept=0;
         for(size_t i=0;i<total;i++) if(!records[i].erase) records[kept++]=records[i];

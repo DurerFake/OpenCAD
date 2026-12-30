@@ -20,7 +20,7 @@ final class DWGHatchBatch {
     }
 
     func prepare(_ drawing: Drawing,curves: [UInt64:CurveEdit],shapes: [UInt64:Polyline]) throws {
-        let invalid = CADFailure(reason:"无法确认原有 DWG 填充的样式与关联边界。请使用原色、ACI 索引色或随图层，避免渐变或同时修改无关对象。")
+        let invalid = CADFailure(reason:"无法确认原有 DWG 填充的样式与关联边界。请使用原色、ACI 索引色或随图层，避免渐变或重复引用同一边界。")
         let edited = Set(curves.keys).union(shapes.keys)
         guard !drawing.hatchSpecs.isEmpty || !edited.isEmpty else { return }
         var pending = Set(drawing.hatchSpecs.keys)
@@ -62,7 +62,6 @@ final class DWGHatchBatch {
             }
             entries.append(entry)
         }
-        guard entries.isEmpty || linked == edited else { throw invalid }
         fresh = pending.sorted()
     }
 
