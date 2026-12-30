@@ -442,9 +442,8 @@ extension Library {
             try fills.prepare(scene,curves:curves,shapes:shapes)
             defer { withExtendedLifetime(fills) {} }
             if !fills.entries.isEmpty {
-                guard converted.isEmpty, attributes.isEmpty, texts.isEmpty,
-                      !blockChanges else {
-                    throw CADFailure(reason:"修改 DWG 填充时暂不能同时将整圆修剪成弧、编辑文字或图块。已保留本地修改。")
+                guard converted.isEmpty, !blockChanges else {
+                    throw CADFailure(reason:"修改 DWG 填充时暂不能同时将整圆修剪成弧或修改图块几何。已保留本地修改。")
                 }
             }
             var splineBuffers = [SplineBuffer]()

@@ -396,7 +396,14 @@ static int prepare_append(uint8_t *out,size_t n,const uint8_t *aux,Dwg_Data *d,
     size_t match=0;
     for(size_t i=160;i+16<=(n-18)*8;i++){
         size_t at=i;
-        if(!match_handle(out,&at,(n-18)*8,0,*seed)) continue;
+        // R2000 stores the active layer, text style and linetype directly
+        // after HANDSEED. The raw seed alone can also occur in a bit-double.
+        const Dwg_Header_Variables *vars=&d->header_vars;
+        size_t end=(n-18)*8;
+        if(!match_handle(out,&at,end,0,*seed) || !vars->CLAYER || !vars->TEXTSTYLE || !vars->CELTYPE ||
+           !match_handle(out,&at,end,5,vars->CLAYER->absolute_ref) ||
+           !match_handle(out,&at,end,5,vars->TEXTSTYLE->absolute_ref) ||
+           !match_handle(out,&at,end,5,vars->CELTYPE->absolute_ref))continue;
         if(match) return 0;
         match=i;
     }
@@ -1009,9 +1016,13 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
                 if(!hatch_budget(added+i,&hatch_total))return 1;
                 hatches++;
             }
-            if(added[i].kind==9){
-                if(!added[i].value || strlen(added[i].value)>16384)return 1;
-                text_total+=strlen(added[i].value);
+            // Reserve the full encoded payload as TEXT and ATTRIB may grow
+            // beyond the 128-byte per-record allowance, even in mixed edits.
+            if(added[i].kind==6 || added[i].kind==8 || added[i].kind==9){
+                if(!added[i].value)return 1;
+                size_t length=strlen(added[i].value);
+                if(!length || length>(added[i].kind==9?16384u:255u))return 1;
+                text_total+=length;
                 if(text_total>16000000)return 1;
             }
             path_count++;
@@ -1034,7 +1045,8 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=path_count;independent && i<num;i++)
         if(added[i].kind>3 && added[i].kind!=11)independent=0;
     for(size_t i=0;independent && i<path_count;i++)
-        if(added[i].kind!=3 && added[i].kind!=10 && added[i].kind!=11)independent=0;
+        if(added[i].kind!=3 && added[i].kind!=6 && added[i].kind!=8 &&
+           added[i].kind!=9 && added[i].kind!=10 && added[i].kind!=11)independent=0;
     if(hatches){
         if(!independent)return 1;
         hatch_total+=25*vertex_total;

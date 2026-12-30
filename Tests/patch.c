@@ -35,6 +35,47 @@ int main(int argc,char **argv){
         free(items); free(input); free(output);
         return 0;
     }
+    if(argc==4 && !strcmp(argv[1],"--fill-labels")){
+        size_t n,size=0,length=0;
+        uint8_t *input=load(argv[2],&n),*mid=NULL,*out=NULL;
+        OCAddition circle={.layer="0",.kind=1,.a={230,25,0},.radius=6};
+        unsigned seed=0;
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&circle,1,&seed,&mid,&size));
+        free(input);
+        char temp[1024];
+        assert(strlen(argv[3])<1000);
+        snprintf(temp,sizeof temp,"%s.circle.dwg",argv[3]);
+        FILE *f=fopen(temp,"wbx");
+        assert(f && fwrite(mid,1,size,f)==size && !fclose(f));
+        uint64_t boundary=seed;
+        OCAddition fill={.kind=12,.layer="0",.hatch_color=5,.loop_count=1,.loops=&boundary};
+        assert(!oc_append_dwg(temp,mid,size,NULL,0,NULL,0,&fill,1,&seed,&out,&length));
+        free(mid);
+        snprintf(temp,sizeof temp,"%s.base.dwg",argv[3]);
+        f=fopen(temp,"wbx");
+        assert(f && fwrite(out,1,length,f)==length && !fclose(f));
+        OCAddition edits[]={{.kind=6,.target=0x40,.parent=0x3e,.value="PUMP-A-1001"},
+                            {.kind=6,.target=0x48,.parent=0x46,.value="B2"},
+                            {.kind=10,.target=seed,.hatch_color=3}};
+        OCCurveUpdate hole={.handle=boundary,.center={232,25,0},.radius=8};
+        unsigned first=0;
+        edits[1].parent=0x42;
+        assert(oc_append_dwg(temp,out,length,NULL,0,&hole,1,edits,3,&first,&mid,&size) && !mid);
+        edits[1].parent=0x46;
+        assert(!oc_append_dwg(temp,out,length,NULL,0,&hole,1,edits,3,&first,&mid,&size));
+        free(out);
+        f=fopen(argv[3],"wbx");
+        assert(f && fwrite(mid,1,size,f)==size && !fclose(f));
+        free(mid);
+        Dwg_Data data={0};
+        assert(!dwg_read_file(argv[3],&data));
+        Dwg_Object *owner=dwg_resolve_handle(&data,seed);
+        assert(owner && owner->tio.entity->color.index==3);
+        assert(owner->tio.entity->tio.HATCH->paths[0].boundary_handles[0]->absolute_ref==boundary);
+        assert(dwg_resolve_handle(&data,boundary)->tio.entity->reactors[0]->absolute_ref==seed);
+        dwg_free(&data);
+        return 0;
+    }
     if(argc==4 && !strcmp(argv[1],"--block-colors")){
         size_t n,length=0;
         uint8_t *input=load(argv[2],&n),*output=NULL;
@@ -634,6 +675,14 @@ int main(int argc,char **argv){
         edit.target=0x45;
         edit.value="Invalid\nLabel";
         assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length));
+        char longText[257];
+        memset(longText,'W',256);
+        longText[256]=0;
+        edit.value=longText;
+        assert(oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length) && !output);
+        longText[255]=0;
+        assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length));
+        free(output);
         edit.value="Label-2026";
         assert(!oc_append_dwg(argv[2],input,n,NULL,0,NULL,0,&edit,1,&seed,&output,&length));
         FILE *f=fopen(argv[3],"wbx");

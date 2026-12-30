@@ -115,6 +115,12 @@ Confirm-OpenCADStep
 Confirm-OpenCADStep
 & .build/read.exe $privateLine
 Confirm-OpenCADStep
+$fillLabels = Join-Path .build ("labels-" + [Guid]::NewGuid().ToString() + ".dwg")
+& .build/patch.exe --fill-labels Fixtures/Attributes.dwg $fillLabels
+Confirm-OpenCADStep
+if ((Get-FileHash "$fillLabels.base.dwg").Hash -ne (Get-FileHash Fixtures/AttributeFill.dwg).Hash) {
+    throw "Synthetic attribute and fill input changed"
+}
 $attributes = Join-Path .build ("attribute-" + [Guid]::NewGuid().ToString() + ".dwg")
 & .build/patch.exe --attributes Fixtures/Attributes.dwg $attributes
 Confirm-OpenCADStep
@@ -194,6 +200,8 @@ if ($Compare) {
     & dotnet $extra[1] --verify-unicode Fixtures/AttributesGB.dwg $unicodeGB
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-unicode Fixtures/Attributes.dwg $unicodeEsc
+    Confirm-OpenCADStep
+    & dotnet $extra[1] --verify-fill-labels Fixtures/AttributeFill.dwg $fillLabels
     Confirm-OpenCADStep
     & dotnet $extra[1] --verify-attributes Fixtures/Attributes.dwg $attributes
     Confirm-OpenCADStep

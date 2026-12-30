@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verify-unicode"))
+if (args.Length == 3 && (args[0] == "--verify-fill-labels" || args[0] == "--verify-attributes" || args[0] == "--verify-unicode"))
 {
     var before = DwgReader.Read(args[1]);
     var after = DwgReader.Read(args[2]);
@@ -17,6 +17,18 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
         if (page != File.ReadAllBytes(args[2])[19]) throw new InvalidDataException("Code page changed");
         expected[0x40] = page == 39 ? "泵组-A1" : @"\U+6CF5\U+7EC4-A1";
         expected[0x48] = page == 39 ? "阀-2" : @"\U+9600-2";
+    }
+    if (args[0] == "--verify-fill-labels")
+    {
+        var hatch = after.Entities.OfType<Hatch>().Single();
+        var source = after.Entities.OfType<Circle>().Single();
+        var arc = (Hatch.BoundaryPath.Arc)hatch.Paths.Single().Edges.Single();
+        if (!before.Entities.Select(e => e.Handle).SequenceEqual(after.Entities.Select(e => e.Handle)) ||
+            !hatch.IsAssociative || hatch.Color.Index != 3 || source.Reactors.Single().Handle != hatch.Handle ||
+            source.Center.X != 232 || source.Center.Y != 25 || source.Radius != 8 ||
+            arc.Center.X != 232 || arc.Center.Y != 25 || arc.Radius != 8)
+            throw new InvalidDataException("Attribute edits lost linked hatch data");
+        Console.WriteLine("ACadSharp verified attributes, linked circle, fill and entity order");
     }
     var seen = 0;
     foreach (var insert in after.Entities.OfType<Insert>().Concat(after.Entities.OfType<Insert>()
