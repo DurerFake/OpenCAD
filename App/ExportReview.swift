@@ -6,6 +6,7 @@ struct ExportReview: View {
     let item: Project
     let drawing: Drawing
     let markCount: Int
+    let metrics: ViewerMetrics
     @State private var original = false
     @State private var snapshot = false
     @State private var snapshotArrays = false
@@ -36,15 +37,20 @@ struct ExportReview: View {
         guard !busy else { return }
         reset()
         busy = true
+        let begin = ViewerMetrics.now, source = useOriginal
         Task { @MainActor in
             defer { busy = false }
             do {
-                if useOriginal { copy = try await Library.shared.originalCopy(item) }
+                if source { copy = try await Library.shared.originalCopy(item) }
                 else {
                     copy = try await Library.shared.export(item,scene:drawing,target:ext,
                                                            snapshotDimensions:snapshot,snapshotArrays:snapshotArrays)
                 }
-            } catch { problem = error.localizedDescription }
+                metrics.exported(from:begin,original:source,success:true)
+            } catch {
+                metrics.exported(from:begin,original:source,success:false)
+                problem = error.localizedDescription
+            }
         }
     }
 

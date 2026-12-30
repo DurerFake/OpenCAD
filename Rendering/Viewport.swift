@@ -28,6 +28,7 @@ struct Viewport: UIViewRepresentable {
     let drawing: Drawing
     let hidden: Set<String>
     let camera: Camera
+    var metrics: ViewerMetrics? = nil
 
     func makeCoordinator() -> Renderer { Renderer() }
     func makeUIView(context: Context) -> MTKView {
@@ -42,6 +43,7 @@ struct Viewport: UIViewRepresentable {
     }
     func updateUIView(_ view: MTKView, context: Context) {
         let r = context.coordinator
+        r.metrics = metrics
         let modeChanged = r.camera.wireframe != camera.wireframe
         r.camera = camera
         if r.source !== drawing || r.hidden != hidden || modeChanged {
@@ -114,6 +116,7 @@ struct Viewport: UIViewRepresentable {
     }
 
     final class Renderer: NSObject, MTKViewDelegate {
+        var metrics: ViewerMetrics?
         var source: Drawing?
         var hidden = Set<String>()
         var camera = Camera()
@@ -141,6 +144,7 @@ struct Viewport: UIViewRepresentable {
         }
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.setNeedsDisplay() }
         func draw(in view: MTKView) {
+            let begin = ViewerMetrics.now
             guard let pipeline, let frame = view.currentDrawable,
                   let pass = view.currentRenderPassDescriptor, let cmd = queue?.makeCommandBuffer(),
                   let encoder = cmd.makeRenderCommandEncoder(descriptor:pass) else { return }
@@ -166,6 +170,11 @@ struct Viewport: UIViewRepresentable {
             }
             encoder.endEncoding()
             cmd.present(frame)
+            if let metrics {
+                cmd.addCompletedHandler { buffer in
+                    metrics.frame(from:begin,to:ViewerMetrics.now,success:buffer.status == .completed)
+                }
+            }
             cmd.commit()
         }
     }

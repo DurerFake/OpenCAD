@@ -17,6 +17,7 @@ struct Home: View {
         let id = UUID()
         let item: Project
         let drawing: Drawing
+        let metrics: ViewerMetrics
     }
     var body: some View {
         NavigationStack {
@@ -100,7 +101,7 @@ struct Home: View {
                 do { load(url:try result.get()) } catch { errorText = error.localizedDescription }
             }
             .fullScreenCover(item:$opened) { state in
-                Viewer(item:state.item,drawing:state.drawing)
+                Viewer(item:state.item,drawing:state.drawing,metrics:state.metrics)
             }
             .alert("无法打开图纸",isPresented:Binding(get:{errorText != nil},set:{if !$0 {errorText=nil}})) {
                 Button("好",role:.cancel) {}
@@ -122,16 +123,19 @@ struct Home: View {
     func load(item: Project? = nil, url: URL? = nil) {
         guard !busy else { return }
         busy = true
+        let metrics = ViewerMetrics(imported:item == nil)
         Task { @MainActor in
             defer { busy = false }
             do {
                 if let item {
                     let drawing = try await Library.shared.open(item)
-                    opened = Opened(item:item,drawing:drawing)
+                    metrics.ready()
+                    opened = Opened(item:item,drawing:drawing,metrics:metrics)
                 } else if let url {
                     let (project,drawing) = try await Library.shared.importFile(url)
                     projects.insert(project,at:0)
-                    opened = Opened(item:project,drawing:drawing)
+                    metrics.ready()
+                    opened = Opened(item:project,drawing:drawing,metrics:metrics)
                 }
             } catch { errorText = error.localizedDescription }
         }
@@ -197,7 +201,9 @@ struct Viewer: View {
     @State private var hidden = Set<String>()
     @State private var paper: PaperLayout?
     @State private var layersReady = false
-    init(item: Project,drawing: Drawing) {
+    let metrics: ViewerMetrics
+    init(item: Project,drawing: Drawing,metrics: ViewerMetrics) {
+        self.metrics = metrics
         self.item = item
         _drawing = State(initialValue:drawing)
         _hidden = State(initialValue:drawing.originalHidden)
@@ -402,7 +408,7 @@ struct Viewer: View {
 
     private var drawingCanvas: some View {
         GeometryReader { proxy in
-          Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale))
+          Viewport(drawing:drawing,hidden:hidden,camera:adjusted(drag,scale),metrics:metrics)
             .accessibilityElement(children:.ignore)
             .accessibilityLabel("图纸画布")
             .accessibilityIdentifier("viewer.canvas")
@@ -568,7 +574,7 @@ struct Viewer: View {
             }
         }
         .sheet(isPresented:$reviewingExport) {
-            ExportReview(item:item,drawing:drawing,markCount:marks.count)
+            ExportReview(item:item,drawing:drawing,markCount:marks.count,metrics:metrics)
         }
         .sheet(item:$curveSource,onDismiss:{ pick(nil) }) { source in
             CurvePanel(source:source) { change in
@@ -702,6 +708,10 @@ struct Viewer: View {
         .sheet(isPresented:$panel) {
             NavigationStack {
                 List {
+                    if query.isEmpty {
+                        NavigationLink("本机性能") { PerformanceReport(metrics:metrics) }
+                            .accessibilityIdentifier("report.performance")
+                    }
                     Section("模型空间 · 图纸预览") {
                         Text("未匹配 SHX 的文字使用系统字体近似显示。线宽、颜色、布局、部分图块属性及细分曲面未完整还原。")
                         Text("原图尺寸按保存的标注图形显示，不随本地改动重算。新增尺寸会随源直线、圆或圆弧更新。")

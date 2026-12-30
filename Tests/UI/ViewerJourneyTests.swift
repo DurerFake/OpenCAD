@@ -81,6 +81,12 @@ final class ViewerJourneyTests: XCTestCase {
         _ = element(app,"export.ready")
         XCTAssertTrue(element(app,"export.save").isEnabled)
         tap(app,"export.close")
+        tap(app,"viewer.report")
+        tap(app,"report.performance")
+        let stats = element(app,"performance.values")
+        wait(stats,"label CONTAINS '模拟器' AND label CONTAINS '原样成功'")
+        app.navigationBars.buttons.element(boundBy:0).tap()
+        tap(app,"report.done")
         tap(app,"viewer.close")
         _ = element(app,"project.Studio.dwg")
     }
