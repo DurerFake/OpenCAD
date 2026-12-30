@@ -35,7 +35,7 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
-if (args.Length == 3 && (args[0] == "--verify-copies" || args[0] == "--verify-moved" || args[0] == "--verify-mixed" || args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
+if (args.Length == 3 && (args[0] == "--verify-cut-fill" || args[0] == "--verify-copies" || args[0] == "--verify-moved" || args[0] == "--verify-mixed" || args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
 {
     var before = DwgReader.Read(args[1]);
     var after = DwgReader.Read(args[2]);
@@ -46,7 +46,14 @@ if (args.Length == 3 && (args[0] == "--verify-copies" || args[0] == "--verify-mo
         throw new InvalidDataException("Expected BYLAYER source fill");
     var originals = before.Entities.Select(e => e.Handle).ToArray();
     var extra = after.Entities.Skip(originals.Length).ToArray();
-    if (args[0] == "--verify-copies")
+    if (args[0] == "--verify-cut-fill")
+    {
+        if (originals.Length != 8 || !after.Entities.Select(e => e.Handle).SequenceEqual(new ulong[] { 0x2f, 0x30, 0x31 }))
+            throw new InvalidDataException("Unexpected survivors after removing independent objects");
+        originals = originals.Take(3).ToArray();
+        Console.WriteLine("ACadSharp verified five removals and surviving HATCH at model tail");
+    }
+    else if (args[0] == "--verify-copies")
     {
         if (extra.Length != 2 || extra[0] is not Line copy || extra[1] is not Circle circleCopy ||
             copy.StartPoint.X != 140 || copy.StartPoint.Y != 2 || copy.EndPoint.X != 148 || copy.EndPoint.Y != 7 ||

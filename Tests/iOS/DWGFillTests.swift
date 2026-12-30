@@ -2,6 +2,54 @@ import XCTest
 @testable import OpenCAD
 
 final class DWGFillTests: XCTestCase {
+    func testEraseBetweenHatchAndLinkedCircleOrAtTail() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
+        let (item,drawing) = try await Library.shared.importFile(url)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:file) }
+        XCTAssertThrowsError(try drawing.replay(History(done:[Edit(removing:[0x30,0x32])])))
+        var hole = try XCTUnwrap(CurveEdit(in:drawing,id:0x30))
+        hole.radius = 7
+        let trim = History(done:[Edit(curve:hole),Edit(removing:[0x32,0x33,0x34])])
+        _ = try await Library.shared.save(trim,item:item,source:drawing)
+        let saved = try await Library.shared.open(item)
+        let shortened = try await Library.shared.export(item,scene:saved,target:"dwg")
+        try shortened.bytes.write(to:file)
+        let (tail,result) = try await Library.shared.importFile(file)
+        XCTAssertEqual(Set(result.circles.keys),[0x2f,0x30])
+        XCTAssertTrue(result.polylines.isEmpty)
+        XCTAssertEqual(result.hatches.first?.original?.links,[0x2f,0x30])
+        XCTAssertEqual(result.hatches.first?.original?.verifiedReactors,true)
+        XCTAssertEqual(result.circles[0x30]?.radius,7)
+        let line = Edit(create:try Primitive("LINE 40,0 50,0",layer:"0"))
+        let extended = try result.replay(History(done:[line]))
+        let appended = try await Library.shared.export(tail,scene:extended,target:"dwg")
+        try appended.bytes.write(to:file)
+        let read = try Drawing.load(file)
+        XCTAssertEqual(read.hatches.first?.original?.links,[0x2f,0x30])
+        XCTAssertTrue(read.lines.contains { $0.kind == "LINE" && $0.a.x == 40 && $0.b.x == 50 && $0.id > 0x34 })
+
+        var solid = HatchSpec(style:.solid)
+        solid.selectColor(30,layerRGB:0)
+        let newFill = Edit(hatch:HatchChange(boundary:0x33,spec:solid))
+        let two = try drawing.replay(History(done:[newFill]))
+        let both = try await Library.shared.export(item,scene:two,target:"dwg")
+        try both.bytes.write(to:file)
+        let (adjacent,base) = try await Library.shared.importFile(file)
+        XCTAssertThrowsError(try base.replay(History(done:[Edit(removing:[0x32,0x33])])))
+        let gap = try base.replay(History(done:[Edit(removing:[0x32])]))
+        let output = try await Library.shared.export(adjacent,scene:gap,target:"dwg")
+        try output.bytes.write(to:file)
+        let reopened = try Drawing.load(file)
+        XCTAssertNil(reopened.circles[0x32])
+        XCTAssertEqual(reopened.hatches.count,2)
+        XCTAssertTrue(reopened.hatches.allSatisfy { $0.original?.verifiedReactors == true })
+        XCTAssertEqual(reopened.hatches.last?.original?.links,[0x33])
+        XCTAssertEqual(reopened.polylines[0x34]?.vertices,drawing.polylines[0x34]?.vertices)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+        XCTAssertEqual(try Data(contentsOf:adjacent.url),both.bytes)
+    }
+
     func testCopyBoundaryWithoutDuplicatingAssociation() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
         let (item,base) = try await Library.shared.importFile(url)

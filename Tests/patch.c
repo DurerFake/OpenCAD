@@ -449,6 +449,48 @@ int main(int argc,char **argv){
         }
         dwg_free(&data);
         if(mixed){
+            OCRemoval denied[]={{0x30,1},{0x32,1}};
+            assert(oc_erase_dwg(argv[3],input,n,denied,2,&output,&length) && !output && !length);
+            OCRemoval erase[]={{0x32,1},{0x33,1},{0x34,3},{seed,0},{seed+1,2}};
+            assert(!oc_erase_dwg(argv[3],input,n,erase,5,&output,&length));
+            char *shorter=malloc(strlen(argv[3])+16);
+            assert(shorter);
+            sprintf(shorter,"%s.cut.dwg",argv[3]);
+            FILE *fcut=fopen(shorter,"wbx");
+            assert(fcut && fwrite(output,1,length,fcut)==length && !fclose(fcut));
+            free(output);
+            Dwg_Data cut={0};
+            assert(!dwg_read_file(shorter,&cut));
+            Dwg_Object *kept=dwg_resolve_handle(&cut,0x31);
+            assert(kept && kept->tio.entity->tio.HATCH->paths[1].boundary_handles[0]->absolute_ref==0x30);
+            assert(!kept->tio.entity->next_entity->absolute_ref);
+            assert(dwg_resolve_handle(&cut,0x30)->tio.entity->reactors[0]->absolute_ref==0x31);
+            assert(dwg_model_space_object(&cut)->tio.object->tio.BLOCK_HEADER->last_entity->absolute_ref==0x31);
+            dwg_free(&cut);
+            uint64_t boundary=0x33;
+            OCAddition addedFill={.kind=12,.layer="0",.hatch_color=30,.loop_count=1,.loops=&boundary};
+            unsigned newId=0;
+            assert(!oc_append_dwg(argv[3],input,n,NULL,0,NULL,0,&addedFill,1,&newId,&output,&length));
+            sprintf(shorter,"%s.adj.dwg",argv[3]);
+            fcut=fopen(shorter,"wbx");
+            assert(fcut && fwrite(output,1,length,fcut)==length && !fclose(fcut));
+            uint8_t *result=NULL;
+            size_t resultSize=0;
+            assert(oc_erase_dwg(shorter,output,length,erase,2,&result,&resultSize) && !result);
+            assert(!oc_erase_dwg(shorter,output,length,erase,1,&result,&resultSize));
+            free(output);
+            sprintf(shorter,"%s.gap.dwg",argv[3]);
+            fcut=fopen(shorter,"wbx");
+            assert(fcut && fwrite(result,1,resultSize,fcut)==resultSize && !fclose(fcut));
+            free(result);
+            Dwg_Data gap={0};
+            assert(!dwg_read_file(shorter,&gap));
+            Dwg_Object *neighbor=dwg_resolve_handle(&gap,0x33);
+            assert(neighbor && neighbor->tio.entity->prev_entity->absolute_ref==0x31);
+            assert(neighbor->tio.entity->num_reactors==1 && neighbor->tio.entity->reactors[0]->absolute_ref==newId);
+            assert(dwg_resolve_handle(&gap,newId)->tio.entity->tio.HATCH->paths[0].boundary_handles[0]->absolute_ref==0x33);
+            dwg_free(&gap);
+            free(shorter);
             OCAddition copies[]={
                 {.layer="0",.parent=seed,.a={140,2,0},.b={148,7,0}},
                 {.layer="0",.parent=0x30,.kind=1,.a={103,0,0},.radius=7}};

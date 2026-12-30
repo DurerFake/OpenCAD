@@ -443,8 +443,8 @@ extension Library {
             defer { withExtendedLifetime(fills) {} }
             if !fills.entries.isEmpty {
                 guard converted.isEmpty, attributes.isEmpty, texts.isEmpty,
-                      !blockChanges, removals.isEmpty else {
-                    throw CADFailure(reason:"修改 DWG 填充时暂不能同时删除对象、将整圆修剪成弧、编辑文字或图块。已保留本地修改。")
+                      !blockChanges else {
+                    throw CADFailure(reason:"修改 DWG 填充时暂不能同时将整圆修剪成弧、编辑文字或图块。已保留本地修改。")
                 }
             }
             var splineBuffers = [SplineBuffer]()
