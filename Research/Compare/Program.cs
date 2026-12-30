@@ -35,7 +35,7 @@ if (args.Length == 3 && (args[0] == "--verify-attributes" || args[0] == "--verif
     Console.WriteLine("ACadSharp verified six attributes including hidden fields");
     return;
 }
-if (args.Length == 3 && (args[0] == "--verify-cut-fill" || args[0] == "--verify-copies" || args[0] == "--verify-moved" || args[0] == "--verify-mixed" || args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
+if (args.Length == 3 && (args[0] == "--verify-fill-layers" || args[0] == "--verify-cut-fill" || args[0] == "--verify-copies" || args[0] == "--verify-moved" || args[0] == "--verify-mixed" || args[0] == "--verify-hatch" || args[0] == "--verify-fixed"))
 {
     var before = DwgReader.Read(args[1]);
     var after = DwgReader.Read(args[2]);
@@ -46,7 +46,21 @@ if (args.Length == 3 && (args[0] == "--verify-cut-fill" || args[0] == "--verify-
         throw new InvalidDataException("Expected BYLAYER source fill");
     var originals = before.Entities.Select(e => e.Handle).ToArray();
     var extra = after.Entities.Skip(originals.Length).ToArray();
-    if (args[0] == "--verify-cut-fill")
+    if (args[0] == "--verify-fill-layers")
+    {
+        var table = after.Layers.ToDictionary(e => e.Name);
+        var outline = table["Outline"];
+        var hole = after.Entities.Single(e => e.Handle == 0x30);
+        var path = after.Entities.Single(e => e.Handle == 0x34);
+        if (table.Count != before.Layers.Count() + 1 || table["0"].Color.Index != 2 ||
+            outline.Color.Index != 3 || ((int)outline.Flags & 4) == 0 ||
+            hole.Layer.Handle != outline.Handle || hole.Color.Index != 5 ||
+            path.Layer.Handle != outline.Handle || path.Color.Index != 1 || extra.Length != 0 ||
+            fill.Layer.Name != "0" || hole.Reactors.Single().Handle != fill.Handle)
+            throw new InvalidDataException("Layer edits changed hatch ownership or object properties");
+        Console.WriteLine("ACadSharp verified layer creation, locking and boundary colors with HATCH links");
+    }
+    else if (args[0] == "--verify-cut-fill")
     {
         if (originals.Length != 8 || !after.Entities.Select(e => e.Handle).SequenceEqual(new ulong[] { 0x2f, 0x30, 0x31 }))
             throw new InvalidDataException("Unexpected survivors after removing independent objects");

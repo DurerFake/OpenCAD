@@ -202,6 +202,20 @@ final class DWGFillTests: XCTestCase {
         var inner = try XCTUnwrap(CurveEdit(in:read,id:links[1]))
         inner.center.x = 231
         inner.radius = 7
+        let painted = try read.replay(History(done:[
+            Edit(properties:PropertyChange(object:links[0],layer:"Grid",rgb:0xff0000,aci:1)),
+            Edit(properties:PropertyChange(object:links[1],layer:"Grid",rgb:0x0000ff,aci:5)),
+            Edit(properties:PropertyChange(layer:"Symbols",rgb:0xffff00,locked:true,aci:2))
+        ]))
+        let styled = try await Library.shared.export(second,scene:painted,target:"dwg")
+        try styled.bytes.write(to:file)
+        let restored = try Drawing.load(file)
+        XCTAssertEqual(restored.polylines[links[0]]?.layer,"Grid")
+        XCTAssertEqual(restored.polylines[links[0]]?.rgb,0xff0000)
+        XCTAssertEqual(restored.polylines[links[0]]?.vertices,read.polylines[links[0]]?.vertices)
+        XCTAssertEqual(restored.hatches.first { $0.original?.links == links }?.layer,"Walls")
+        XCTAssertEqual(restored.hatches.first { $0.followsLayer }?.firstRGB,0xffff00)
+        XCTAssertTrue(restored.hatches.allSatisfy { $0.original?.verifiedReactors == true })
         let array = try LinePattern(linked:false,count:2,rows:1,dx:100).prepared(previous:nil)
         let duplicated = try read.replay(History(done:[Edit(source:outline.id,pattern:array)]))
         let duplicateFile = try await Library.shared.export(second,scene:duplicated,target:"dwg")

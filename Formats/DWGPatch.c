@@ -1083,7 +1083,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
     for(size_t i=0;i<total;i++){
         const Dwg_Object *o=&d->object[i];
         if((o->fixedtype>=DWG_TYPE_DIMENSION_ORDINATE && o->fixedtype<=DWG_TYPE_DIMENSION_DIAMETER) ||
-           (o->fixedtype==DWG_TYPE_HATCH && !new_fills && !erase && !independent) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
+           (o->fixedtype==DWG_TYPE_HATCH && !new_fills && !erase && !property_count && !new_layers && !independent) || (o->name && strstr(o->name,"ASSOC"))) { result=3; goto done; }
         if(o->fixedtype==DWG_TYPE_HATCH)has_fill=1;
         if(o->address<2 || o->size>=32768 || o->address>=map) goto done;
         if((num || property_count || new_layers) && o->fixedtype==DWG_TYPE_LAYER){
@@ -1231,7 +1231,7 @@ static int repack(const char *path,const uint8_t *bytes,size_t size,const OCLine
             if(style){
                 if(style->table){
                     if(!patch_layer_style(candidate+pos,bytes+cursor+2,&local,style))goto done;
-                }else if(!records[i].model || !patch_object_style(candidate+pos,bytes+cursor+2,&local,style))goto done;
+                }else if(!records[i].model || !patch_object_style(d,candidate+pos,bytes+cursor+2,&local,style))goto done;
                 styled++;
             }
         }else if(ref_index<ref_count && refs[ref_index].definition==o->handle.value){

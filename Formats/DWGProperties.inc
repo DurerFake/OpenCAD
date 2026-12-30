@@ -52,14 +52,17 @@ static int patch_layer_style(uint8_t *record,const uint8_t *old,Dwg_Object *o,co
     return finish_entity(record,old,o,pos);
 }
 
-static int patch_object_style(uint8_t *record,const uint8_t *old,Dwg_Object *o,const StyleRecord *style){
+static int patch_object_style(Dwg_Data *d,uint8_t *record,const uint8_t *old,Dwg_Object *o,const StyleRecord *style){
     if(o->fixedtype!=DWG_TYPE_LINE && o->fixedtype!=DWG_TYPE_ARC &&
        o->fixedtype!=DWG_TYPE_CIRCLE && o->fixedtype!=DWG_TYPE_LWPOLYLINE)return 0;
     const Dwg_Object_Entity *e=o->tio.entity;
     size_t end=o->size*8,at=o->bitsize;
     if(!e || at>end || at!=o->hdlpos || o->common_size+10>=at || e->entmode!=2 ||
-       e->num_reactors || e->num_eed || e->invisible || !e->layer || !e->layer->absolute_ref ||
-       !match_handle(old,&at,end,3,0))return 0;
+       e->num_eed || e->invisible || !e->layer || !e->layer->absolute_ref)return 0;
+    // Keep the soft pointer to the original fill in the copied handle prefix.
+    if(e->num_reactors && (!boundary_template(d,o) ||
+       !match_handle(old,&at,end,4,e->reactors[0]->absolute_ref)))return 0;
+    if(!match_handle(old,&at,end,3,0))return 0;
     if(!e->nolinks && (!e->prev_entity || !e->next_entity ||
        !match_link(old,&at,end,o->handle.value,e->prev_entity->absolute_ref) ||
        !match_link(old,&at,end,o->handle.value,e->next_entity->absolute_ref)))return 0;

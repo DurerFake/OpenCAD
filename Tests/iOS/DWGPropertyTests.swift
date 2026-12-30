@@ -2,6 +2,50 @@ import XCTest
 @testable import OpenCAD
 
 final class DWGPropertyTests: XCTestCase {
+    func testLayerChangesKeepHatchAndBoundarySeparate() async throws {
+        let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Gasket",withExtension:"dwg"))
+        let (item,base) = try await Library.shared.importFile(url)
+        var hole = try XCTUnwrap(CurveEdit(in:base,id:0x30))
+        hole.radius = 7
+        let history = History(done:[
+            Edit(curve:hole),
+            Edit(properties:PropertyChange(layer:"Outline",rgb:0x00ff00,create:true,aci:3)),
+            Edit(properties:PropertyChange(object:0x30,layer:"Outline",rgb:0x0000ff,aci:5)),
+            Edit(properties:PropertyChange(object:0x34,layer:"Outline",rgb:0xff0000,aci:1)),
+            Edit(properties:PropertyChange(layer:"0",rgb:0xffff00,aci:2)),
+            Edit(properties:PropertyChange(layer:"Outline",rgb:0x00ff00,locked:true,aci:3))
+        ])
+        _ = try await Library.shared.save(history,item:item,source:base)
+        let scene = try await Library.shared.open(item)
+        let copy = try await Library.shared.export(item,scene:scene,target:"dwg")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".dwg")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try copy.bytes.write(to:file)
+        let (again,read) = try await Library.shared.importFile(file)
+        XCTAssertEqual(read.layerInfo,scene.layerInfo)
+        XCTAssertFalse(read.editable("Outline"))
+        XCTAssertEqual(read.circles[0x30]?.radius,7)
+        let moved = try XCTUnwrap(read.lines.first { $0.id == 0x30 })
+        XCTAssertEqual(moved.layer,"Outline")
+        XCTAssertEqual(moved.rgb,0x0000ff)
+        XCTAssertEqual(read.polylines[0x34]?.rgb,0xff0000)
+        XCTAssertEqual(read.hatches.first?.layer,"0")
+        XCTAssertEqual(read.hatches.first?.original?.links,[0x2f,0x30])
+        XCTAssertEqual(read.hatches.first?.original?.verifiedReactors,true)
+        let unlock = Edit(properties:PropertyChange(layer:"Outline",rgb:0x00ff00))
+        let inherit = Edit(properties:PropertyChange(object:0x30,layer:"0"))
+        let restored = try read.replay(History(done:[unlock,inherit]))
+        let output = try await Library.shared.export(again,scene:restored,target:"dwg")
+        try output.bytes.write(to:file)
+        let result = try Drawing.load(file)
+        XCTAssertTrue(result.editable("Outline"))
+        let originalLayer = try XCTUnwrap(result.lines.first { $0.id == 0x30 })
+        XCTAssertEqual(originalLayer.layer,"0")
+        XCTAssertNil(originalLayer.rgb)
+        XCTAssertEqual(result.hatches.first?.original?.verifiedReactors,true)
+        XCTAssertEqual(try Data(contentsOf:item.url),try Data(contentsOf:url))
+    }
+
     func testPropertiesWithGeometryAndUndo() async throws {
         let url = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"Studio",withExtension:"dwg"))
         let (item,base) = try await Library.shared.importFile(url)

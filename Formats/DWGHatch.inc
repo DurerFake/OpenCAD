@@ -210,8 +210,13 @@ static int hatch_rings(uint8_t *out,size_t *pos,const Dwg_Entity_HATCH *h,const 
 static int hatch_color(uint8_t *p,const uint8_t *old,const Dwg_Object *o,unsigned color,size_t *pos){
     const Dwg_Object_Entity *e=o->tio.entity;
     size_t flags=50+8*o->handle.size,end=10+o->common_size;
-    if(flags+8>end || bits(old,flags,7)!=0x4a || bits(old,flags+7,1)!=e->nolinks)return 0;
-    size_t src=flags+8,dst=src;
+    // A single reactor uses BL(1) in place of BL(0), shifting the
+    // link flag and color field by one byte. The caller verifies its owner.
+    size_t link=flags+(e->num_reactors?15:7);
+    if(e->num_reactors>1 || link>=end || end>*pos ||
+       bits(old,flags,e->num_reactors?15:7)!=(e->num_reactors?0x4901:0x4a) ||
+       bits(old,link,1)!=e->nolinks)return 0;
+    size_t src=link+1,dst=src;
     unsigned index;
     if(!read_bs(old,&src,end,&index) || index>256 || index!=e->color.index)return 0;
     if(color==256)emit(p,&dst,2,3);
